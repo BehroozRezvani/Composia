@@ -90,7 +90,7 @@ Tests are named `<area>-<scenario>`; a `-warp` suffix runs the same scenario on 
 | `dpi-monitors`, `dpi-messages` | A window moved across every monitor, with child and composition sizes at each DPI; `WM_DPICHANGED` and `WM_DPICHANGED_AFTERPARENT` handling |
 | `surface-pixels` | The target's visual tree, and drawn pixels, text, and atlas offsets at 96 to 192 DPI, before and after a device replacement |
 | `animation-helpers` | The helpers' visuals, a sprite kept centered as its parent resizes, and an offset change that animates rather than jumps, through composited pixels |
-| `virtual-*` | Bounded caching across 80 distant viewports, pixels after trimming, tile reuse and invalidation, paint failures, resize, device replacement, the largest extent, partial updates at five DPIs, and invalid arguments |
+| `virtual-*` | Bounded caching across 80 distant viewports, pixels after trimming, tile reuse and invalidation, paint failures, resize, device replacement, the largest extent, partial updates at five DPIs, retained pixels on an ordinary surface after committed tile updates, and invalid arguments |
 | `texture-surface` | Composition textures, where the system supports them |
 | `capture-window`, `capture-monitor` | `ScreenCapture` of an owned window and its monitor: changing pixels, a target resize, device replacement, close and restart, and the target closing |
 | `package-consumer` | The installed package, moved elsewhere, consumed with `find_package`: every header, the version macros, and the embedded manifest |

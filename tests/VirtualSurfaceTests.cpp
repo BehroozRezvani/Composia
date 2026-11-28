@@ -65,6 +65,13 @@ int sparse_cache(const testing::Options& options) {
     require(testing::throws<std::runtime_error>([&] {
         surface.update({0, 0, 200, 200}, [](auto&, const auto&) { throw std::runtime_error("paint failure"); });
     }) && surface.cached_tiles() == 0, "Failed paint marked an incomplete tile valid");
+    require(rejects(D2DERR_BITMAP_BOUND_AS_TARGET, [&] {
+        surface.update({0, 0, 200, 200}, [](ScopedSurfaceDraw& draw, const RECT&) {
+            wil::com_ptr<ID2D1Image> target;
+            draw.context()->GetTarget(target.put());
+            draw.context()->DrawImage(target.get());
+        });
+    }) && surface.cached_tiles() == 0, "A failed Direct2D tile draw was cached or its error was lost");
     surface.update({0, 0, 200, 200}, paint);
     expect_pixel(app, surface, 20, 20, false);
     surface.resize({333, 271});
@@ -80,6 +87,54 @@ int sparse_cache(const testing::Options& options) {
     surface.update({-100, -100, 0, 0}, paint);
     require(surface.cached_tiles() == 0, "Empty viewport did not release cache");
     std::cout << "sparse_cache=true invalidation=true recovery=true maximum_extent=true\n";
+    return 0;
+}
+
+int window_pixels(const testing::Options& options) {
+    Application app{options.warp};
+    auto& graphics = app.graphics();
+    const auto window = graphics.composition_device().CreateDrawingSurface({1480, 1060},
+        winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
+        winrt::Windows::Graphics::DirectX::DirectXAlphaMode::Premultiplied);
+    constexpr unsigned background = 0x203850;
+    {
+        ScopedSurfaceDraw draw{window, graphics, 96};
+        draw.context()->Clear(D2D1::ColorF(background));
+        draw.finish();
+    }
+    app.commit();
+    VirtualSurface first{graphics, {1480, 68000}}, second{graphics, {364, 68000}};
+    const auto fill = [](unsigned color) -> VirtualSurface::Painter {
+        return [color](ScopedSurfaceDraw& draw, const RECT&) { draw.context()->Clear(D2D1::ColorF(color)); };
+    };
+    const auto red = fill(0xD03018), green = fill(0x20A050);
+    const RECT dirty{700, 400, 742, 432};
+    for (LONG step = 0; step < 160; ++step) {
+        const LONG top = step * 1292 % 66000;
+        const RECT view{0, top, 1480, top + 1060};
+        second.update(view, green);
+        first.update(view, red);
+        // Scroll and then refresh the visible tiles before committing either update.
+        first.invalidate(view);
+        first.update(view, red);
+        app.commit();
+        ScopedSurfaceDraw draw{window, graphics, 96, dirty};
+        const unsigned changed = step % 2 ? 0x50A0B0 : 0xA05030;
+        draw.context()->Clear(D2D1::ColorF(changed));
+        draw.finish();
+        app.commit();
+        require(testing::matches(testing::surface_pixel(app, window, dirty.left, dirty.top), changed),
+            "The ordinary surface did not receive its partial repaint");
+        for (LONG y : {8L, 520L}) {
+            for (LONG x : {8L, 520L, 1040L}) {
+                require(testing::matches(testing::surface_pixel(app, window, x, y), background),
+                    "A partial window repaint replaced retained pixels with virtual surface tiles");
+            }
+        }
+        require(testing::matches(testing::surface_pixel(app, first.surface(), 8, top + 8), 0xD03018) &&
+            testing::matches(testing::surface_pixel(app, second.surface(), 8, top + 8), 0x20A050),
+            "A virtual surface lost the contents of its viewport");
+    }
     return 0;
 }
 
@@ -126,5 +181,6 @@ int main(int argc, char** argv) {
         {"sparse-cache", sparse_cache},
         {"arguments", arguments},
         {"partial-updates", partial_updates},
+        {"window-pixels", window_pixels},
     });
 }

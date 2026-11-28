@@ -44,6 +44,7 @@ public:
 private:
     ScopedSurfaceDraw(const composition::CompositionDrawingSurface&, const GraphicsDevice&, UINT dpi, const RECT* update);
     void end_clip() noexcept;
+    HRESULT end_draw() noexcept;
     wil::com_ptr<ABI::Windows::UI::Composition::ICompositionDrawingSurfaceInterop> interop_;
     wil::com_ptr<ID2D1DeviceContext6> context_;
     wil::com_ptr<IDWriteFactory7> textFactory_;
@@ -52,6 +53,7 @@ private:
     POINT offset_{};
     bool drawing_{};
     bool clipped_{};
+    bool virtualSurface_{};
 };
 
 }

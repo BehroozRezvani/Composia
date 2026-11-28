@@ -176,7 +176,7 @@ endif()
 
 # Sparse virtual surfaces.
 composia_test_target(composia-virtual-tests VirtualSurfaceTests.cpp)
-composia_add_scenarios(composia-virtual-tests virtual WARP TIMEOUT 40 SCENARIOS sparse-cache partial-updates)
+composia_add_scenarios(composia-virtual-tests virtual WARP TIMEOUT 40 SCENARIOS sparse-cache partial-updates window-pixels)
 composia_add_scenarios(composia-virtual-tests virtual TIMEOUT 20 SCENARIOS arguments)
 
 # Direct3D textures in the visual tree, where the system supports composition textures.

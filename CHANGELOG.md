@@ -141,6 +141,8 @@ change the API; each change is listed here.
 
 ### Fixed
 
+- A partial repaint after a commit could show a virtual surface's tiles outside the repainted
+  area. A virtual surface draw now flushes its Direct2D commands before ending the update.
 - An `ElementWindow` lays its tree out before opening its surface to paint or take a snapshot.
   A layout hook that drew a surface of its own, while layout was still pending at a paint,
   failed (only one surface can be drawn at a time) and left the window's update uncleared,

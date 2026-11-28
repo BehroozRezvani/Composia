@@ -11,6 +11,7 @@ ScopedSurfaceDraw::ScopedSurfaceDraw(const composition::CompositionDrawingSurfac
 ScopedSurfaceDraw::ScopedSurfaceDraw(const composition::CompositionDrawingSurface& surface,
     const GraphicsDevice& graphics, UINT dpi, const RECT* update) : textFactory_(graphics.text_factory()) {
     THROW_HR_IF(E_INVALIDARG, dpi == 0);
+    virtualSurface_ = static_cast<bool>(surface.try_as<composition::ICompositionVirtualDrawingSurface>());
     const auto native = surface.as<ABI::Windows::UI::Composition::ICompositionDrawingSurfaceInterop>();
     interop_ = native.get();
     wil::com_ptr<ID2D1DeviceContext> baseContext;
@@ -39,13 +40,7 @@ ScopedSurfaceDraw::ScopedSurfaceDraw(const composition::CompositionDrawingSurfac
 }
 
 ScopedSurfaceDraw::~ScopedSurfaceDraw() noexcept {
-    if (drawing_) {
-        brushes_.clear();
-        end_clip();
-        const auto result = interop_->EndDraw();
-        context_.reset();
-        LOG_IF_FAILED(result);
-    }
+    if (drawing_) { LOG_IF_FAILED(end_draw()); }
 }
 
 void ScopedSurfaceDraw::end_clip() noexcept {
@@ -55,15 +50,20 @@ void ScopedSurfaceDraw::end_clip() noexcept {
     }
 }
 
+HRESULT ScopedSurfaceDraw::end_draw() noexcept {
+    drawing_ = false;
+    brushes_.clear();
+    end_clip();
+    // Submit tile drawing before Composition can reuse its atlas for another surface update.
+    // Otherwise a later partial repaint can show tiles outside its update rectangle.
+    const HRESULT flushed = virtualSurface_ ? context_->Flush() : S_OK;
+    const HRESULT ended = interop_->EndDraw();
+    context_.reset();
+    return FAILED(flushed) ? flushed : ended;
+}
+
 void ScopedSurfaceDraw::finish() {
-    if (drawing_) {
-        drawing_ = false;
-        brushes_.clear();
-        end_clip();
-        const auto result = interop_->EndDraw();
-        context_.reset();
-        THROW_IF_FAILED(result);
-    }
+    if (drawing_) { THROW_IF_FAILED(end_draw()); }
 }
 
 ID2D1SolidColorBrush* ScopedSurfaceDraw::solid_brush(const D2D1_COLOR_F& color) {
