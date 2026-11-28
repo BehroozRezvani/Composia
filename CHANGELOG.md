@@ -7,6 +7,9 @@ change the API; each change is listed here.
 
 ### Added
 
+- Lists accept `ListSelection::multiple` for extended keyboard and pointer selection and
+  expose selected offscreen items to UI Automation.
+
 - `List::visible_rows` and `on_visible_rows_changed` give the first visible row and the end of
   the visible range after layout.
 - `ElementLayout::padding` insets a container's children by `layout::Insets` and adds to its

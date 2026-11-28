@@ -83,6 +83,8 @@ public:
     [[nodiscard]] const std::wstring& tooltip() const noexcept { return tooltip_; }
     [[nodiscard]] const ElementAccessibility* accessibility() const noexcept { return accessibility_.get(); }
     bool select_item(SelectionAction);
+    // Notify UI Automation after a model-backed container has updated its selection.
+    void notify_selection_changed();
     // Scroll containers have at most one child. Scroll distance is clamped during layout.
     void set_scroll_offset(float);
     [[nodiscard]] float scroll_offset() const noexcept { return scrollOffset_; }

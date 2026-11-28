@@ -381,6 +381,10 @@ HRESULT ElementProvider::GetRuntimeId(SAFEARRAY** out) noexcept {
     if (!element) {
         return UIA_E_ELEMENTNOTAVAILABLE;
     }
+    if (const auto& runtimeId = info().runtimeId) {
+        try { return runtimeId(out); }
+        CATCH_RETURN();
+    }
     auto array = SafeArrayCreateVector(VT_I4, 0, 2);
     if (!array) {
         return E_OUTOFMEMORY;
@@ -443,6 +447,7 @@ HRESULT ElementProvider::GetSelection(SAFEARRAY** out) noexcept {
     }
     try {
         std::vector<wil::com_ptr<IRawElementProviderSimple>> peers;
+        if (auto providers = info().selection->providers) { return provider_array(providers(), out); }
         for (auto* item : ElementAutomation::selected_items(*element)) {
             peers.push_back(ElementAutomation::simple(*item));
         }

@@ -249,6 +249,7 @@ struct Items {
 // What a list is to UI Automation: a List of ListItems (a Tree of TreeItems when its items have
 // levels or expansion states), or a Menu of MenuItems, as in a popup menu the application shows.
 enum class ListRole { list, menu };
+enum class ListSelection { single, multiple };
 
 class List final : public ScrollView {
 public:
@@ -261,7 +262,8 @@ public:
                                             layout::Size, State, const StyleTokens&)>;
     using SeparatorRenderer = std::function<void(ScopedSurfaceDraw&, std::size_t, layout::Size, const StyleTokens&)>;
     static constexpr float separatorHeight = 9;
-    List(std::wstring name, Items, float rowHeight = 32, float viewportHeight = 160, ListRole = ListRole::list);
+    List(std::wstring name, Items, float rowHeight = 32, float viewportHeight = 160, ListRole = ListRole::list,
+         ListSelection = ListSelection::single);
     ~List() override;
     [[nodiscard]] ListRole role() const noexcept { return menu_ ? ListRole::menu : ListRole::list; }
     // New rows: the selection, the current row and the scroll position start over.
@@ -275,12 +277,15 @@ public:
     // across the middle, inset by the padding.
     void set_separator_renderer(SeparatorRenderer);
     [[nodiscard]] const Items& items() const noexcept { return items_; }
-    [[nodiscard]] Index selected() const noexcept { return selected_; }
-    // The row the keyboard acts on: the selected row, or a row that cannot be selected once the
-    // keyboard or the pointer moved to it.
+    [[nodiscard]] Index selected() const noexcept { return selection_.empty() ? Index{} : selection_.front(); }
+    // In row order. The view lasts until the selection or the items change.
+    [[nodiscard]] std::span<const std::size_t> selected_rows() const noexcept { return selection_; }
+    // The row the keyboard acts on. In a multiple-selection list it moves independently with Ctrl.
     [[nodiscard]] Index current() const noexcept { return current_; }
     // False for a row that cannot be selected.
     bool select(Index);
+    // Select exclusively, add or remove, with the same rules as UI Automation.
+    bool select(std::size_t, SelectionAction);
     // Moves to a row as the arrow keys do: selects it, or makes a row that cannot be selected the
     // current one, and reveals it.
     bool go_to(std::size_t);
@@ -317,6 +322,7 @@ private:
     friend class PopupHost;
     friend class ContextMenu;
     class Row;
+    class VirtualItem;
     void assign(Items, Index selected, Index current, bool keepView);
     Row& realize(std::size_t);
     // Where row i starts in the content, and how tall it is, in DIPs; top(count) is the extent.
@@ -342,7 +348,14 @@ private:
     // Right and Left in a tree: open or fold the current row, or move to its child or parent.
     bool tree_key(bool right);
     // Selects a row, or makes a row that cannot be selected current, without scrolling.
-    bool move_to(std::size_t);
+    bool move_to(std::size_t, bool extend = false, bool toggle = false);
+    bool selected_row(std::size_t i) const { return std::ranges::binary_search(selection_, i); }
+    bool change_row(std::size_t, SelectionAction);
+    void select_range(std::size_t first, std::size_t last, bool additive);
+    void commit_selection(std::vector<std::size_t>);
+    Element* find_row(std::size_t) const;
+    std::vector<wil::com_ptr<IRawElementProviderSimple>> selection_providers();
+    HRESULT item_runtime_id(std::size_t, SAFEARRAY**) const;
     void set_current(Index);
     void invalidate_row(std::size_t);
     void synchronize_selection();
@@ -362,11 +375,13 @@ private:
     // its rows; found when a row is first realized, forgotten when the items change.
     mutable std::vector<std::vector<std::size_t>> peerGroups_;
     mutable std::unordered_map<std::size_t, std::size_t> peerGroup_;
-    Index selected_, current_;
+    std::vector<std::size_t> selection_;
+    Index current_, anchor_;
     RowRange visible_{};
     Signal<RowRange> visibleChanged_;
     float rowHeight_;
     bool menu_;
+    bool multiple_;
     bool popupFocus_{};
     const Window* cueWindow_{};   // Whose focus cue the rows show, while in a picker's popup window.
     std::wstring prefix_;

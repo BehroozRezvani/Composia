@@ -404,6 +404,59 @@ int popup(const testing::Options&) {
     return 0;
 }
 
+int multiselect(const testing::Options&) {
+    unsigned labels{};
+    ui::Items data{1000000, [&](std::size_t i) { ++labels; return std::to_wstring(i); }};
+    data.selectable = [](std::size_t i) { return i != 2; };
+    data.separator = [](std::size_t i) { return i == 3; };
+    auto disabled = std::make_shared<ui::Command>([] {});
+    disabled->enabled.set(false);
+    data.command = [&](std::size_t i) { return i == 4 ? disabled : nullptr; };
+    auto list = std::make_shared<ui::List>(L"Rows", data, 20, 120, ui::ListRole::list, ui::ListSelection::multiple);
+    ElementTree tree(list);
+    tree.set_viewport({100, 120});
+    tree.update_layout();
+    const auto click = [&](float y, unsigned keys) {
+        PointerEvent e{PointerEvent::Kind::down, {8, y}, PointerEvent::Button::left};
+        e.modifiers = keys;
+        tree.pointer(e);
+        e.kind = PointerEvent::Kind::up;
+        tree.pointer(e);
+    };
+    using Rows = std::initializer_list<std::size_t>;
+    const auto selected = [&](Rows rows) { return std::ranges::equal(list->selected_rows(), rows); };
+    unsigned changes{};
+    auto watch = list->on_selection([&](ui::List::Index first) {
+        ++changes; require(first == list->selected(), "Stale selection notification");
+    });
+    click(10, 0); click(30, MK_CONTROL);
+    require(selected({0, 1}) && list->current() == 1 && changes == 2, "Ctrl-click did not add an item");
+    click(97, MK_SHIFT);
+    require(selected({1, 5}) && list->current() == 5, "Shift-click included unavailable rows or lost its anchor");
+    tree.key({VK_DOWN, true, true});
+    require(selected({1, 5, 6}), "Shift+Down failed to extend from the original anchor");
+    tree.key({VK_UP, true, true});
+    require(selected({1, 5}), "Reversing the range left the old end selected");
+    tree.key({VK_END, true, false, true});
+    require(selected({1, 5}) && list->current() == 999999, "Ctrl+End changed selection");
+    tree.key({VK_SPACE, true, false, true});
+    require(selected({1, 5, 999999}), "Ctrl+Space did not add the keyboard row");
+    tree.key({VK_SPACE, true, false, true});
+    require(selected({1, 5}), "Ctrl+Space did not remove the keyboard row");
+    tree.key({'A', true, false, true});
+    tree.update_layout();
+    require(list->selected_rows().size() == 999997 && list->selected() == 0 &&
+        list->realized_count() <= 8 && labels < 30, "Select all realized the model or included unavailable rows");
+    const auto prior = changes;
+    tree.key({'A', true, false, true});
+    require(changes == prior, "Unchanged selection was announced twice");
+    require(list->select(999999, SelectionAction::remove) && list->selected_rows().back() == 999998 &&
+            !list->select(4, SelectionAction::add), "Programmatic selection bypassed the model");
+    list->set_items({});
+    require(selected({}) && !list->current() && changes == prior + 2, "Model replacement retained old selection");
+    return 0;
+}
+
 int virtualization(const testing::Options&) {
     std::size_t labels{};
     auto list = std::make_shared<ui::List>(L"Library", ui::Items{1000000, [&](std::size_t i) {
@@ -810,7 +863,7 @@ int scrolled(const testing::Options&) {
 
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"behaviour", behaviour}, {"virtualization", virtualization}, {"popup", popup}, {"choices", choices},
-        {"scrolled", scrolled},
+        {"scrolled", scrolled}, {"multiselect", multiselect},
         {"separators", separators}, {"positions", positions}, {"checks", checks}, {"stays-open", stays_open}, {"roles", roles},
         {"style", style}, {"scrollbar", scrollbar}, {"context", context}, {"heights", heights},
         {"current", current}, {"tree", tree}, {"replace", replace},

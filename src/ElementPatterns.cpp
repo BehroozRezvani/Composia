@@ -226,6 +226,15 @@ void ElementAutomation::reconcile_selection(Element& parent, Element* added) {
         }
     }
 }
+wil::com_ptr<IRawElementProviderSimple> automation_peer(Element& element) {
+    return ElementAutomation::simple(element);
+}
+void Element::notify_selection_changed() {
+    check_mutation();
+    if (host_window() && UiaClientsAreListening()) {
+        if (auto peer = automation_peer(*this)) { UiaRaiseAutomationEvent(peer.get(), UIA_Selection_InvalidatedEventId); }
+    }
+}
 bool Element::select_item(SelectionAction action) {
     check_mutation();
     auto* owner = ElementAutomation::selection_owner(*this);
@@ -234,6 +243,7 @@ bool Element::select_item(SelectionAction action) {
     }
     const auto& group = *owner->accessibility_->selection;
     const auto keepOwner = tree_ ? tree_->reference(owner) : nullptr;
+    if (auto apply = accessibility_->select) { return apply(action); }
     auto selected = ElementAutomation::selected_items(*owner);
     const bool before = *accessibility_->selected;
     if (action == SelectionAction::add && !before && !group.multiple && !selected.empty()) {

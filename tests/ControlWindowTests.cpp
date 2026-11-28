@@ -37,6 +37,72 @@ template <class T> wil::com_ptr<T> pattern(IUIAutomationElement* node, PATTERNID
     return result;
 }
 
+int selection_providers(const testing::Options& options) {
+    Application app(options.warp);
+    namespace ui = composia::controls;
+    std::size_t labels{};
+    auto list = std::make_shared<ui::List>(L"Tracks", ui::Items{1000, [&](std::size_t i) {
+        ++labels; return L"Track " + std::to_wstring(i);
+    }}, 24, 120, ui::ListRole::list, ui::ListSelection::multiple);
+    ElementWindow window(app, L"Selected tracks", 240, 140, list);
+    window.show(SW_SHOWNOACTIVATE);
+    flush(window);
+    list->select(0);
+    list->navigate({VK_END, true, false, true});
+    list->navigate({VK_SPACE, true, false, true});
+    window.elements().update_layout();
+    require(list->visible_rows().first > 0, "First selected row still visible");
+    const auto hwnd = window.hwnd();
+    std::exception_ptr error;
+    std::jthread inspector([&] {
+        try {
+            winrt::init_apartment(winrt::apartment_type::multi_threaded);
+            auto cleanup = wil::scope_exit([] { winrt::uninit_apartment(); });
+            wil::com_ptr<IUIAutomation> client;
+            THROW_IF_FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(client.put())));
+            Node pane;
+            THROW_IF_FAILED(client->ElementFromHandle(hwnd, pane.put()));
+            auto container = named(client.get(), pane.get(), L"Tracks");
+            auto selection = pattern<IUIAutomationSelectionPattern>(container.get(), UIA_SelectionPatternId);
+            BOOL multiple{};
+            THROW_IF_FAILED(selection->get_CurrentCanSelectMultiple(&multiple));
+            require(multiple, "Multi-select unavailable to automation");
+            wil::com_ptr<IUIAutomationElementArray> selected;
+            THROW_IF_FAILED(selection->GetCurrentSelection(selected.put()));
+            int count{};
+            THROW_IF_FAILED(selected->get_Length(&count));
+            require(count == 2, "Automation lost an offscreen selection");
+            Node first;
+            THROW_IF_FAILED(selected->GetElement(0, first.put()));
+            auto item = pattern<IUIAutomationSelectionItemPattern>(first.get(), UIA_SelectionItemPatternId);
+            BOOL on{};
+            THROW_IF_FAILED(item->RemoveFromSelection());
+            THROW_IF_FAILED(item->get_CurrentIsSelected(&on));
+            require(!on, "Removing an offscreen selection had no effect");
+            THROW_IF_FAILED(item->AddToSelection());
+            THROW_IF_FAILED(item->get_CurrentIsSelected(&on));
+            require(on, "Adding an offscreen selection had no effect");
+            auto virtualItem = pattern<IUIAutomationVirtualizedItemPattern>(first.get(), UIA_VirtualizedItemPatternId);
+            THROW_IF_FAILED(virtualItem->Realize());
+            auto row = named(client.get(), pane.get(), L"Track 0");
+            BOOL same{};
+            THROW_IF_FAILED(client->CompareElements(first.get(), row.get(), &same));
+            require(same, "Realization changed the virtual item's identity");
+            THROW_IF_FAILED(pattern<IUIAutomationSelectionItemPattern>(row.get(), UIA_SelectionItemPatternId)->Select());
+            THROW_IF_FAILED(selection->GetCurrentSelection(selected.put()));
+            THROW_IF_FAILED(selected->get_Length(&count));
+            require(count == 1, "Exclusive automation selection left an offscreen row selected");
+        } catch (...) { error = std::current_exception(); }
+        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    });
+    app.run();
+    inspector.join();
+    if (error) { std::rethrow_exception(error); }
+    require(list->selected_rows().size() == 1 && list->current() == 0 && labels < 64,
+            "Automation and the model disagreed or realized the source");
+    return 0;
+}
+
 int interaction(const testing::Options& options) {
     Application app(options.warp);
     playback::Playback panel(app);
@@ -446,5 +512,5 @@ int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"interaction", interaction}, {"fixture", fixture}, {"tokens", tokens}, {"scrollbar-drawing", scrollbar},
         {"separator-drawing", separator_drawing}, {"menu-states", menu_states},
         {"dropdown-window", dropdown_window}, {"menu-window", menu_window}, {"context-menu", context_menu},
-        {"overlay", overlay}});
+        {"overlay", overlay}, {"selection-providers", selection_providers}});
 }

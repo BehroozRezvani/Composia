@@ -11,6 +11,8 @@
 
 namespace composia {
 class Element;
+// The element's UI Automation peer, or null while detached.
+wil::com_ptr<IRawElementProviderSimple> automation_peer(Element&);
 enum class SelectionAction { select, add, remove };
 
 // Describe a retained control on the UI thread. Control types and property values use the
@@ -27,6 +29,8 @@ struct ElementAccessibility {
     struct Selection {
         bool multiple{}, required{};
         std::function<void()> changed{}; // After a successful select_item operation.
+        // A virtualized container can supply peers for selected items outside its element tree.
+        std::function<std::vector<wil::com_ptr<IRawElementProviderSimple>>()> providers{};
     };
 
     std::wstring name{}, automationId{}, helpText{}, localizedControlType{}, itemStatus{};
@@ -51,5 +55,9 @@ struct ElementAccessibility {
     // An item's place among its peers, from 1, and how many peers there are, itself included:
     // what a virtualized list's realized items alone cannot tell a screen reader. 0 for none.
     int positionInSet{}, sizeOfSet{};
+    // A model-backed selection item can apply actions to its container's full selection.
+    std::function<bool(SelectionAction)> select{};
+    // A virtual item and its realized element share a fragment runtime ID.
+    std::function<HRESULT(SAFEARRAY**)> runtimeId{};
 };
 }

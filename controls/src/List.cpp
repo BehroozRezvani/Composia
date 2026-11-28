@@ -3,6 +3,7 @@
 #include <composia/HostedVisual.hpp>
 #include <composia/ScopedSurfaceDraw.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -26,7 +27,15 @@ public:
         // A separator is only a line: nothing to choose, select, open or run.
         if (separator) { return; }
         auto a = *accessibility();
-        if (list.selectable(i)) { a.selected = false; }
+        if (list.selectable(i)) {
+            a.selected = list.selected_row(i);
+            if (list.multiple_) {
+                a.select = [this](SelectionAction action) { return owner && owner->change_row(index, action); };
+                a.runtimeId = [this](SAFEARRAY** out) {
+                    return owner ? owner->item_runtime_id(index, out) : UIA_E_ELEMENTNOTAVAILABLE;
+                };
+            }
+        }
         a.invoke = [this] { choose(true); };
         describe(list, a, false);
         std::tie(a.positionInSet, a.sizeOfSet) = list.place_in_set(i);
@@ -64,16 +73,16 @@ public:
     void activate() override {
         if (separator) { return; }
         // One click chooses in a menu, or in a picker's popup; elsewhere it takes two.
-        choose(doubleClick || (owner && (owner->menu_ || owner->popupFocus_)));
+        choose(doubleClick || (owner && (owner->menu_ || owner->popupFocus_)), modifiers);
     }
     bool on_pointer(const PointerEvent& e) override {
         // Presses on a separator do nothing; the wheel goes on to the list.
         if (separator) { return false; }
-        if (e.kind == PointerEvent::Kind::down) { doubleClick = e.doubleClick; }
+        if (e.kind == PointerEvent::Kind::down) { doubleClick = e.doubleClick; modifiers = e.modifiers; }
         return Pressable::on_pointer(e);
     }
-    void choose(bool invoke) {
-        if (owner && owner->move_to(index) && owner && owner->current() == index && invoke) {
+    void choose(bool invoke, unsigned keys = 0) {
+        if (owner && owner->move_to(index, keys & MK_SHIFT, keys & MK_CONTROL) && owner && owner->current() == index && invoke) {
             owner->activate_selected();
         }
     }
@@ -109,16 +118,21 @@ public:
     std::shared_ptr<Command> command;
     Connection availability;
     bool doubleClick{};
+    unsigned modifiers{};
 };
 
-List::List(std::wstring name, Items items, float rowHeight, float height, ListRole role)
+List::List(std::wstring name, Items items, float rowHeight, float height, ListRole role, ListSelection selection)
     : ScrollView(std::move(name), layout::Axis::vertical, height),
       content_(std::make_shared<Element>(ElementLayout{ElementLayout::Kind::overlay})),
-      rows_(std::make_shared<Element>(ElementLayout{ElementLayout::Kind::canvas})), rowHeight_(rowHeight), menu_(role == ListRole::menu) {
+      rows_(std::make_shared<Element>(ElementLayout{ElementLayout::Kind::canvas})), rowHeight_(rowHeight),
+      menu_(role == ListRole::menu), multiple_(selection == ListSelection::multiple) {
+    if (menu_ && multiple_) { throw std::invalid_argument("A menu chooses a single item"); }
     if (!std::isfinite(rowHeight) || rowHeight <= 0) { throw std::invalid_argument("Expected a positive row height"); }
     auto a = *accessibility();
     a.controlType = menu_ ? UIA_MenuControlTypeId : UIA_ListControlTypeId;
-    a.selection = ElementAccessibility::Selection{false, false, [this] { synchronize_selection(); }};
+    a.selection = ElementAccessibility::Selection{multiple_, false};
+    if (multiple_) { a.selection->providers = [this] { return selection_providers(); }; }
+    else { a.selection->changed = [this] { synchronize_selection(); }; }
     set_accessibility(std::move(a));
     content_->add(rows_);
     set_content(content_);
@@ -130,7 +144,7 @@ List::~List() {
     for (auto& child : rows_->children()) { static_cast<Row&>(*child).owner = nullptr; }
 }
 void List::set_items(Items items) {
-    const bool notify = selected_.has_value();
+    const bool notify = !selection_.empty();
     assign(std::move(items), {}, {}, false);
     if (notify) { changed_.emit({}); }
 }
@@ -180,11 +194,13 @@ void List::assign(Items items, Index selected, Index current, bool keepView) {
         static_cast<Row&>(*row).owner = nullptr;
         rows_->remove(*row);
     }
-    selected_.reset();
+    selection_.clear();
+    anchor_ = selected;
     current_.reset();
     prefix_.clear();
     items_ = std::move(items);
-    ++generation_;
+    static std::atomic<std::uint64_t> nextGeneration{};
+    generation_ = ++nextGeneration;
     tops_ = std::move(tops);
     separators_ = std::move(separators);
     peerGroups_.clear();
@@ -200,14 +216,9 @@ void List::assign(Items items, Index selected, Index current, bool keepView) {
     rows_->set_preferred_size({0, static_cast<float>(extent)});
     if (!keepView) { set_scroll_offset(0); }
     invalidate_measure();
-    selected_ = selected;
+    if (selected) { selection_.push_back(*selected); }
     current_ = current;
-    if (selected_) {
-        auto& row = realize(*selected_);
-        auto a = *row.accessibility();
-        a.selected = true;
-        row.set_accessibility(std::move(a));
-    }
+    if (selected && !multiple_) { realize(*selected); }
     if (current_) { realize(*current_); }
 }
 void List::set_row_renderer(RowRenderer renderer) { renderer_ = std::move(renderer); invalidate(); }
@@ -276,8 +287,66 @@ void List::set_current(Index index) {
     current_ = index;
     if (current_) { invalidate_row(*current_); }
 }
-bool List::move_to(std::size_t index) {
+void List::commit_selection(std::vector<std::size_t> next) {
+    if (next == selection_) { return; }
+    selection_ = std::move(next);
+    // Only the visible rows and the keyboard row have an element to update.
+    for (const auto& child : rows_->children()) {
+        auto& row = static_cast<Row&>(*child);
+        const auto& state = *row.accessibility();
+        if (state.selected && *state.selected != selected_row(row.index)) {
+            auto a = state;
+            a.selected = !*a.selected;
+            row.set_accessibility(std::move(a));
+        }
+    }
+    notify_selection_changed();
+    changed_.emit(selected());
+}
+bool List::change_row(std::size_t index, SelectionAction action) {
+    if (!selectable(index) || !available(index) || !enabled()) { return false; }
+    set_current(index);
+    anchor_ = index;
+    if (action == SelectionAction::select) { commit_selection({index}); return true; }
+    const bool adding = action == SelectionAction::add;
+    if (selected_row(index) == adding) { return true; }
+    auto next = selection_;
+    const auto at = std::ranges::lower_bound(next, index);
+    if (adding) { next.insert(at, index); } else { next.erase(at); }
+    commit_selection(std::move(next));
+    return true;
+}
+void List::select_range(std::size_t first, std::size_t last, bool additive) {
+    std::vector<std::size_t> next;
+    const auto begin = std::ranges::lower_bound(selection_, first);
+    const auto end = std::ranges::upper_bound(selection_, last);
+    if (additive) { next.insert(next.end(), selection_.begin(), begin); }
+    for (auto i = first; i <= last; ++i) {
+        if ((selectable(i) && available(i)) || (additive && selected_row(i))) { next.push_back(i); }
+    }
+    if (additive) { next.insert(next.end(), end, selection_.end()); }
+    commit_selection(std::move(next));
+}
+Element* List::find_row(std::size_t index) const {
+    auto rows = rows_->children();
+    const auto at = std::ranges::lower_bound(rows, index, {}, [](const auto& e) { return static_cast<Row&>(*e).index; });
+    return at != rows.end() && static_cast<Row&>(**at).index == index ? at->get() : nullptr;
+}
+bool List::move_to(std::size_t index, bool extend, bool toggle) {
     if (separator(index)) { return false; }
+    if (multiple_) {
+        if (!available(index)) { return false; }
+        if (extend) {
+            if (!anchor_) { anchor_ = current_.value_or(index); }
+            set_current(index);
+            select_range(std::min(*anchor_, index), std::max(*anchor_, index), toggle);
+            return true;
+        }
+        anchor_ = index;
+        if (toggle && selectable(index)) {
+            return change_row(index, selected_row(index) ? SelectionAction::remove : SelectionAction::add);
+        }
+    }
     if (selectable(index)) { return select(index); }
     realize(index);
     set_current(index);
@@ -305,7 +374,7 @@ void List::on_layout_updated() {
     }
     for (auto n = realized_count(); n > 0; --n) {
         auto& row = static_cast<Row&>(*rows_->children()[n - 1]);
-        if (selected_ != row.index && current_ != row.index && (row.index < range.first || row.index >= range.end)) {
+        if ((multiple_ || selected() != row.index) && current_ != row.index && (row.index < range.first || row.index >= range.end)) {
             row.owner = nullptr;
             rows_->remove(row);
         } else { row.set_preferred_size({bounds().width, row_height(row.index)}); }
@@ -318,7 +387,10 @@ void List::on_layout_updated() {
 bool List::on_context_menu(const ContextMenuEvent& e) {
     auto event = e;
     if (!e.keyboard) {
-        if (const auto row = row_at(double(e.position.y) + scroll_offset())) { move_to(*row); }
+        if (const auto row = row_at(double(e.position.y) + scroll_offset())) {
+            if (multiple_ && selected_row(*row)) { set_current(*row); }
+            else { move_to(*row); }
+        }
     } else if (current_) {
         event.position = {0, static_cast<float>(top(*current_ + 1)) - scroll_offset()};
     }
@@ -330,8 +402,9 @@ void List::synchronize_selection() {
         auto& row = static_cast<Row&>(*child);
         if (row.accessibility()->selected.value_or(false)) { next = row.index; break; }
     }
-    if (next == selected_) { return; }
-    selected_ = next;
+    if (next == selected()) { return; }
+    selection_.clear();
+    if (next) { selection_.push_back(*next); }
     if (next) { set_current(next); }
     invalidate_measure();
     changed_.emit(next);
@@ -339,11 +412,17 @@ void List::synchronize_selection() {
 bool List::select(Index index) {
     if (index && *index >= items_.count) { throw std::out_of_range("Invalid list index"); }
     if (index && !selectable(*index)) { return false; }
-    if (index == selected_) {
+    if (multiple_) {
+        if (index) { return change_row(*index, SelectionAction::select); }
+        anchor_.reset();
+        commit_selection({});
+        return true;
+    }
+    if (index == selected()) {
         if (index) { set_current(index); }
         return true;
     }
-    if (!index) { return realize(*selected_).select_item(SelectionAction::remove); }
+    if (!index) { return realize(*selected()).select_item(SelectionAction::remove); }
     return realize(*index).select_item(SelectionAction::select);
 }
 bool List::go_to(std::size_t index) {
@@ -351,6 +430,11 @@ bool List::go_to(std::size_t index) {
     if (!move_to(index)) { return false; }
     if (current_ == index) { reveal(index); }
     return true;
+}
+bool List::select(std::size_t index, SelectionAction action) {
+    if (index >= items_.count) { throw std::out_of_range("Invalid list index"); }
+    if (!selectable(index)) { return false; }
+    return multiple_ ? change_row(index, action) : realize(index).select_item(action);
 }
 List::Index List::index_at(layout::Point point) const noexcept {
     if (point.x < 0 || point.x >= bounds().width || point.y < 0 || point.y >= bounds().height) { return std::nullopt; }
@@ -462,7 +546,16 @@ bool List::tree_key(bool right) {
     return true;
 }
 bool List::navigate(const KeyEvent& e) {
-    if (!interactive() || !e.down || e.alt || e.control || e.shift || !items_.count) { return false; }
+    if (!interactive() || !e.down || e.alt || (!multiple_ && (e.control || e.shift)) || !items_.count) { return false; }
+    if (multiple_ && e.control && !e.shift && e.key == 'A') {
+        if (!(e.keyData & (1L << 30))) { select_range(0, items_.count - 1, false); }
+        return true;
+    }
+    if (multiple_ && e.key == VK_SPACE) {
+        if (e.keyData & (1L << 30)) { return true; }
+        return current_ && move_to(*current_, e.shift, e.control);
+    }
+    if ((e.control || e.shift) && (e.key == VK_RETURN || e.key == VK_LEFT || e.key == VK_RIGHT)) { return false; }
     // A key held down repeats: only its first press chooses, so the key that opened a menu, or
     // chose once, does not go on choosing.
     if (e.key == VK_RETURN || e.key == VK_SPACE) { return (e.keyData & (1L << 30)) ? true : activate_selected(); }
@@ -488,7 +581,11 @@ bool List::navigate(const KeyEvent& e) {
     default: return false;
     }
     for (;;) {
-        if (available(candidate) && move_to(candidate)) {
+        if (available(candidate) && !separator(candidate)) {
+            if (e.control && !e.shift) {
+                if (!anchor_) { anchor_ = current_.value_or(candidate); }
+                set_current(candidate);
+            } else { move_to(candidate, e.shift, e.control); }
             if (current_ == candidate) { reveal(candidate); }
             return true;
         }

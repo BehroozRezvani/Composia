@@ -443,6 +443,16 @@ reports after realizing the rows of its new position.
 layout. `on_visible_rows_changed` reports a change to either end, including after row heights
 change at the same scroll offset. An empty list or viewport has the range `{0, 0}`.
 
+Lists default to single selection. Pass `ListSelection::multiple` to a list to enable
+Ctrl-click and Ctrl+Space to toggle, Shift-click and Shift+navigation to extend from the
+anchor, and Ctrl+A to select every available selectable row. Ctrl+navigation moves the
+keyboard row independently. A plain click or arrow selects one row. `selected_rows()`
+gives the full selection in row order, while `selected()` and the argument to
+`on_selection` give its first row. Each change of membership sends one notification.
+An automation selection query includes offscreen items. Its virtualized item pattern can
+bring an item into view. Selection and enumeration leave the number of row elements bounded
+by the viewport and the current row.
+
 `Items::content` puts elements over a row each time it is realized, such as a button inside
 it. They draw above the row renderer and take the pointer first; a press they leave selects
 the row. `index_at` finds the row at a point in the list, for a drop target, and `refresh`
@@ -452,8 +462,8 @@ gives each row's place in it, so an application can glide an indicator from row 
 compositor animation on its own visual.
 
 For large lists, supply an `Items` count and indexed label callback. The list realizes
-the rows covering the viewport, including partially visible rows, and retains
-the selected row when it scrolls offscreen. Rows take the list's row height, or each its own
+the rows covering the viewport, including partially visible rows. A single-selection list also
+retains its selected row when it scrolls offscreen. Rows take the list's row height, or each its own
 from an `Items::height` callback, which the list reads for every row when the items are set;
 paging moves by the viewport's height either way. Existing rows keep their UIA identity while
 realized, and each reports its place among the rows, or among its siblings in a tree, with
