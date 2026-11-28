@@ -272,6 +272,10 @@ public:
     // can, the given row is selected (or none), and the keyboard rests on `current` if given,
     // else on the selected row. Raises no selection change; the rows are realized again.
     void replace_items(Items, Index selected, Index current = std::nullopt);
+    // Restore a multiple selection, the independent keyboard row, and the origin of Shift
+    // ranges together when the owner has mapped them into a replacement model.
+    void replace_items(Items, std::vector<std::size_t> selected, Index current, Index anchor);
+    [[nodiscard]] Index selection_anchor() const noexcept { return anchor_; }
     void set_row_renderer(RowRenderer);
     // Draws separator rows; an empty renderer restores the default, a line in the border color
     // across the middle, inset by the padding.
@@ -326,7 +330,7 @@ private:
     friend class ContextMenu;
     class Row;
     class VirtualItem;
-    void assign(Items, Index selected, Index current, bool keepView);
+    void assign(Items, std::vector<std::size_t> selected, Index current, Index anchor, bool keepView);
     Row& realize(std::size_t);
     // Where row i starts in the content, and how tall it is, in DIPs; top(count) is the extent.
     [[nodiscard]] double top(std::size_t) const noexcept;

@@ -185,20 +185,25 @@ List::~List() {
 }
 void List::set_items(Items items) {
     const bool notify = !selection_.empty();
-    assign(std::move(items), {}, {}, false);
+    assign(std::move(items), {}, {}, {}, false);
     if (notify) { changed_.emit({}); }
 }
 void List::replace_items(Items items, Index selected, Index current) {
-    assign(std::move(items), selected, current ? current : selected, true);
+    std::vector<std::size_t> rows;
+    if (selected) { rows.push_back(*selected); }
+    assign(std::move(items), std::move(rows), current ? current : selected, selected, true);
 }
-void List::assign(Items items, Index selected, Index current, bool keepView) {
+void List::replace_items(Items items, std::vector<std::size_t> selected, Index current, Index anchor) {
+    assign(std::move(items), std::move(selected), current, anchor, true);
+}
+void List::assign(Items items, std::vector<std::size_t> selected, Index current, Index anchor, bool keepView) {
     if (items.count && !items.label) { throw std::invalid_argument("A list needs row labels"); }
-    if ((selected && *selected >= items.count) || (current && *current >= items.count)) {
+    if (!std::ranges::is_sorted(selected)) { std::ranges::sort(selected); }
+    selected.erase(std::unique(selected.begin(), selected.end()), selected.end());
+    if ((!selected.empty() && selected.back() >= items.count) || (current && *current >= items.count) || (anchor && *anchor >= items.count)) {
         throw std::out_of_range("Invalid list index");
     }
-    if (selected && items.selectable && !items.selectable(*selected)) {
-        throw std::invalid_argument("The row cannot be selected");
-    }
+    if (!multiple_ && selected.size() > 1) { throw std::invalid_argument("A single-selection list takes one selected row"); }
     std::vector<std::size_t> separators;
     if (items.separator) {
         for (std::size_t i = 0; i < items.count; ++i) {
@@ -206,9 +211,10 @@ void List::assign(Items items, Index selected, Index current, bool keepView) {
         }
     }
     const auto isSeparator = [&](std::size_t i) { return std::ranges::binary_search(separators, i); };
-    if ((selected && isSeparator(*selected)) || (current && isSeparator(*current))) {
-        throw std::invalid_argument("A separator cannot be selected or current");
+    for (auto row : selected) {
+        if (isSeparator(row) || (items.selectable && !items.selectable(row))) { throw std::invalid_argument("The row cannot be selected"); }
     }
+    if ((current && isSeparator(*current)) || (anchor && isSeparator(*anchor))) { throw std::invalid_argument("A separator cannot take the keyboard"); }
     std::vector<double> tops;
     float shortest = rowHeight_;
     double extent = double(items.count) * rowHeight_;
@@ -235,7 +241,7 @@ void List::assign(Items items, Index selected, Index current, bool keepView) {
         rows_->remove(*row);
     }
     selection_.clear();
-    anchor_ = selected;
+    anchor_ = anchor;
     current_.reset();
     prefix_.clear();
     items_ = std::move(items);
@@ -256,9 +262,9 @@ void List::assign(Items items, Index selected, Index current, bool keepView) {
     rows_->set_preferred_size({0, static_cast<float>(extent)});
     if (!keepView) { set_scroll_offset(0); }
     invalidate_measure();
-    if (selected) { selection_.push_back(*selected); }
+    selection_ = std::move(selected);
     current_ = current;
-    if (selected && !multiple_) { realize(*selected); }
+    if (!selection_.empty() && !multiple_) { realize(selection_.front()); }
     if (current_) { realize(*current_); }
 }
 void List::set_row_renderer(RowRenderer renderer) { renderer_ = std::move(renderer); invalidate(); }

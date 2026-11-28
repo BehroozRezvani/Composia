@@ -7,6 +7,8 @@ change the API; each change is listed here.
 
 ### Added
 
+- `List::replace_items` can restore a complete selection, keyboard row and Shift anchor together.
+
 - `List::on_drag_started` hands a row drag to the application after releasing pointer capture.
 
 - Lists accept `ListSelection::multiple` for extended keyboard and pointer selection and

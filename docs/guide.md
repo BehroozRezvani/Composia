@@ -452,6 +452,8 @@ gives the full selection in row order, while `selected()` and the argument to
 An automation selection query includes offscreen items. Its virtualized item pattern can
 bring an item into view. Selection and enumeration leave the number of row elements bounded
 by the viewport and the current row.
+When row indices change, the four-argument `replace_items` restores the selected indices,
+current row and `selection_anchor()` together, without a selection notification.
 
 `on_drag_started` receives the pressed row and the original press position in list-local
 DIPs once the pointer crosses the Windows drag threshold. Capture has already been released,

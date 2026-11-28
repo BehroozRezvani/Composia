@@ -454,6 +454,11 @@ int multiselect(const testing::Options&) {
             !list->select(4, SelectionAction::add), "Programmatic selection bypassed the model");
     list->set_items({});
     require(selected({}) && !list->current() && changes == prior + 2, "Model replacement retained old selection");
+    list->replace_items(data, {7, 5, 7}, 8, 5);
+    require(selected({5, 7}) && list->current() == 8 && list->selection_anchor() == 5 &&
+        changes == prior + 2 && list->realized_count() == 1, "Restore realized the selection or announced a user change");
+    list->navigate({VK_DOWN, true, true});
+    require(selected({5, 6, 7, 8, 9}), "Shift navigation lost its restored anchor");
     return 0;
 }
 
