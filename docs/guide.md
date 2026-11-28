@@ -439,6 +439,9 @@ unless `Items::height` says otherwise, and draws a line in the border color, or 
 it can scroll and how long its viewport is, after each layout that changed one of them: from the
 wheel, the keys, the scrollbar, UI Automation, `set_scroll_offset`, or a change in size. A list
 reports after realizing the rows of its new position.
+`List::visible_rows()` gives the partially or fully visible rows as a half-open range after
+layout. `on_visible_rows_changed` reports a change to either end, including after row heights
+change at the same scroll offset. An empty list or viewport has the range `{0, 0}`.
 
 `Items::content` puts elements over a row each time it is realized, such as a button inside
 it. They draw above the row renderer and take the pointer first; a press they leave selects

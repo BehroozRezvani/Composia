@@ -299,17 +299,20 @@ List::Row& List::realize(std::size_t index) {
 void List::on_layout_updated() {
     // The rows from the one at the top of the viewport to the last that starts inside it.
     const double offset = scroll_offset();
-    const auto start = row_at(offset).value_or(items_.count);
-    const auto end = rows_before(offset + bounds().height);
+    RowRange range{};
+    if (bounds().width > 0 && bounds().height > 0) {
+        if (const auto start = row_at(offset)) { range = {*start, rows_before(offset + bounds().height)}; }
+    }
     for (auto n = realized_count(); n > 0; --n) {
         auto& row = static_cast<Row&>(*rows_->children()[n - 1]);
-        if (selected_ != row.index && current_ != row.index && (row.index < start || row.index >= end)) {
+        if (selected_ != row.index && current_ != row.index && (row.index < range.first || row.index >= range.end)) {
             row.owner = nullptr;
             rows_->remove(row);
         } else { row.set_preferred_size({bounds().width, row_height(row.index)}); }
     }
-    for (auto i = start; i < end; ++i) { realize(i); }
-    // Last, so a handler finds the rows of the new position realized.
+    for (auto i = range.first; i < range.end; ++i) { realize(i); }
+    // Both notifications see the rows of the new position realized.
+    if (std::exchange(visible_, range) != range) { visibleChanged_.emit(range); }
     ScrollView::on_layout_updated();
 }
 bool List::on_context_menu(const ContextMenuEvent& e) {

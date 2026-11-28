@@ -783,6 +783,28 @@ int scrolled(const testing::Options&) {
     list->set_scroll_offset(200);
     listTree.update_layout();
     require(top == std::optional<std::size_t>{10} && list->realized_count() >= 5, "A list reported before its rows moved");
+    using Range = ui::List::RowRange;
+    std::vector<Range> ranges;
+    auto visible = list->on_visible_rows_changed([&](Range r) {
+        require(list->visible_rows() == r, "Visible range was published before layout");
+        ranges.push_back(r);
+    });
+    require(list->visible_rows() == Range{10, 15}, "Exact lower edge included a hidden row");
+    list->set_scroll_offset(201);
+    listTree.update_layout();
+    list->set_scroll_offset(202);
+    listTree.update_layout();
+    require(ranges == std::vector<Range>{{10, 16}}, "Partly visible rows or duplicate notification");
+    auto changedHeights = list->items();
+    changedHeights.height = [](std::size_t i) { return i % 2 == 0 ? 30.f : 10.f; };
+    list->set_scroll_offset(225);
+    listTree.update_layout();
+    list->replace_items(std::move(changedHeights), {});
+    listTree.update_layout();
+    require(ranges.back() == Range{10, 17} && list->scroll_offset() == 225, "Changed heights at the same offset");
+    list->set_items({});
+    listTree.update_layout();
+    require(ranges.back() == Range{} && list->visible_rows() == Range{}, "Empty list retained a visible row");
     return 0;
 }
 

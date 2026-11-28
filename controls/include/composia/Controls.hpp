@@ -253,6 +253,10 @@ enum class ListRole { list, menu };
 class List final : public ScrollView {
 public:
     using Index = std::optional<std::size_t>;
+    struct RowRange {
+        std::size_t first{}, end{}; // Includes first, excludes end.
+        bool operator==(const RowRange&) const = default;
+    };
     using RowRenderer = std::function<void(ScopedSurfaceDraw&, std::size_t, std::wstring_view,
                                             layout::Size, State, const StyleTokens&)>;
     using SeparatorRenderer = std::function<void(ScopedSurfaceDraw&, std::size_t, layout::Size, const StyleTokens&)>;
@@ -299,6 +303,9 @@ public:
     // cannot be selected.
     bool activate_selected();
     [[nodiscard]] std::size_t realized_count() const noexcept;
+    // The rows at least partly visible at the last layout. An empty viewport gives {0, 0}.
+    [[nodiscard]] RowRange visible_rows() const noexcept { return visible_; }
+    Connection on_visible_rows_changed(std::function<void(RowRange)> f) { return visibleChanged_.connect(std::move(f)); }
     Connection on_selection(std::function<void(Index)> f) { return changed_.connect(std::move(f)); }
     Connection on_activate(std::function<void(std::size_t)> f) { return activated_.connect(std::move(f)); }
     // In a tree, asks to show (true) or fold (false) a row's children: Right on a folded row,
@@ -356,6 +363,8 @@ private:
     mutable std::vector<std::vector<std::size_t>> peerGroups_;
     mutable std::unordered_map<std::size_t, std::size_t> peerGroup_;
     Index selected_, current_;
+    RowRange visible_{};
+    Signal<RowRange> visibleChanged_;
     float rowHeight_;
     bool menu_;
     bool popupFocus_{};

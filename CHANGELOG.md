@@ -7,6 +7,8 @@ change the API; each change is listed here.
 
 ### Added
 
+- `List::visible_rows` and `on_visible_rows_changed` give the first visible row and the end of
+  the visible range after layout.
 - `ElementLayout::padding` insets a container's children by `layout::Insets` and adds to its
   intrinsic size.
 - `HostedWindow` places a child window over a retained element: it follows layout and
