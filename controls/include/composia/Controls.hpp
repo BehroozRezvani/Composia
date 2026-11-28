@@ -366,6 +366,7 @@ private:
     void set_current(Index);
     void invalidate_row(std::size_t);
     void synchronize_selection();
+    void on_focus_changed(bool gained) override;
     void on_layout_updated() override;
     // Selects the row under a right click first; the keyboard's position is the selected row's.
     bool on_context_menu(const ContextMenuEvent&) override;

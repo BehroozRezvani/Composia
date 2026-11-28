@@ -150,6 +150,9 @@ change the API; each change is listed here.
 
 ### Fixed
 
+- Keyboard entry gives a multiple-selection list a current row without changing selection.
+  Upward navigation shows the separator above a group when it fits with the first item.
+
 - A partial repaint after a commit could show a virtual surface's tiles outside the repainted
   area. A virtual surface draw now flushes its Direct2D commands before ending the update.
 - An `ElementWindow` lays its tree out before opening its surface to paint or take a snapshot.

@@ -108,6 +108,10 @@ int selection_providers(const testing::Options& options) {
     ElementWindow window(app, L"Selected tracks", 240, 140, list);
     window.show(SW_SHOWNOACTIVATE);
     flush(window);
+    SendMessageW(window.hwnd(), WM_KEYDOWN, VK_F8, 0);
+    window.elements().focus(nullptr);
+    require(window.focus_element(*list) && list->current() == 0 && !list->selected(),
+            "Keyboard entry did not focus a row independently of selection");
     list->select(0);
     list->navigate({VK_END, true, false, true});
     list->navigate({VK_SPACE, true, false, true});

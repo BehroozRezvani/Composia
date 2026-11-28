@@ -591,6 +591,15 @@ bool List::tree_key(bool right) {
     }
     return true;
 }
+void List::on_focus_changed(bool gained) {
+    ScrollView::on_focus_changed(gained);
+    if (!gained || !multiple_ || current_ || !focus_visible()) { return; }
+    // Entering with the keyboard gives it a row to act on without selecting anything.
+    if (const auto row = selected()) { set_current(row); return; }
+    for (std::size_t i = 0; i < items_.count; ++i) {
+        if (!separator(i) && available(i)) { set_current(i); return; }
+    }
+}
 bool List::navigate(const KeyEvent& e) {
     if (!interactive() || !e.down || e.alt || (!multiple_ && (e.control || e.shift)) || !items_.count) { return false; }
     if (multiple_ && e.control && !e.shift && e.key == 'A') {
@@ -632,7 +641,15 @@ bool List::navigate(const KeyEvent& e) {
                 if (!anchor_) { anchor_ = current_.value_or(candidate); }
                 set_current(candidate);
             } else { move_to(candidate, e.shift, e.control); }
-            if (current_ == candidate) { reveal(candidate); }
+            if (current_ == candidate) {
+                reveal(candidate);
+                if (e.key == VK_HOME || e.key == VK_UP || e.key == VK_PRIOR) {
+                    // Keep the separator above a group with its first item when both fit.
+                    auto first = candidate;
+                    while (first && separator(first - 1) && top(candidate + 1) - top(first - 1) <= bounds().height) { --first; }
+                    if (top(first) < scroll_offset()) { set_scroll_offset(static_cast<float>(top(first))); }
+                }
+            }
             return true;
         }
         if (backwards ? candidate == 0 : candidate == last) { return true; }

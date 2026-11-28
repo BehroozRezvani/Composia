@@ -609,6 +609,11 @@ int separators(const testing::Options&) {
     require(list->current() == 1, "Home landed on a separator");
     tree.key({VK_END, true});
     require(list->current() == 3, "End landed on a separator");
+    tree.set_viewport({160, 48});
+    tree.update_layout();
+    list->go_to(3);
+    tree.key({VK_HOME, true});
+    require(list->current() == 1 && list->scroll_offset() == 0, "Home left the leading group separator out of view");
     return 0;
 }
 

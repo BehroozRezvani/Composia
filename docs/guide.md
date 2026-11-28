@@ -446,7 +446,9 @@ change at the same scroll offset. An empty list or viewport has the range `{0, 0
 Lists default to single selection. Pass `ListSelection::multiple` to a list to enable
 Ctrl-click and Ctrl+Space to toggle, Shift-click and Shift+navigation to extend from the
 anchor, and Ctrl+A to select every available selectable row. Ctrl+navigation moves the
-keyboard row independently. A plain click or arrow selects one row. `selected_rows()`
+keyboard row independently. Entering with the keyboard can focus a row before a selection
+is made. Moving up to the start of a group shows its preceding separator when it fits.
+A plain click or arrow selects one row. `selected_rows()`
 gives the full selection in row order, while `selected()` and the argument to
 `on_selection` give its first row. Each change of membership sends one notification.
 An automation selection query includes offscreen items. Its virtualized item pattern can
