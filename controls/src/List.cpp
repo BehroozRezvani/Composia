@@ -78,8 +78,46 @@ public:
     bool on_pointer(const PointerEvent& e) override {
         // Presses on a separator do nothing; the wheel goes on to the list.
         if (separator) { return false; }
-        if (e.kind == PointerEvent::Kind::down) { doubleClick = e.doubleClick; modifiers = e.modifiers; }
+        if (e.kind == PointerEvent::Kind::down && e.button == PointerEvent::Button::left) {
+            doubleClick = e.doubleClick;
+            modifiers = e.modifiers;
+            const bool handled = Pressable::on_pointer(e);
+            if (state().pressed && owner && owner->dragStarted_.connected() && owner->selectable(index)) {
+                const auto* window = host_window();
+                const auto dpi = window ? window->dpi() : USER_DEFAULT_SCREEN_DPI;
+                const float scale = static_cast<float>(dpi) / USER_DEFAULT_SCREEN_DPI;
+                press = DragPress{list_position(e.position), {
+                    std::abs(GetSystemMetricsForDpi(SM_CXDRAG, dpi)) / scale,
+                    std::abs(GetSystemMetricsForDpi(SM_CYDRAG, dpi)) / scale}};
+            }
+            return handled;
+        }
+        if (e.kind == PointerEvent::Kind::move && press && owner && owner->dragStarted_.connected()) {
+            const auto point = list_position(e.position);
+            const auto start = press->start;
+            if (std::abs(point.x - start.x) > press->distance.width || std::abs(point.y - start.y) > press->distance.height) {
+                // A drag handler may enter a modal loop or replace the model. Finish the
+                // press before selecting or handing it off so its release cannot click.
+                release_pointer();
+                if (owner && interactive() && !owner->selected_row(index)) {
+                    owner->move_to(index, modifiers & MK_SHIFT, modifiers & MK_CONTROL);
+                }
+                if (owner && interactive() && owner->selected_row(index)) {
+                    owner->set_current(index);
+                    owner->dragStarted_.emit(index, start);
+                }
+                return true;
+            }
+        }
         return Pressable::on_pointer(e);
+    }
+    void on_capture_lost() noexcept override {
+        press.reset();
+        Pressable::on_capture_lost();
+    }
+    layout::Point list_position(layout::Point local) const noexcept {
+        const auto row = viewport_bounds(), list = owner->viewport_bounds();
+        return {local.x + row.x - list.x, local.y + row.y - list.y};
     }
     void choose(bool invoke, unsigned keys = 0) {
         if (owner && owner->move_to(index, keys & MK_SHIFT, keys & MK_CONTROL) && owner && owner->current() == index && invoke) {
@@ -119,6 +157,8 @@ public:
     Connection availability;
     bool doubleClick{};
     unsigned modifiers{};
+    struct DragPress { layout::Point start; layout::Size distance; };
+    std::optional<DragPress> press;
 };
 
 List::List(std::wstring name, Items items, float rowHeight, float height, ListRole role, ListSelection selection)

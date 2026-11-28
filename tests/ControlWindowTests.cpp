@@ -37,6 +37,67 @@ template <class T> wil::com_ptr<T> pattern(IUIAutomationElement* node, PATTERNID
     return result;
 }
 
+int row_drag(const testing::Options& options) {
+    Application app(options.warp);
+    namespace ui = composia::controls;
+    ui::Items items{100, [](std::size_t i) { return std::to_wstring(i); }};
+    int clicks{};
+    items.content = [&](std::size_t i) -> std::shared_ptr<Element> {
+        return i == 4 ? std::make_shared<ui::Button>(L"Play", [&] { ++clicks; }) : nullptr;
+    };
+    auto list = std::make_shared<ui::List>(L"Tracks", items, 24, 120, ui::ListRole::list, ui::ListSelection::multiple);
+    auto root = std::make_shared<Element>(ElementLayout{.padding = {10, 12, 10, 12}});
+    root->add(list);
+    ElementWindow window(app, L"Row drag", 320, 220, root);
+    window.show(SW_SHOWNOACTIVATE);
+    flush(window);
+    list->set_scroll_offset(48);
+    window.elements().update_layout();
+    const auto send = [&](UINT message, WPARAM keys, float x, float y) {
+        const auto b = list->viewport_bounds();
+        const auto scale = window.scale();
+        SendMessageW(window.hwnd(), message, keys, MAKELPARAM(std::lround((b.x + x) * scale), std::lround((b.y + y) * scale)));
+        window.rethrow_callback_error();
+    };
+    const float threshold = std::abs(GetSystemMetricsForDpi(SM_CXDRAG, window.dpi())) / window.scale();
+    const float beyond = 12 + threshold + 2;
+    const auto down = [&](float y) { send(WM_LBUTTONDOWN, MK_LBUTTON, 12, y); };
+    const auto move = [&](float x, float y) { send(WM_MOUSEMOVE, MK_LBUTTON, x, y); };
+    const auto up = [&](float y) { send(WM_LBUTTONUP, 0, 12, y); };
+    list->select(2);
+    list->select(3, SelectionAction::add);
+    int drags{}, activations{};
+    std::size_t dragged{};
+    auto activated = list->on_activate([&](std::size_t) { ++activations; });
+    auto connection = list->on_drag_started([&](std::size_t row, layout::Point start) {
+        require(GetCapture() != window.hwnd() && !window.pointer_captured(), "Drag callback still owned native capture");
+        require(std::abs(start.x - 12) <= 1 && list->index_at(start) == row, "Drag origin was not the list-local press");
+        dragged = row;
+        ++drags;
+    });
+    down(10);
+    require(GetCapture() == window.hwnd(), "Drag press did not take native capture");
+    move(12 + threshold / 2, 10);
+    require(!drags && list->selected_rows().size() == 2, "Sub-threshold move started a drag or collapsed the group");
+    move(beyond, 10); move(beyond + 10, 10); up(10);
+    require(drags == 1 && dragged == 2 && list->current() == 2 && list->selected_rows().size() == 2 && !activations,
+            "Drag repeated, activated, or lost its group");
+    down(10); up(10);
+    require(list->selected_rows().size() == 1 && list->selected() == 2, "Ordinary click did not collapse the group");
+    down(34); move(beyond, 34); up(34);
+    require(drags == 2 && dragged == 3 && list->selected() == 3, "Dragging an unselected row left the wrong payload");
+    down(10);
+    SendMessageW(window.hwnd(), WM_CANCELMODE, 0, 0);
+    move(beyond, 10); up(10);
+    require(drags == 2 && list->selected() == 3, "A cancelled gesture started a drag or clicked");
+    down(58); move(beyond, 58); up(58);
+    require(drags == 2 && clicks == 1, "The row stole its child button's gesture");
+    auto reset = list->on_selection([&](ui::List::Index row) { if (row == 2) { list->set_items({}); } });
+    down(10); move(beyond, 10); up(10);
+    require(drags == 2 && !list->items().count, "The drag used a row invalidated by its selection callback");
+    return 0;
+}
+
 int selection_providers(const testing::Options& options) {
     Application app(options.warp);
     namespace ui = composia::controls;
@@ -512,5 +573,5 @@ int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"interaction", interaction}, {"fixture", fixture}, {"tokens", tokens}, {"scrollbar-drawing", scrollbar},
         {"separator-drawing", separator_drawing}, {"menu-states", menu_states},
         {"dropdown-window", dropdown_window}, {"menu-window", menu_window}, {"context-menu", context_menu},
-        {"overlay", overlay}, {"selection-providers", selection_providers}});
+        {"overlay", overlay}, {"selection-providers", selection_providers}, {"row-drag", row_drag}});
 }

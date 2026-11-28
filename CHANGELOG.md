@@ -7,6 +7,8 @@ change the API; each change is listed here.
 
 ### Added
 
+- `List::on_drag_started` hands a row drag to the application after releasing pointer capture.
+
 - Lists accept `ListSelection::multiple` for extended keyboard and pointer selection and
   expose selected offscreen items to UI Automation.
 

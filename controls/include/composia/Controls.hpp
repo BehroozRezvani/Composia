@@ -313,6 +313,9 @@ public:
     Connection on_visible_rows_changed(std::function<void(RowRange)> f) { return visibleChanged_.connect(std::move(f)); }
     Connection on_selection(std::function<void(Index)> f) { return changed_.connect(std::move(f)); }
     Connection on_activate(std::function<void(std::size_t)> f) { return activated_.connect(std::move(f)); }
+    // A left press on a selectable row crossed the system drag threshold. The application
+    // receives the pressed row and the press position in list DIPs after capture is released.
+    Connection on_drag_started(std::function<void(std::size_t, layout::Point)> f) { return dragStarted_.connect(std::move(f)); }
     // In a tree, asks to show (true) or fold (false) a row's children: Right on a folded row,
     // Left on an open one, or UI Automation's ExpandCollapse. The list changes nothing itself;
     // the owner updates its rows and sets them again.
@@ -390,6 +393,7 @@ private:
     SeparatorRenderer separatorRenderer_;
     Signal<Index> changed_;
     Signal<std::size_t> activated_;
+    Signal<std::size_t, layout::Point> dragStarted_;
     Signal<std::size_t, bool> expand_;
 };
 

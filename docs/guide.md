@@ -453,6 +453,11 @@ An automation selection query includes offscreen items. Its virtualized item pat
 bring an item into view. Selection and enumeration leave the number of row elements bounded
 by the viewport and the current row.
 
+`on_drag_started` receives the pressed row and the original press position in list-local
+DIPs once the pointer crosses the Windows drag threshold. Capture has already been released,
+so the handler can start a native drag using its own payload. Dragging a selected row keeps
+the whole selection. Releasing within the threshold performs the usual click.
+
 `Items::content` puts elements over a row each time it is realized, such as a button inside
 it. They draw above the row renderer and take the pointer first; a press they leave selects
 the row. `index_at` finds the row at a point in the list, for a drop target, and `refresh`
