@@ -57,6 +57,9 @@ public:
     void set_align(std::optional<layout::Align>);
     [[nodiscard]] std::optional<layout::Align> align() const noexcept { return align_; }
     void set_offset(layout::Point);            // Translation after layout, in parent DIPs.
+    // Optional local clip, shared by painting, pointer hit testing and hosted descendants.
+    // Layout keeps the full size, including the part outside the clip.
+    void set_clip(std::optional<layout::Rect>);
     void set_z_index(int);
     void set_focusable(bool);
     [[nodiscard]] bool focusable() const noexcept { return focusable_; }
@@ -157,6 +160,7 @@ private:
     std::span<Element* const> visible_children(layout::Rect local, bool point = false);
     void draw(ScopedSurfaceDraw&, layout::Point origin, layout::Rect clip);
     Element* hit(layout::Point local);
+    [[nodiscard]] layout::Rect local_clip() const noexcept;
     bool reveal(bool scroll);
     Element* last_descendant() noexcept;
     Element* adjacent(bool backwards) noexcept;
@@ -171,6 +175,7 @@ private:
     std::vector<Element*> order_;
     ElementLayout layout_;
     layout::Rect bounds_{};
+    std::optional<layout::Rect> clip_;
     layout::Size preferred_{}, desired_{}, constraint_{};
     layout::Point offset_{};
     float grow_{}, basis_{}, basisCross_{}, scrollOffset_{}, scrollLimit_{};

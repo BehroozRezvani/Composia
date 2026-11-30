@@ -16,6 +16,7 @@ struct Size {
 
 struct Rect {
     float x{}, y{}, width{}, height{};
+    bool operator==(const Rect&) const = default;
     // True for points inside the left and top edges and before the right and bottom edges.
     [[nodiscard]] bool contains(float px, float py) const noexcept {
         return px >= x && py >= y && px < x + width && py < y + height;

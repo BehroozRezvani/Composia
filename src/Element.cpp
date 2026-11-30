@@ -222,10 +222,30 @@ bool Element::focus_visible() const noexcept {
 }
 void Element::update_host_layout() { if (tree_) { tree_->update_layout(); } }
 
+Rect Element::local_clip() const noexcept {
+    const Rect box{0, 0, bounds_.width, bounds_.height};
+    return clip_ ? intersection(box, *clip_) : box;
+}
+
+void Element::set_clip(std::optional<Rect> clip) {
+    check_mutation();
+    if (clip) {
+        validate_size({clip->width, clip->height});
+        if (!std::isfinite(clip->x) || !std::isfinite(clip->y)) { throw std::invalid_argument("Expected a finite clip"); }
+    }
+    if (clip == clip_) { return; }
+    invalidate();
+    clip_ = clip;
+    invalidate();
+    mark_layout(false);
+}
+
 Rect Element::viewport_bounds(bool clipped) const noexcept {
-    auto box = bounds_;
+    auto box = clipped ? local_clip() : Rect{0, 0, bounds_.width, bounds_.height};
+    box.x += bounds_.x;
+    box.y += bounds_.y;
     for (auto* p = parent_; p; p = p->parent_) {
-        if (clipped) { box = intersection(box, {0, 0, p->bounds_.width, p->bounds_.height}); }
+        if (clipped) { box = intersection(box, p->local_clip()); }
         box.x += p->bounds_.x;
         box.y += p->bounds_.y;
     }
@@ -243,7 +263,7 @@ void Element::invalidate(Rect r) {
     if (!std::isfinite(r.x) || !std::isfinite(r.y)) { throw std::invalid_argument("Expected a finite rectangle"); }
     for (auto* p = this; p; p = p->parent_) {
         const auto box = p->bounds_;
-        r = intersection(r, {0, 0, box.width, box.height});
+        r = intersection(r, p->local_clip());
         if (empty(r)) { return; }
         r.x += box.x;
         r.y += box.y;
@@ -305,7 +325,7 @@ Element* Element::hit(Point local) {
     for (auto* child : visible_children({local.x, local.y, 0, 0}, true) | std::views::reverse) {
         if (child->hostsVisual_) { continue; }   // Hosted visuals let the pointer through.
         const auto box = child->bounds_;
-        if (box.contains(local.x, local.y)) { return child->hit({local.x - box.x, local.y - box.y}); }
+        if (child->local_clip().contains(local.x - box.x, local.y - box.y)) { return child->hit({local.x - box.x, local.y - box.y}); }
     }
     return this;
 }
@@ -313,7 +333,8 @@ Element* Element::hit(Point local) {
 void Element::draw(ScopedSurfaceDraw& surface, Point origin, Rect clip) {
     origin.x += bounds_.x;
     origin.y += bounds_.y;
-    clip = intersection(clip, {origin.x, origin.y, bounds_.width, bounds_.height});
+    const auto local = local_clip();
+    clip = intersection(clip, {origin.x + local.x, origin.y + local.y, local.width, local.height});
     if (empty(clip)) { return; }
     const auto dc = surface.context().get();
     D2D1::Matrix3x2F base;
@@ -443,7 +464,7 @@ void ElementTree::paint(ScopedSurfaceDraw& surface, Rect area) {
 Element* ElementTree::hit_test(Point p) {
     update_layout();
     const auto r = root_->bounds_;
-    if (p.x < 0 || p.y < 0 || p.x >= viewport_.width || p.y >= viewport_.height || !r.contains(p.x, p.y)) { return nullptr; }
+    if (p.x < 0 || p.y < 0 || p.x >= viewport_.width || p.y >= viewport_.height || !root_->local_clip().contains(p.x - r.x, p.y - r.y)) { return nullptr; }
     return root_->hit({p.x - r.x, p.y - r.y});
 }
 
@@ -460,7 +481,7 @@ bool Element::reveal(bool scroll) {
             start -= offset - p->scrollOffset_;
             if (scroll) { p->set_scroll_offset(offset); }
         }
-        box = intersection(box, {0, 0, p->bounds_.width, p->bounds_.height});
+        box = intersection(box, p->local_clip());
         if (empty(box)) { return false; }
         box.x += p->bounds_.x;
         box.y += p->bounds_.y;

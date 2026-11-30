@@ -257,6 +257,26 @@ int layout_hooks(const testing::Options&) {
     return 0;
 }
 
+int clipping(const testing::Options&) {
+    auto root = std::make_shared<Element>();
+    auto child = std::make_shared<Element>(), content = std::make_shared<Element>();
+    root->add(child);
+    child->add(content);
+    ElementTree tree(root);
+    tree.set_viewport({80, 60});
+    (void)tree.take_dirty_bounds();
+    child->set_clip(layout::Rect{5, 10, 40, 20});
+    require(tree.hit_test({8, 15}) == content.get() && tree.hit_test({8, 32}) == root.get(), "Clipped hit area");
+    require(same(content->viewport_bounds(), {0, 0, 80, 60}) && same(content->viewport_bounds(true), {5, 10, 40, 20}),
+        "Clipping changed layout or failed to clip a descendant");
+    require(tree.take_dirty_bounds() == layout::Rect{0, 0, 80, 60}, "Clipping did not damage the old pixels");
+    content->invalidate();
+    require(tree.take_dirty_bounds() == layout::Rect{5, 10, 40, 20}, "Clipped descendant damaged outside its clip");
+    child->set_clip(std::nullopt);
+    require(tree.hit_test({8, 32}) == content.get(), "Clearing the clip did not restore input");
+    return 0;
+}
+
 int routing(const testing::Options&) {
     auto root = std::make_shared<Probe>();
     auto back = leaf(10, 10), panel = leaf(40, 40), front = leaf(20, 20);
@@ -518,6 +538,6 @@ int alignment(const testing::Options&) {
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"layout", arrangement}, {"alignment", alignment}, {"routing", routing}, {"cursors", cursors}, {"layout-hooks", layout_hooks}, {"damage", damage},
+    return testing::run(argc, argv, {{"layout", arrangement}, {"alignment", alignment}, {"routing", routing}, {"clipping", clipping}, {"cursors", cursors}, {"layout-hooks", layout_hooks}, {"damage", damage},
         {"context-menu", context_menu}, {"hover", hover}});
 }
