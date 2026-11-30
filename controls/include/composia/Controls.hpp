@@ -276,6 +276,13 @@ public:
     // ranges together when the owner has mapped them into a replacement model.
     void replace_items(Items, std::vector<std::size_t> selected, Index current, Index anchor);
     [[nodiscard]] Index selection_anchor() const noexcept { return anchor_; }
+    // Reveal or close a consecutive range of live rows from its top edge. Rows underneath move
+    // with it. Calling again on the same range reverses from the last displayed extent. The
+    // callback runs on the UI thread after each change (true at the destination). On closing,
+    // the owner can remove the hidden rows there. Replacing the items cancels the transition.
+    void animate_rows(RowRange, bool open, std::chrono::milliseconds, std::function<void(bool finished)>);
+    // Cancel the callback and restore the full extent.
+    void end_row_animation();
     void set_row_renderer(RowRenderer);
     // Draws separator rows; an empty renderer restores the default, a line in the border color
     // across the middle, inset by the padding.
@@ -332,6 +339,11 @@ private:
     class VirtualItem;
     void assign(Items, std::vector<std::size_t> selected, Index current, Index anchor, bool keepView);
     Row& realize(std::size_t);
+    struct RowAnimation;
+    std::shared_ptr<RowAnimation> animation_;
+    [[nodiscard]] double natural_top(std::size_t) const noexcept;
+    void position_row(Row&);
+    void show_range(double);
     // Where row i starts in the content, and how tall it is, in DIPs; top(count) is the extent.
     [[nodiscard]] double top(std::size_t) const noexcept;
     [[nodiscard]] float row_height(std::size_t) const noexcept;
@@ -368,6 +380,7 @@ private:
     void synchronize_selection();
     void on_focus_changed(bool gained) override;
     void on_layout_updated() override;
+    void on_detaching() noexcept override;
     // Selects the row under a right click first; the keyboard's position is the selected row's.
     bool on_context_menu(const ContextMenuEvent&) override;
     bool on_key(const KeyEvent& e) override { return navigate(e); }

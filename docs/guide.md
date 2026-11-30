@@ -414,6 +414,12 @@ also reports its level; the owner changes its rows and sets them again. The list
 rows for the pointer: a renderer draws the expander, and the owner toggles from `on_activate`
 or from a control in the row.
 
+`List::animate_rows` reveals or closes a contiguous range from its top edge. Supply the expanded
+rows for the transition and remove the departing rows on completion. The Windows compositor
+drives the reveal amount. The list applies its latest value to retained layout, clipping and input,
+and presents the painted rows with their hosted visuals. Calling it again on the same range
+reverses from the displayed extent. A zero duration applies the destination immediately.
+
 A list is a List of ListItems to UI Automation, or a Tree of TreeItems when its items have
 levels or expansion states. `ListRole::menu` makes it a Menu of MenuItems instead, for a popup
 menu the application shows itself: one click chooses a row, as in a picker's popup, where a

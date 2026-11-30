@@ -29,6 +29,9 @@ public:
     // Gives keyboard focus to this window and reveals the requested retained tab stop. For a
     // HostedWindow element, the focus goes to its window.
     bool focus_element(Element&);
+    // Present pending tree damage and the placement of hosted visuals in the same dispatcher
+    // update. Requests coalesce; useful when one animation moves painted and hosted content.
+    void request_frame();
     [[nodiscard]] ElementTree& elements() noexcept { return tree_; }
     // A picture of an area of the tree (viewport DIPs) as it draws now: a sprite of the area's
     // size with a surface of its own, painted once. It holds the tree's own drawing, not hosted
@@ -74,7 +77,7 @@ private:
     winrt::com_ptr<struct ElementAutomation> automation_;
     ElementTree tree_;
     CompositionWindowTarget target_;
-    bool pointerFocus_{};
+    bool pointerFocus_{}, frameRequested_{};
     std::weak_ptr<Element> previousFocus_;
     wil::unique_hwnd tooltip_;
     Timer tipDelay_{application(), [this] { show_tooltip(); }};

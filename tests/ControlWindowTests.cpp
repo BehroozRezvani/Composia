@@ -564,6 +564,46 @@ int overlay(const testing::Options& options) {
     require(!layer.Parent(), "Removing the overlay left it in the window");
     return 0;
 }
+int live_rows(const testing::Options& options) {
+    namespace ui = composia::controls;
+    using namespace std::chrono_literals;
+    Application app(options.warp);
+    auto bar = app.compositor().CreateSpriteVisual();
+    bar.Size({20, 3});
+    bar.Brush(app.compositor().CreateColorBrush({255, 255, 255, 255}));
+    auto items = ui::Items::strings({L"Parent", L"First child", L"Second child", L"Next"});
+    items.content = [&](std::size_t row) -> std::shared_ptr<Element> {
+        return row == 3 ? std::make_shared<HostedVisual>(bar) : nullptr;
+    };
+    auto list = std::make_shared<ui::List>(L"Rows", items, 40, 200);
+    list->set_row_renderer([](ScopedSurfaceDraw& draw, std::size_t row, std::wstring_view, layout::Size size,
+                              ui::State, const ui::StyleTokens&) {
+        draw.context()->FillRectangle({0, 0, size.width, size.height}, draw.solid_brush(row == 3 ? 0x408020 : 0x202040));
+    });
+    ElementWindow window(app, L"Live rows", 240, 220, list);
+    window.show(SW_SHOWNOACTIVATE);
+    flush(window);
+    bool finished{};
+    list->animate_rows({1, 3}, false, 800ms, [&](bool done) { finished = done; });
+    require(pump_until([&] {
+        app.commit();
+        const float y = list->row_bounds(3).y;
+        return y > 45 && y < 110;
+    }), "No intermediate live row position");
+    flush(window);
+    const auto y = list->row_bounds(3).y;
+    require(!finished && bar.Parent() && std::abs(bar.Parent().Offset().y - y) < 0.05f, "Hosted visual left its moving row");
+    const auto pixel = [&](float at) {
+        return testing::surface_pixel(app, window.composition_target().surface(), LONG(30 * window.scale()), LONG(at * window.scale()));
+    };
+    require(testing::matches(pixel(y + 2), 0x408020) && testing::matches(pixel(y - 2), 0x202040),
+        "Painted rows did not meet at the live boundary");
+    require(list->index_at({30, y + 2}) == 3 && list->index_at({30, y - 2}) != 3, "Input missed the moving row");
+    list->animate_rows({1, 3}, true, 800ms, [&](bool done) { finished = done; });
+    require(list->row_bounds(3).y == y, "Reversal jumped");
+    require(pump_until([&] { app.commit(); return finished; }) && list->row_bounds(3).y == 120, "Reversal did not reopen");
+    return 0;
+}
 int fixture(const testing::Options& options) {
     Application app(options.warp);
     playback::Playback panel(app);
@@ -577,5 +617,5 @@ int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"interaction", interaction}, {"fixture", fixture}, {"tokens", tokens}, {"scrollbar-drawing", scrollbar},
         {"separator-drawing", separator_drawing}, {"menu-states", menu_states},
         {"dropdown-window", dropdown_window}, {"menu-window", menu_window}, {"context-menu", context_menu},
-        {"overlay", overlay}, {"selection-providers", selection_providers}, {"row-drag", row_drag}});
+        {"overlay", overlay}, {"live-rows", live_rows}, {"selection-providers", selection_providers}, {"row-drag", row_drag}});
 }

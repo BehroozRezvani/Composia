@@ -201,6 +201,11 @@ composition::SpriteVisual ElementWindow::snapshot(layout::Rect area) {
     return sprite;
 }
 
+void ElementWindow::request_frame() {
+    frameRequested_ = true;
+    tree_.schedule();
+}
+
 void ElementWindow::on_resize() {
     const auto b = client_bounds();
     tree_.set_viewport({b.width, b.height});
@@ -257,8 +262,10 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
     }
     if (message == WM_GETOBJECT && static_cast<LONG>(lparam) == UiaRootObjectId) { ElementAutomation::attach(*this); }
     if (message == update_message()) {
+        const bool frame = std::exchange(frameRequested_, false);
         if (const auto region = tree_.take_dirty_bounds()) { invalidate(*region); }
         tree_.place_windows();
+        if (frame && hwnd()) { UpdateWindow(hwnd()); }
         hand_focus_to_hosted_window();
         refresh_tooltip();
         ElementAutomation::refresh(*this);

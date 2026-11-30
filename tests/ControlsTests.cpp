@@ -871,11 +871,37 @@ int scrolled(const testing::Options&) {
     return 0;
 }
 
+// A list without a window applies the destination immediately. Its geometry, realization
+// and input still follow the same rules as at the end of a compositor transition.
+int disclosure(const testing::Options&) {
+    ui::Items items{10000, [](std::size_t i) { return std::to_wstring(i); }};
+    items.height = [](std::size_t i) { return i % 2 ? 20.f : 30.f; };
+    auto list = std::make_shared<ui::List>(L"Rows", items);
+    ElementTree tree(list);
+    tree.set_viewport({180, 150});
+    tree.update_layout();
+    const auto before = list->row_bounds(9990).y;
+    int completions{};
+    list->animate_rows({2, 9990}, false, std::chrono::milliseconds{240}, [&](bool done) { completions += done; });
+    tree.update_layout();
+    require(completions == 1 && list->row_bounds(9990).y == 50 && list->row_bounds(2).height == 0, "Closed range geometry");
+    require(list->index_at({5, 49}) == 1 && list->index_at({5, 50}) == 9990, "Hit a folded row");
+    require(list->realized_count() < 10, "Realized the hidden range between visible rows");
+    list->animate_rows({2, 9990}, true, std::chrono::milliseconds{0}, [&](bool done) { completions += done; });
+    tree.update_layout();
+    require(completions == 2 && list->index_at({5, 50}) == 2 && list->row_bounds(9990).y == before, "Reopened range geometry");
+    list->end_row_animation();
+    list->set_items(ui::Items::strings({L"New"}));
+    tree.update_layout();
+    require(list->row_bounds(0).height == 32 && list->realized_count() == 1, "Replacement inherited a clip");
+    return 0;
+}
+
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"behaviour", behaviour}, {"virtualization", virtualization}, {"popup", popup}, {"choices", choices},
         {"scrolled", scrolled}, {"multiselect", multiselect},
         {"separators", separators}, {"positions", positions}, {"checks", checks}, {"stays-open", stays_open}, {"roles", roles},
         {"style", style}, {"scrollbar", scrollbar}, {"context", context}, {"heights", heights},
-        {"current", current}, {"tree", tree}, {"replace", replace},
+        {"current", current}, {"tree", tree}, {"replace", replace}, {"disclosure", disclosure},
         {"content", content}});
 }

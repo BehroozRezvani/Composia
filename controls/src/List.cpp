@@ -1,4 +1,6 @@
 #include <composia/Controls.hpp>
+#include <composia/Application.hpp>
+#include <winrt/Windows.UI.Composition.Interactions.h>
 #include <composia/ElementWindow.hpp>
 #include <composia/HostedVisual.hpp>
 #include <composia/ScopedSurfaceDraw.hpp>
@@ -9,6 +11,36 @@
 #include <stdexcept>
 
 namespace composia::controls {
+namespace {
+namespace interactions = winrt::Windows::UI::Composition::Interactions;
+
+// An STA owner receives the compositor's position samples on the window thread. Queue the
+// layout work through Application so exceptions follow the normal window callback path.
+struct RowMotionOwner : winrt::implements<RowMotionOwner, interactions::IInteractionTrackerOwner, winrt::non_agile> {
+    explicit RowMotionOwner(std::function<void(float, bool)> changed) : changed(std::move(changed)) {}
+    void ValuesChanged(const interactions::InteractionTracker&, const interactions::InteractionTrackerValuesChangedArgs& args) {
+        if (args.RequestId()) { changed(args.Position().y, false); }
+    }
+    void IdleStateEntered(const interactions::InteractionTracker&, const interactions::InteractionTrackerIdleStateEnteredArgs& args) {
+        if (args.RequestId()) { changed(1, true); }
+    }
+    void RequestIgnored(const interactions::InteractionTracker&, const interactions::InteractionTrackerRequestIgnoredArgs&) { changed(1, true); }
+    void InteractingStateEntered(const interactions::InteractionTracker&, const interactions::InteractionTrackerInteractingStateEnteredArgs&) {}
+    void InertiaStateEntered(const interactions::InteractionTracker&, const interactions::InteractionTrackerInertiaStateEnteredArgs&) {}
+    void CustomAnimationStateEntered(const interactions::InteractionTracker&, const interactions::InteractionTrackerCustomAnimationStateEnteredArgs&) {}
+    std::function<void(float, bool)> changed;
+};
+}
+
+struct List::RowAnimation {
+    RowRange range;
+    interactions::InteractionTracker tracker{nullptr};
+    std::function<void(bool)> changed;
+    double top{}, height{}, revealed{};
+    float progress{};
+    bool closing{}, queued{}, reachedEnd{}, finished{};
+};
+
 Items Items::strings(std::vector<std::wstring> labels) {
     auto data = std::make_shared<const std::vector<std::wstring>>(std::move(labels));
     return {data->size(), [data](std::size_t i) { return data->at(i); }};
@@ -23,7 +55,6 @@ public:
                     : list.tree()     ? UIA_TreeItemControlTypeId : UIA_ListItemControlTypeId),
           owner(&list), index(i), separator(list.separator(i)) {
         set_focusable(false);
-        set_offset({0, static_cast<float>(list.top(i))});
         // A separator is only a line: nothing to choose, select, open or run.
         if (separator) { return; }
         auto a = *accessibility();
@@ -41,12 +72,6 @@ public:
         std::tie(a.positionInSet, a.sizeOfSet) = list.place_in_set(i);
         if (list.tree()) {
             a.level = static_cast<int>(std::min<std::size_t>(list.level(i), INT_MAX - 1)) + 1;
-            // A menu item that expands is a submenu, so a menu's rows keep their levels only.
-            if (const auto open = list.expansion(i); open && !list.menu_) {
-                a.expansion = ElementAccessibility::Switch{*open, [this](bool on) {
-                    if (owner) { owner->expand_.emit(index, on); }
-                }};
-            }
         }
         set_accessibility(std::move(a));
         if (list.items_.command) {
@@ -64,6 +89,13 @@ public:
     // `relabel`; a new row has it already), check state and accelerator.
     void describe(const List& list, ElementAccessibility& a, bool relabel) {
         if (relabel) { a.name = list.items_.label(index); }
+        // A menu row can have a level without exposing a tree item's ExpandCollapse pattern.
+        if (const auto open = list.menu_ ? std::nullopt : list.expansion(index)) {
+            if (a.expansion) { a.expansion->on = *open; }
+            else { a.expansion = ElementAccessibility::Switch{*open, [this](bool on) {
+                if (owner) { owner->expand_.emit(index, on); }
+            }}; }
+        } else { a.expansion.reset(); }
         a.acceleratorKey = list.items_.accelerator ? list.items_.accelerator(index) : std::wstring{};
         const auto on = list.items_.checked ? list.items_.checked(index) : std::nullopt;
         if (!on) { a.toggle.reset(); }
@@ -181,6 +213,7 @@ List::List(std::wstring name, Items items, float rowHeight, float height, ListRo
 }
 List::~List() {
     *alive_ = false;
+    animation_.reset();
     for (auto& child : rows_->children()) { static_cast<Row&>(*child).owner = nullptr; }
 }
 void List::set_items(Items items) {
@@ -235,6 +268,7 @@ void List::assign(Items items, std::vector<std::size_t> selected, Index current,
         static_cast<float>(extent) - std::nextafter(static_cast<float>(extent), 0.f) > shortest) {
         throw std::length_error("List exceeds the drawing coordinate range");
     }
+    animation_.reset();
     while (!rows_->children().empty()) {
         auto row = rows_->children().back();
         static_cast<Row&>(*row).owner = nullptr;
@@ -271,19 +305,26 @@ void List::set_row_renderer(RowRenderer renderer) { renderer_ = std::move(render
 void List::set_separator_renderer(SeparatorRenderer renderer) { separatorRenderer_ = std::move(renderer); invalidate(); }
 std::size_t List::realized_count() const noexcept { return rows_->children().size(); }
 
-double List::top(std::size_t index) const noexcept {
+double List::natural_top(std::size_t index) const noexcept {
     return tops_.empty() ? double(index) * rowHeight_ : tops_[index];
+}
+double List::top(std::size_t index) const noexcept {
+    const auto full = natural_top(index);
+    if (!animation_) { return full; }
+    return full - std::clamp(full - (animation_->top + animation_->revealed), 0.0, animation_->height - animation_->revealed);
 }
 float List::row_height(std::size_t index) const noexcept {
     return tops_.empty() ? rowHeight_ : static_cast<float>(tops_[index + 1] - tops_[index]);
 }
 std::size_t List::rows_before(double y) const noexcept {
     if (y <= 0) { return 0; }
+    if (animation_ && y > animation_->top + animation_->revealed) { y += animation_->height - animation_->revealed; }
     if (tops_.empty()) { return static_cast<std::size_t>(std::min(double(items_.count), std::ceil(y / rowHeight_))); }
     return static_cast<std::size_t>(std::lower_bound(tops_.begin(), tops_.end() - 1, y) - tops_.begin());
 }
 List::Index List::row_at(double y) const noexcept {
     if (y < 0 || y >= top(items_.count)) { return std::nullopt; }
+    if (animation_ && y >= animation_->top + animation_->revealed) { y += animation_->height - animation_->revealed; }
     if (tops_.empty()) { return std::min(items_.count - 1, static_cast<std::size_t>(y / rowHeight_)); }
     return static_cast<std::size_t>(std::upper_bound(tops_.begin(), tops_.end() - 1, y) - tops_.begin()) - 1;
 }
@@ -315,6 +356,7 @@ std::pair<int, int> List::place_in_set(std::size_t index) const {
 }
 
 bool List::available(std::size_t index) const {
+    if (animation_ && animation_->closing && index >= animation_->range.first && index < animation_->range.end) { return false; }
     const auto command = items_.command ? items_.command(index) : nullptr;
     return !command || command->enabled.get();
 }
@@ -379,9 +421,8 @@ Element* List::find_row(std::size_t index) const {
     return at != rows.end() && static_cast<Row&>(**at).index == index ? at->get() : nullptr;
 }
 bool List::move_to(std::size_t index, bool extend, bool toggle) {
-    if (separator(index)) { return false; }
+    if (separator(index) || !available(index)) { return false; }
     if (multiple_) {
-        if (!available(index)) { return false; }
         if (extend) {
             if (!anchor_) { anchor_ = current_.value_or(index); }
             set_current(index);
@@ -407,10 +448,96 @@ List::Row& List::realize(std::size_t index) {
     if (it != rows.end() && static_cast<Row&>(**it).index == index) { return static_cast<Row&>(**it); }
     const auto at = static_cast<std::size_t>(it - rows.begin());
     auto row = std::make_shared<Row>(*this, index);
-    row->set_preferred_size({bounds().width, row_height(index)});
+    position_row(*row);
     rows_->insert(at, row);
     return *row;
 }
+void List::position_row(Row& row) {
+    const auto box = row_bounds(row.index);
+    const auto height = row_height(row.index);
+    row.set_offset({0, box.y});
+    row.set_preferred_size({box.width, height});
+    row.set_clip(box.height < height ? std::optional{layout::Rect{0, 0, box.width, box.height}} : std::nullopt);
+}
+
+void List::show_range(double extent) {
+    animation_->revealed = std::clamp(extent, 0.0, animation_->height);
+    rows_->set_preferred_size({0, static_cast<float>(top(items_.count))});
+    invalidate_measure();
+}
+
+void List::end_row_animation() {
+    if (!animation_) { return; }
+    animation_.reset();
+    rows_->set_preferred_size({0, static_cast<float>(natural_top(items_.count))});
+    invalidate_measure();
+}
+
+void List::on_detaching() noexcept {
+    try { end_row_animation(); } catch (...) { LOG_CAUGHT_EXCEPTION(); }
+}
+
+void List::animate_rows(RowRange range, bool open, std::chrono::milliseconds duration, std::function<void(bool)> changed) {
+    if (range.first >= range.end || range.end > items_.count || duration.count() < 0) {
+        throw std::invalid_argument("Expected a nonempty range of rows and a nonnegative duration");
+    }
+    const auto height = natural_top(range.end) - natural_top(range.first);
+    const auto from = animation_ && animation_->range == range ? animation_->revealed : (open ? 0.0 : height);
+    const auto to = open ? height : 0.0;
+    auto state = std::make_shared<RowAnimation>();
+    state->range = range;
+    state->closing = !open;
+    state->changed = std::move(changed);
+    animation_ = state;
+    state->top = natural_top(range.first);
+    state->height = height;
+    show_range(from);
+    auto* host = host_window();
+    if (host) { host->request_frame(); }
+    if (!host || !duration.count() || from == to) {
+        state->finished = true;
+        show_range(to);
+        if (state->changed) { state->changed(true); }
+        return;
+    }
+    auto& app = host->application();
+    const auto weak = std::weak_ptr{state};
+    const auto owner = winrt::make<RowMotionOwner>([this, weak, alive = std::weak_ptr{alive_}, &app, from, to](float progress, bool finished) {
+        const auto pending = weak.lock();
+        if (!pending || alive.expired() || pending->finished) { return; }
+        pending->progress = progress;
+        pending->reachedEnd |= finished;
+        if (std::exchange(pending->queued, true)) { return; }
+        app.post([this, weak, alive, from, to] {
+            const auto active = weak.lock();
+            const auto live = alive.lock();
+            if (!live || !*live || !active || active != animation_ || active->finished) { return; }
+            active->queued = false;
+            active->finished = active->reachedEnd;
+            if (active->finished) { active->tracker = nullptr; }
+            if (auto* window = host_window()) { window->request_frame(); }
+            show_range(active->finished ? to : std::lerp(from, to, static_cast<double>(active->progress)));
+            if (active->changed) { active->changed(active->finished); }
+        });
+    });
+    try {
+        const auto& compositor = app.compositor();
+        state->tracker = interactions::InteractionTracker::CreateWithOwner(compositor, owner);
+        state->tracker.MaxPosition({0, 1, 0});
+        const auto motion = compositor.CreateVector3KeyFrameAnimation();
+        motion.InsertKeyFrame(1, {0, 1, 0}, compositor.CreateCubicBezierEasingFunction({0.2f, 0}, {0, 1}));
+        motion.Duration(std::chrono::milliseconds{std::max(1LL, std::llround(duration.count() * std::abs(to - from) / height))});
+        state->tracker.TryUpdatePositionWithAnimation(motion);
+    } catch (const winrt::hresult_error&) {
+        // The data change still completes if Windows cannot start the optional motion.
+        LOG_CAUGHT_EXCEPTION();
+        state->finished = true;
+        state->tracker = nullptr;
+        show_range(to);
+        if (state->changed) { state->changed(true); }
+    }
+}
+
 void List::on_layout_updated() {
     // The rows from the one at the top of the viewport to the last that starts inside it.
     const double offset = scroll_offset();
@@ -420,12 +547,15 @@ void List::on_layout_updated() {
     }
     for (auto n = realized_count(); n > 0; --n) {
         auto& row = static_cast<Row&>(*rows_->children()[n - 1]);
-        if ((multiple_ || selected() != row.index) && current_ != row.index && (row.index < range.first || row.index >= range.end)) {
+        if ((multiple_ || selected() != row.index) && current_ != row.index && (row.index < range.first || row.index >= range.end || top(row.index) == top(row.index + 1))) {
             row.owner = nullptr;
             rows_->remove(row);
-        } else { row.set_preferred_size({bounds().width, row_height(row.index)}); }
+        } else { position_row(row); }
     }
-    for (auto i = range.first; i < range.end; ++i) { realize(i); }
+    for (auto i = range.first; i < range.end;) {
+        if (animation_ && i < animation_->range.end && top(i) == top(i + 1)) { i = animation_->range.end; }
+        else { realize(i++); }
+    }
     // Both notifications see the rows of the new position realized.
     if (std::exchange(visible_, range) != range) { visibleChanged_.emit(range); }
     ScrollView::on_layout_updated();
@@ -496,7 +626,8 @@ void List::refresh(std::size_t index) {
             auto a = old;
             row.describe(*this, a, true);
             if (a.name != old.name || a.acceleratorKey != old.acceleratorKey || a.toggle.has_value() != old.toggle.has_value() ||
-                (a.toggle && a.toggle->on != old.toggle->on)) {
+                (a.toggle && a.toggle->on != old.toggle->on) || a.expansion.has_value() != old.expansion.has_value() ||
+                (a.expansion && a.expansion->on != old.expansion->on)) {
                 row.set_accessibility(std::move(a));
             }
         }
@@ -511,12 +642,12 @@ void List::set_overlay(std::shared_ptr<HostedVisual> overlay) {
 }
 layout::Rect List::row_bounds(std::size_t index) const {
     if (index >= items_.count) { throw std::out_of_range("Invalid list index"); }
-    return {0, static_cast<float>(top(index)), bounds().width, row_height(index)};
+    return {0, static_cast<float>(top(index)), bounds().width, static_cast<float>(top(index + 1) - top(index))};
 }
 void List::reveal(std::size_t index) {
     if (index >= items_.count) { throw std::out_of_range("Invalid list index"); }
     const auto y = static_cast<float>(top(index));
-    const auto height = row_height(index);
+    const auto height = static_cast<float>(top(index + 1) - top(index));
     if (y < scroll_offset()) { set_scroll_offset(y); }
     else if (y + height > scroll_offset() + bounds().height) {
         set_scroll_offset(y + std::min(height, bounds().height) - bounds().height);
@@ -526,7 +657,7 @@ bool List::activate_selected() {
     if (!current_ || !interactive()) { return false; }
     const auto index = *current_;
     auto& row = realize(index);
-    if (!row.interactive()) { return false; }
+    if (!row.interactive() || !available(index)) { return false; }
     auto command = row.command;
     const auto alive = alive_;
     const auto generation = generation_;
