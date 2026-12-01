@@ -7,6 +7,8 @@
 
 namespace composia {
 
+class Window;
+
 // One BeginDraw/EndDraw on a Composition drawing surface, balanced even when drawing throws. The
 // Direct2D context draws in DIPs at the given DPI, starting at the surface's top-left corner;
 // the offset of the surface's place in its atlas is already applied. Do not nest scopes on one
@@ -26,6 +28,9 @@ public:
     // Ends the update and throws its error, such as a device loss. Later calls do nothing, and
     // context() is null afterwards.
     void finish();
+    // Start an opaque paint, before narrowing the update clip: clear it to RGB and use the
+    // window monitor's text smoothing. Offscreen surfaces retain their grayscale mode.
+    void clear_opaque(std::uint32_t rgb);
     // Valid until finish() or the end of the scope.
     [[nodiscard]] const wil::com_ptr<ID2D1DeviceContext6>& context() const noexcept { return context_; }
     [[nodiscard]] const wil::com_ptr<IDWriteFactory7>& text_factory() const noexcept { return textFactory_; }
@@ -42,6 +47,8 @@ public:
     [[nodiscard]] ID2D1SolidColorBrush* solid_brush(UINT32 rgb, float alpha = 1.0f) { return solid_brush(D2D1::ColorF(rgb, alpha)); }
 
 private:
+    friend class CompositionWindowTarget;
+    Window* window_{};
     ScopedSurfaceDraw(const composition::CompositionDrawingSurface&, const GraphicsDevice&, UINT dpi, const RECT* update);
     void end_clip() noexcept;
     HRESULT end_draw() noexcept;

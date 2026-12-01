@@ -17,6 +17,7 @@ struct IRawElementProviderSimple;
 namespace composia {
 
 class Application;
+class ScopedSurfaceDraw;
 
 // Receives the notifications a child control sends to its parent Window: WM_COMMAND, WM_NOTIFY,
 // WM_CTLCOLOR*, WM_DRAWITEM, WM_HSCROLL, and WM_VSCROLL. Register one for a control's HWND with
@@ -167,6 +168,10 @@ protected:
 
 private:
     friend class Application;
+    friend class ScopedSurfaceDraw;
+    void apply_text_smoothing(ScopedSurfaceDraw&);
+    struct TextRendering;
+    std::unique_ptr<TextRendering> textRendering_;
     static LRESULT CALLBACK window_proc(HWND, UINT, WPARAM, LPARAM) noexcept;
     LRESULT dispatch(HWND, UINT, WPARAM, LPARAM);
     void track(UINT, WPARAM, LPARAM);

@@ -254,6 +254,7 @@ bool CompositionWindowTarget::render_at_size(Window& window, SIZE pixels, const 
         std::optional<ScopedSurfaceDraw> draw;
         if (update) { draw.emplace(surface_, graphics, dpi, *update); }
         else { draw.emplace(surface_, graphics, dpi); }
+        draw->window_ = &window;
         paint(*draw, logicalSize_);
         draw->finish();
         complete_ = true;

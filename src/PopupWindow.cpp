@@ -249,8 +249,7 @@ public:
 private:
     // The tree clears to transparent, which would show what is behind the popup.
     void paint(ScopedSurfaceDraw& draw) override {
-        const auto b = bounds();
-        draw.context()->FillRectangle({0, 0, b.width, b.height}, draw.solid_brush(color_));
+        draw.clear_opaque(color_);
     }
     std::uint32_t color_;
 };

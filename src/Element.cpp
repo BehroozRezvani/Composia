@@ -443,9 +443,16 @@ std::optional<Rect> ElementTree::take_dirty_bounds() {
     return std::exchange(dirty_, std::nullopt);
 }
 
+void ElementTree::set_background(std::optional<std::uint32_t> rgb) {
+    if (background_ == rgb) { return; }
+    background_ = rgb;
+    damage({0, 0, viewport_.width, viewport_.height});
+}
+
 void ElementTree::paint(ScopedSurfaceDraw& surface) {
     // The update's pixels start undefined: clear them before anything that can throw.
-    surface.context()->Clear(D2D1::ColorF(0, 0.0f));
+    if (background_) { surface.clear_opaque(*background_); }
+    else { surface.context()->Clear(D2D1::ColorF(0, 0.0f)); }
     update_layout();
     traversing_ = true;
     const auto reset = wil::scope_exit([&] { traversing_ = false; });

@@ -1,5 +1,6 @@
 #include <composia/Window.hpp>
 #include <composia/Application.hpp>
+#include <composia/ScopedSurfaceDraw.hpp>
 #include "WindowHelpers.hpp"
 #include <UIAutomation.h>
 #include <dwmapi.h>
@@ -12,6 +13,33 @@
 #include <vector>
 
 namespace composia {
+struct Window::TextRendering {
+    HMONITOR monitor{};
+    D2D1_TEXT_ANTIALIAS_MODE mode{D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE};
+    wil::com_ptr<IDWriteRenderingParams> params;
+};
+
+void Window::apply_text_smoothing(ScopedSurfaceDraw& draw) {
+    const auto monitor = MonitorFromWindow(hwnd(), MONITOR_DEFAULTTONEAREST);
+    if (!textRendering_ || textRendering_->monitor != monitor) {
+        auto settings = std::make_unique<TextRendering>();
+        settings->monitor = monitor;
+        BOOL smooth{};
+        UINT type{};
+        if (SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &smooth, 0)) {
+            if (!smooth) { settings->mode = D2D1_TEXT_ANTIALIAS_MODE_ALIASED; }
+            else if (SystemParametersInfoW(SPI_GETFONTSMOOTHINGTYPE, 0, &type, 0) && type == FE_FONTSMOOTHINGCLEARTYPE &&
+                SUCCEEDED(draw.text_factory()->CreateMonitorRenderingParams(monitor, settings->params.put())) &&
+                settings->params->GetPixelGeometry() != DWRITE_PIXEL_GEOMETRY_FLAT && settings->params->GetClearTypeLevel() > 0) {
+                settings->mode = D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE;
+            }
+        }
+        textRendering_ = std::move(settings);
+    }
+    draw.context()->SetTextRenderingParams(textRendering_->mode == D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE ? textRendering_->params.get() : nullptr);
+    draw.context()->SetTextAntialiasMode(textRendering_->mode);
+}
+
 namespace {
 constexpr wchar_t windowClass[] = L"Composia.Window";
 constexpr wchar_t doubleClickClass[] = L"Composia.ElementWindow";
@@ -452,7 +480,20 @@ void Window::track(UINT message, WPARAM wparam, LPARAM lparam) {
     case WM_ENABLE:
         propagate_enabled();
         break;
+    case WM_MOVE:
+    case WM_DISPLAYCHANGE:
     case WM_SETTINGCHANGE:
+        // A top-level move also moves its child canvases. Repaint the whole affected surface
+        // when its monitor or tuning changes so old and new glyphs never share one frame.
+        for (auto* window : application_.windows_) {
+            if (!window->textRendering_ || !window->hwnd()) { continue; }
+            if (message == WM_MOVE && (window != this && !IsChild(hwnd(), window->hwnd()))) { continue; }
+            if (message == WM_MOVE && window->textRendering_->monitor == MonitorFromWindow(window->hwnd(), MONITOR_DEFAULTTONEAREST)) { continue; }
+            window->textRendering_.reset();
+            window->invalidate();
+        }
+        if (message != WM_SETTINGCHANGE) { break; }
+        [[fallthrough]];
     case WM_SYSCOLORCHANGE:
     case WM_THEMECHANGED:
     case WM_DWMCOLORIZATIONCOLORCHANGED:

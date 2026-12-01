@@ -198,6 +198,9 @@ public:
     [[nodiscard]] Element& root() const noexcept { return *root_; }
 
     void set_viewport(layout::Size);
+    // Optional opaque base color for the window canvas. By default its gaps are transparent.
+    // Isolated snapshots keep their transparent background for compositing.
+    void set_background(std::optional<std::uint32_t> rgb);
     void update_layout();
     [[nodiscard]] std::optional<layout::Rect> take_dirty_bounds();
     // Reconstructs the entire update_bounds(), including transparent gaps and overlapping layers.
@@ -257,6 +260,7 @@ private:
     std::vector<HostedVisual*> visuals_;
     ElementWindow* window_{};
     layout::Size viewport_{};
+    std::optional<std::uint32_t> background_;
     std::optional<layout::Rect> dirty_;
     bool scheduled_{}, traversing_{};
     bool releasing_{};   // The window is letting go of the tree; elements are detaching.

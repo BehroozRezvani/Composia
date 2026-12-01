@@ -120,6 +120,17 @@ int pixels(const testing::Options& options) {
         flush(window);
         require(pixel(20, 6).a == 0 && testing::matches(pixel(20, 16), back->color), "Moving a panel left stale pixels");
 
+        window.elements().set_background(0x294561);
+        flush(window);
+        require(testing::matches(pixel(20, 6), 0x294561) && pixel(20, 6).a == 255, "Window background was not opaque");
+        auto snapshot = window.snapshot({0, 0, 40, 20}).Brush().as<composition::CompositionSurfaceBrush>();
+        const auto image = snapshot.Surface().as<composition::CompositionDrawingSurface>();
+        require(testing::surface_pixel(app, image, static_cast<LONG>(20 * window.scale()), static_cast<LONG>(6 * window.scale())).a == 0,
+            "An isolated snapshot inherited the window background");
+        window.elements().set_background(std::nullopt);
+        flush(window);
+        require(pixel(20, 6).a == 0, "Removing the window background left an opaque patch");
+
         const auto client = window.client_bounds();
         THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(window.hwnd(), nullptr, 0, 0, 320, 220, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
         flush(window);

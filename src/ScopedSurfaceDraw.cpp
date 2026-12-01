@@ -1,4 +1,5 @@
 #include <composia/ScopedSurfaceDraw.hpp>
+#include <composia/Window.hpp>
 
 namespace composia {
 
@@ -25,6 +26,7 @@ ScopedSurfaceDraw::ScopedSurfaceDraw(const composition::CompositionDrawingSurfac
     context_->SetTransform(D2D1::Matrix3x2F::Translation(
         static_cast<float>(offset_.x - (update ? update->left : 0)) * dips,
         static_cast<float>(offset_.y - (update ? update->top : 0)) * dips));
+    context_->SetTextRenderingParams(nullptr);
     context_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     if (update) {
         bounds_ = {static_cast<float>(update->left) * dips, static_cast<float>(update->top) * dips,
@@ -64,6 +66,12 @@ HRESULT ScopedSurfaceDraw::end_draw() noexcept {
 
 void ScopedSurfaceDraw::finish() {
     if (drawing_) { THROW_IF_FAILED(end_draw()); }
+}
+
+void ScopedSurfaceDraw::clear_opaque(std::uint32_t rgb) {
+    THROW_HR_IF(E_NOT_VALID_STATE, !context_);
+    context_->Clear(D2D1::ColorF(rgb));
+    if (window_) { window_->apply_text_smoothing(*this); }
 }
 
 ID2D1SolidColorBrush* ScopedSurfaceDraw::solid_brush(const D2D1_COLOR_F& color) {
