@@ -240,11 +240,14 @@ bool ScrollView::claims_pointer(layout::Point p) const {
     if (!thumb()) { return false; }
     return axis_ == layout::Axis::vertical ? p.x >= bounds().width - barReach : p.y >= bounds().height - barReach;
 }
+float ScrollView::scrollbar_gutter() const {
+    return thumb() ? barReach : 0;
+}
 void ScrollView::set_scrollbar(bool visible) {
     if (scrollbar_ == visible) { return; }
     scrollbar_ = visible;
     if (!visible) { dragging_ = false; barHovered_ = false; release_pointer(); }
-    invalidate();
+    invalidate_measure();
 }
 void ScrollView::set_scrollbar_renderer(ScrollbarRenderer renderer) {
     scrollbarRenderer_ = std::move(renderer);

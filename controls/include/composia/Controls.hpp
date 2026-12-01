@@ -194,6 +194,8 @@ protected:
     void on_capture_lost() noexcept override;
     void paint_over(ScopedSurfaceDraw&) override;
     [[nodiscard]] bool claims_pointer(layout::Point) const override;
+    // Breadth claimed by the scrollbar for pointer input while it is present.
+    [[nodiscard]] float scrollbar_gutter() const;
 private:
     struct Thumb { float start, length, track; };
     [[nodiscard]] std::optional<Thumb> thumb() const;
@@ -284,6 +286,9 @@ public:
     // Cancel the callback and restore the full extent.
     void end_row_animation();
     void set_row_renderer(RowRenderer);
+    // Keep rows and their child controls outside the scrollbar's pointer area while it is visible.
+    // By default the scrollbar overlays full-width rows.
+    void set_reserve_scrollbar_gutter(bool);
     // Draws separator rows; an empty renderer restores the default, a line in the border color
     // across the middle, inset by the padding.
     void set_separator_renderer(SeparatorRenderer);
@@ -373,6 +378,7 @@ private:
     void select_range(std::size_t first, std::size_t last, bool additive);
     void commit_selection(std::vector<std::size_t>);
     Element* find_row(std::size_t) const;
+    [[nodiscard]] float row_width() const noexcept;
     std::vector<wil::com_ptr<IRawElementProviderSimple>> selection_providers();
     HRESULT item_runtime_id(std::size_t, SAFEARRAY**) const;
     void set_current(Index);
@@ -403,6 +409,7 @@ private:
     float rowHeight_;
     bool menu_;
     bool multiple_;
+    bool reserveGutter_{};
     bool popupFocus_{};
     const Window* cueWindow_{};   // Whose focus cue the rows show, while in a picker's popup window.
     std::wstring prefix_;

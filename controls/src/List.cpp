@@ -302,6 +302,11 @@ void List::assign(Items items, std::vector<std::size_t> selected, Index current,
     if (current_) { realize(*current_); }
 }
 void List::set_row_renderer(RowRenderer renderer) { renderer_ = std::move(renderer); invalidate(); }
+void List::set_reserve_scrollbar_gutter(bool reserve) {
+    if (reserve == reserveGutter_) { return; }
+    reserveGutter_ = reserve;
+    invalidate_measure();
+}
 void List::set_separator_renderer(SeparatorRenderer renderer) { separatorRenderer_ = std::move(renderer); invalidate(); }
 std::size_t List::realized_count() const noexcept { return rows_->children().size(); }
 
@@ -539,6 +544,9 @@ void List::animate_rows(RowRange range, bool open, std::chrono::milliseconds dur
 }
 
 void List::on_layout_updated() {
+    // Constrain child measurement too: a row's content can ask for more than its preferred width.
+    const float gutter = reserveGutter_ ? scrollbar_gutter() : 0;
+    rows_->set_layout({.kind = ElementLayout::Kind::canvas, .padding = {.right = gutter}});
     // The rows from the one at the top of the viewport to the last that starts inside it.
     const double offset = scroll_offset();
     RowRange range{};
@@ -563,7 +571,7 @@ void List::on_layout_updated() {
 bool List::on_context_menu(const ContextMenuEvent& e) {
     auto event = e;
     if (!e.keyboard) {
-        if (const auto row = row_at(double(e.position.y) + scroll_offset())) {
+        if (const auto row = index_at(e.position)) {
             if (multiple_ && selected_row(*row)) { set_current(*row); }
             else { move_to(*row); }
         }
@@ -613,7 +621,7 @@ bool List::select(std::size_t index, SelectionAction action) {
     return multiple_ ? change_row(index, action) : realize(index).select_item(action);
 }
 List::Index List::index_at(layout::Point point) const noexcept {
-    if (point.x < 0 || point.x >= bounds().width || point.y < 0 || point.y >= bounds().height) { return std::nullopt; }
+    if (point.x < 0 || point.x >= row_width() || point.y < 0 || point.y >= bounds().height) { return std::nullopt; }
     return row_at(double(point.y) + scroll_offset());
 }
 void List::refresh(std::size_t index) {
@@ -640,9 +648,12 @@ void List::set_overlay(std::shared_ptr<HostedVisual> overlay) {
     overlay_ = std::move(overlay);
     if (overlay_) { content_->add(overlay_); }
 }
+float List::row_width() const noexcept {
+    return std::max(0.f, bounds().width - (reserveGutter_ ? scrollbar_gutter() : 0));
+}
 layout::Rect List::row_bounds(std::size_t index) const {
     if (index >= items_.count) { throw std::out_of_range("Invalid list index"); }
-    return {0, static_cast<float>(top(index)), bounds().width, static_cast<float>(top(index + 1) - top(index))};
+    return {0, static_cast<float>(top(index)), row_width(), static_cast<float>(top(index + 1) - top(index))};
 }
 void List::reveal(std::size_t index) {
     if (index >= items_.count) { throw std::out_of_range("Invalid list index"); }

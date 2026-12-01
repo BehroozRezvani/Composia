@@ -334,6 +334,7 @@ int content(const testing::Options&) {
         if (i % 2) { return nullptr; }
         ++made;
         auto content = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::canvas});
+        content->set_preferred_size({200, 0});
         auto button = std::make_shared<ui::Button>(L"Sync " + std::to_wstring(i), [&] { ++presses; });
         button->set_preferred_size({40, 22});
         button->set_offset({150, 4});
@@ -362,6 +363,21 @@ int content(const testing::Options&) {
     const Element* row = tree.hit_test({8, 40});
     while (row && !(row->accessibility() && row->accessibility()->name.starts_with(L"Row 2"))) { row = row->parent(); }
     require(row && row->accessibility()->name == L"Row 2, 5 unread", "refresh did not read the label again");
+    require(row->bounds().width == 200 && list->index_at({191, 40}) == 2, "The default scrollbar overlays its rows");
+    list->set_reserve_scrollbar_gutter(true);
+    tree.update_layout();
+    require(row->bounds().width == 188 && list->row_bounds(2).width == 188 && !list->index_at({188, 40}) &&
+        list->index_at({187, 40}) == 2 && list->scroll_offset() == 30, "The scrollbar gutter disagrees with row geometry");
+    list->set_scrollbar(false);
+    tree.update_layout();
+    require(row->bounds().width == 200 && list->index_at({191, 40}) == 2, "A hidden scrollbar kept its gutter");
+    list->set_scrollbar(true);
+    tree.set_viewport({200, 650});
+    tree.update_layout();
+    require(list->row_bounds(2).width == 200 && list->index_at({191, 70}) == 2, "Rows that fit kept a gutter");
+    tree.set_viewport({200, 90});
+    tree.update_layout();
+    require(list->row_bounds(2).width == 188 && !list->index_at({191, 70}), "A resize did not restore the gutter");
     return 0;
 }
 
