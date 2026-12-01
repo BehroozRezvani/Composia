@@ -53,6 +53,9 @@ protected:
     [[nodiscard]] virtual bool takes_focus() const noexcept { return true; }
     void on_resize() override;
     void on_paint() override;
+    // Lay out and draw at a proposed client size in pixels before Windows applies it.
+    // The caller controls when to commit the prepared frame.
+    void paint_at_size(SIZE pixels);
     void on_focus(bool) override;
     void on_enabled(bool) override;
     void on_focus_visible(bool) override;

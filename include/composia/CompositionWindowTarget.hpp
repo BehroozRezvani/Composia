@@ -60,6 +60,8 @@ public:
     [[nodiscard]] const composition::Desktop::DesktopWindowTarget& target() const noexcept { return target_; }
 
 private:
+    friend class ElementWindow;
+    bool render_at_size(Window&, SIZE pixels, const Painter&);
     struct Host;
     void ensure_frame();
     std::unique_ptr<Host> host_;

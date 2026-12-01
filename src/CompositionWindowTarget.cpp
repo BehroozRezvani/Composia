@@ -225,7 +225,10 @@ void CompositionWindowTarget::resize(SIZE pixels, UINT dpi) {
 }
 
 bool CompositionWindowTarget::render(Window& window, const Painter& paint) {
-    const auto pixels = window.client_pixels();
+    return render_at_size(window, window.client_pixels(), paint);
+}
+
+bool CompositionWindowTarget::render_at_size(Window& window, SIZE pixels, const Painter& paint) {
     THROW_HR_IF(E_INVALIDARG, window.hwnd() != hwnd_);
     if (pixels.cx <= 0 || pixels.cy <= 0 || IsIconic(window.hwnd())) {
         return false;
