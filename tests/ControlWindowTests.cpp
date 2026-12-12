@@ -140,6 +140,26 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
     require(name.vt == VT_BSTR && name.bstrVal && std::wstring_view{name.bstrVal} == L"Track 500" &&
         offscreen.vt == VT_BOOL && offscreen.boolVal == VARIANT_TRUE, "Offscreen selection metadata");
 
+    const auto check_metadata = [&] {
+        wil::unique_variant role;
+        THROW_IF_FAILED(row->GetPropertyValue(UIA_ControlTypePropertyId, role.addressof()));
+        require(role.vt == VT_I4 && role.lVal == UIA_ListItemControlTypeId, "The selected row lost its role");
+        for (auto propertyId : {UIA_SelectionItemIsSelectedPropertyId, UIA_IsEnabledPropertyId}) {
+            wil::unique_variant property;
+            THROW_IF_FAILED(row->GetPropertyValue(propertyId, property.addressof()));
+            require(property.vt == VT_BOOL && property.boolVal == VARIANT_TRUE, "Missing selected row state");
+        }
+    };
+    check_metadata();
+    wil::com_ptr<IRawElementProviderFragment> sibling;
+    if (mode == controls::ListSelection::multiple) {
+        wil::unique_variant available;
+        THROW_IF_FAILED(row->GetPropertyValue(UIA_IsVirtualizedItemPatternAvailablePropertyId, available.addressof()));
+        THROW_IF_FAILED(fragment->Navigate(NavigateDirection_PreviousSibling, sibling.put()));
+        require(available.vt == VT_BOOL && available.boolVal == VARIANT_TRUE && !sibling,
+            "An unrealized selection did not identify itself as virtual");
+    }
+
     height = 36;
     require(list->refresh_heights({500, 501}), "Offscreen resize ignored");
     tree.update_layout();
@@ -149,6 +169,13 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
     THROW_IF_FAILED(fragment->get_BoundingRectangle(&bounds));
     require(runtime_id(selected()) == id && std::abs(bounds.height - height * window.scale()) < 0.1,
         "Retained provider lost the resized row during realization");
+    check_metadata();
+    THROW_IF_FAILED(fragment->Navigate(NavigateDirection_PreviousSibling, sibling.put()));
+    require(!!sibling, "The realized row did not expose its previous sibling");
+    wil::unique_variant previousName;
+    THROW_IF_FAILED(sibling.query<IRawElementProviderSimple>()->GetPropertyValue(UIA_NamePropertyId, previousName.addressof()));
+    require(previousName.vt == VT_BSTR && previousName.bstrVal && std::wstring_view{previousName.bstrVal} == L"Track 499",
+        "Row navigation skipped the preceding item");
     THROW_IF_FAILED(item->Select());
     require(list->current() == 500, "Selecting through a retained provider did not move the keyboard");
 
