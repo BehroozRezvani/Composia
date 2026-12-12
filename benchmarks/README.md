@@ -43,3 +43,23 @@ python benchmarks/run.py out/build/release/benchmarks out/results.csv
 
 The executable returns a failure if a readback has the wrong color. The runner
 writes the results after all three backends complete successfully.
+
+## Headless list interaction
+
+With controls enabled, run the interaction benchmark from the repository root.
+
+```powershell
+.\scripts\build.ps1 -Preset release -Benchmarks
+.\out\build\release\benchmarks\bench-Interaction.exe
+```
+
+The synthetic inbox has a million rows, a 24 DIP separator every 50 rows and
+72 DIP messages. A 380 × 720 DIP viewport starts halfway down the list. The
+benchmark replaces the model, changes one preview height above the viewport,
+scrolls one row, moves keyboard selection, resizes and dispatches pointer moves.
+It includes layout and checks the result after each timed operation.
+
+Each CSV row reports nearest-rank p50, p95 and p99 in microseconds plus total
+model callback counts over 200 samples after four warm-ups. Compare repeated
+Release runs on the same machine. These CPU timings exclude painting, window
+messages and GPU presentation. Only correctness checks can fail the benchmark.
