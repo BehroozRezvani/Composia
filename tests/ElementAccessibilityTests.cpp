@@ -6,6 +6,7 @@
 #include <composia/TextLayout.hpp>
 #include "support/TestSupport.hpp"
 #include <algorithm>
+#include <limits>
 #include <thread>
 
 using namespace composia;
@@ -262,9 +263,82 @@ void provider_contracts(Controls& f) {
     f.wrapper->remove(*field);
 }
 
+// Clients can retain pattern interfaces while a recycled control changes role.
+void recycled_patterns(Controls& f) {
+    using A = ElementAccessibility;
+    auto group = std::make_shared<Element>();
+    group->set_accessibility({.name = L"Sources", .selection = A::Selection{true, false}});
+    auto row = std::make_shared<Element>();
+    int changes{};
+    const auto update = [&](auto member, bool on) {
+        auto info = *row->accessibility();
+        (info.*member)->on = on;
+        row->set_accessibility(std::move(info));
+        ++changes;
+    };
+    row->set_accessibility({.name = L"Inputs", .invoke = [&] { ++changes; }, .selected = false,
+        .toggle = A::Switch{false, [&](bool on) { update(&A::toggle, on); }},
+        .expansion = A::Switch{false, [&](bool on) { update(&A::expansion, on); }}});
+    group->add(row);
+    f.wrapper->add(group);
+    const auto detach = wil::scope_exit([&] { if (group->parent()) { f.wrapper->remove(*group); } });
+    const auto peer = automation_peer(*row);
+    const auto check_patterns = [&](bool present) {
+        for (auto id : {UIA_TogglePatternId, UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_SelectionItemPatternId}) {
+            wil::com_ptr<IUnknown> result;
+            THROW_IF_FAILED(peer->GetPatternProvider(id, result.put()));
+            require(!!result == present, "The recycled element advertised the wrong patterns");
+        }
+    };
+    check_patterns(true);
+    const auto toggle = peer.query<IToggleProvider>();
+    const auto expand = peer.query<IExpandCollapseProvider>();
+    const auto invoke = peer.query<IInvokeProvider>();
+    const auto item = peer.query<ISelectionItemProvider>();
+    const auto selection = automation_peer(*group).query<ISelectionProvider>();
+    group->set_enabled(false);
+    constexpr auto disabled = static_cast<HRESULT>(UIA_E_ELEMENTNOTENABLED);
+    require(invoke->Invoke() == disabled && toggle->Toggle() == disabled && expand->Expand() == disabled &&
+            item->Select() == disabled && !changes, "Disabling the parent left its item actionable");
+    group->set_enabled(true);
+    THROW_IF_FAILED(toggle->Toggle());
+    THROW_IF_FAILED(expand->Expand());
+    THROW_IF_FAILED(expand->Expand());
+    THROW_IF_FAILED(item->AddToSelection());
+    ToggleState checked{};
+    ExpandCollapseState expanded{};
+    THROW_IF_FAILED(toggle->get_ToggleState(&checked));
+    THROW_IF_FAILED(expand->get_ExpandCollapseState(&expanded));
+    require(changes == 2 && checked == ToggleState_On && expanded == ExpandCollapseState_Expanded,
+            "A repeated expansion toggled an already open item");
+    THROW_IF_FAILED(expand->Collapse());
+    require(changes == 3 && !row->accessibility()->expansion->on, "Collapse did not reach the setter");
+    group->set_accessibility({.name = L"Sources", .selection = A::Selection{false, true}});
+    require(item->RemoveFromSelection() == static_cast<HRESULT>(UIA_E_INVALIDOPERATION),
+            "The retained item ignored its new required selection");
+
+    row->set_accessibility({.name = L"Divider", .controlType = UIA_SeparatorControlTypeId});
+    group->set_accessibility({.name = L"Sources"});
+    check_patterns(false);
+    const auto unavailable = [&](HRESULT error) {
+        BOOL flag{};
+        require(invoke->Invoke() == error && toggle->Toggle() == error && expand->Expand() == error &&
+                toggle->get_ToggleState(&checked) == error && expand->get_ExpandCollapseState(&expanded) == error &&
+                item->get_IsSelected(&flag) == error && selection->get_CanSelectMultiple(&flag) == error &&
+                selection->get_IsSelectionRequired(&flag) == error && changes == 3, "A stale pattern remained active");
+    };
+    unavailable(static_cast<HRESULT>(UIA_E_NOTSUPPORTED));
+    f.wrapper->remove(*group);
+    unavailable(static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE));
+}
+
 int inspect(const testing::Options& options) {
     Controls f(options.warp);
     const auto hwnd = f.window->hwnd();
+    // The UI callback can finish after the inspector's wait times out.
+    wil::unique_event done;
+    done.create();
+    std::exception_ptr geometryError;
     std::exception_ptr error;
     f.window->invalidate();
     UpdateWindow(hwnd);
@@ -378,9 +452,6 @@ int inspect(const testing::Options& options) {
             require(std::wstring_view(contents.get()).starts_with(L"Surround sound"), "Text range");
             THROW_IF_FAILED(pattern<IUIAutomationInvokePattern>(button.get(), UIA_InvokePatternId)->Invoke());
             // Order this mutation after the queued Invoke and before the next UIA read.
-            wil::unique_event done;
-            done.create();
-            std::exception_ptr geometryError;
             require(f.app.post([&] {
                 const auto signal = wil::scope_exit([&] { done.SetEvent(); });
                 try {
@@ -407,6 +478,7 @@ int inspect(const testing::Options& options) {
                     require(f.editor->focused(), "Returning HWND focus lost the last retained tab stop");
                     provider_contracts(f);
                     removed_during_layout(f);
+                    recycled_patterns(f);
                     f.wrapper->set_enabled(false);
                     f.rows->remove(*f.last);
                     f.editor->set_accessibility({.name = L"Listening notes"});
@@ -444,7 +516,36 @@ int fixture(const testing::Options& options) {
     std::cout << reinterpret_cast<UINT_PTR>(f.window->hwnd()) << std::endl;
     return f.app.run();
 }
+void range_input() {
+    using Range = ElementAccessibility::RangeValue;
+    auto slider = std::make_shared<Element>();
+    slider->set_focusable(true);
+    slider->set_accessibility({.value = Range{25, 0, 100, 2, 10, [&](double v) { slider->set_accessible_value(v); }}});
+    ElementTree tree(slider);
+    tree.set_viewport({100, 40});
+    require(tree.focus(slider.get()), "Custom slider did not take focus");
+    const auto value = [&] { return std::get<Range>(slider->accessibility()->value).value; };
+    struct Step { unsigned key; double expected; };
+    for (const auto step : {Step{VK_PRIOR, 35}, Step{VK_NEXT, 25}, Step{VK_HOME, 0}, Step{VK_LEFT, 0},
+                            Step{VK_UP, 2}, Step{VK_END, 100}, Step{VK_RIGHT, 100}, Step{VK_DOWN, 98}}) {
+        require(tree.key({step.key, true}) && value() == step.expected, "Custom slider did not clamp or step correctly");
+    }
+    require(!tree.key({VK_F2, true}) && !tree.key({VK_HOME, true, true}) && value() == 98,
+            "A slider consumed an unrelated key");
+    for (auto invalid : {-1.0, 101.0, std::numeric_limits<double>::quiet_NaN()}) {
+        require(testing::throws<std::invalid_argument>([&] { slider->set_accessible_value(invalid); }) &&
+                testing::throws<std::invalid_argument>([&] { slider->set_accessibility({.value = Range{invalid}}); }) &&
+                value() == 98, "An invalid range update replaced the previous value");
+    }
+    require(testing::throws<std::logic_error>([&] { slider->set_accessible_value(L"text"); }),
+            "A range accepted a string value");
+    slider->clear_accessibility();
+    slider->clear_accessibility();
+    require(testing::throws<std::logic_error>([&] { slider->set_accessible_value(1); }) && !tree.key({VK_HOME, true}),
+            "A cleared range remained editable");
+}
 int selection_model(const testing::Options&) {
+    range_input();
     auto group = std::make_shared<Element>(), nested = std::make_shared<Element>();
     unsigned changes{};
     group->set_accessibility({.selection = ElementAccessibility::Selection{true, true, [&] { ++changes; }}});
