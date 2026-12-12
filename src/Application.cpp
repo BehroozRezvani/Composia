@@ -162,8 +162,12 @@ void Application::update(Window& root, const std::function<void()>& layout) {
     auto leave = wil::scope_exit([&] {
         if (--updateDepth_ == 0) { updateRoots_.clear(); }
     });
+    // A synchronous handler in layout can retire the root before returning.
+    const auto target = &root;
     layout();
-    if (root.hwnd()) { root.invalidate(); }
+    if (std::ranges::find(windows_, target) != windows_.end() && target->hwnd() == hwnd) {
+        target->invalidate();
+    }
     if (updateDepth_ != 1) { return; }
     // Keep commits deferred while synchronous paints call back into the application.
     for (unsigned pass = 0; !updateRoots_.empty(); ++pass) {

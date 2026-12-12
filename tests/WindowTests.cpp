@@ -294,6 +294,12 @@ int retire(const testing::Options&) {
     app.retire(std::move(idle));
     require(idleDestroyed, "A window retired while idle was not destroyed at once");
 
+    bool layoutDestroyed{};
+    auto root = std::make_unique<Watched>(app, layoutDestroyed);
+    root->action = [&] { app.retire(std::move(root)); };
+    app.update(*root, [&] { SendMessageW(root->hwnd(), actionMessage, 0, 0); });
+    require(layoutDestroyed, "Layout did not tolerate a root retired by a synchronous handler");
+
     // Shutdown must not release a window underneath BeginPaint or a nested message.
     bool lateDestroyed{};
     auto late = std::make_unique<Watched>(app, lateDestroyed);
