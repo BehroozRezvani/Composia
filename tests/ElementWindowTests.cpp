@@ -146,6 +146,7 @@ int pixels(const testing::Options& options) {
 }
 
 int navigation(const testing::Options& options) {
+    testing::reset_keyboard();
     Application app{options.warp};
     {
         Window parent{app, L"Focus traversal", 360, 140};
@@ -201,6 +202,7 @@ int navigation(const testing::Options& options) {
 }
 
 int hosted(const testing::Options& options) {
+    testing::reset_keyboard();
     Application app{options.warp};
     {
         auto root = std::make_shared<Element>(ElementLayout{Kind::stack});
@@ -477,6 +479,7 @@ int hosted_teardown(const testing::Options& options) {
 // The focus cue: hidden at first, shown by a key press in the window or a window inside it, hidden
 // by a press of a mouse button, and shared with the windows inside.
 int focus_cues(const testing::Options& options) {
+    testing::reset_keyboard();
     Application app{options.warp};
     {
         auto root = std::make_shared<Element>(ElementLayout{Kind::stack});
@@ -505,6 +508,7 @@ int focus_cues(const testing::Options& options) {
 }
 
 int tooltips(const testing::Options& options) {
+    testing::reset_keyboard();
     Application app{options.warp};
     {
         auto root = std::make_shared<Element>(ElementLayout{Kind::stack});

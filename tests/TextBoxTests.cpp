@@ -102,6 +102,7 @@ int password(const testing::Options& options) {
 }
 
 int editing(const testing::Options& options) {
+    testing::reset_keyboard();
     Application app{options.warp};
     {
         const std::wstring sample = L"مرحبا e\u0301 日本語 \U0001F642";

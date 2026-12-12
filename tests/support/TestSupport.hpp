@@ -41,6 +41,12 @@ inline void require(bool value, const char* message) {
     if (!value) { throw std::runtime_error(message); }
 }
 
+// SendMessage does not set modifiers. Start with no keys down on this scenario's UI thread.
+inline void reset_keyboard() {
+    BYTE keys[256]{};
+    THROW_IF_WIN32_BOOL_FALSE(SetKeyboardState(keys));
+}
+
 // True when the action fails with the expected HRESULT, from WIL or C++/WinRT.
 template<class Action>
 bool rejects(HRESULT expected, Action&& action) {

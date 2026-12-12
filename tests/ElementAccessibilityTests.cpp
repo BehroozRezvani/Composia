@@ -333,6 +333,7 @@ void recycled_patterns(Controls& f) {
 }
 
 int inspect(const testing::Options& options) {
+    testing::reset_keyboard();
     Controls f(options.warp);
     const auto hwnd = f.window->hwnd();
     // The UI callback can finish after the inspector's wait times out.

@@ -188,6 +188,7 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
 }
 
 int selection_providers(const testing::Options& options) {
+    testing::reset_keyboard();
     Application app(options.warp);
     namespace ui = composia::controls;
     std::size_t labels{};
@@ -264,6 +265,7 @@ int selection_providers(const testing::Options& options) {
 }
 
 int interaction(const testing::Options& options) {
+    testing::reset_keyboard();
     Application app(options.warp);
     playback::Playback panel(app);
     ElementWindow window(app, L"Playback controls", 344, 184, panel.root);
@@ -383,6 +385,7 @@ bool pump_until(const std::function<bool()>& condition) {
 // Without a PopupHost, a dropdown's list shows in a popup window below the trigger, as wide as
 // it, while the trigger keeps the keyboard.
 int dropdown_window(const testing::Options& options) {
+    testing::reset_keyboard();
     Application app(options.warp);
     namespace ui = composia::controls;
     {
@@ -453,6 +456,7 @@ int dropdown_window(const testing::Options& options) {
 
 // A menu in a popup window passes its disabled command, and closes before the chosen one runs.
 int menu_window(const testing::Options& options) {
+    testing::reset_keyboard();
     Application app(options.warp);
     namespace ui = composia::controls;
     {
@@ -489,6 +493,7 @@ int menu_window(const testing::Options& options) {
 // A context menu shows at a point, makes the first enabled command current for the keyboard,
 // and closes before raising a choice and running its command.
 int context_menu(const testing::Options& options) {
+    testing::reset_keyboard();
     Application app(options.warp);
     namespace ui = composia::controls;
     {
