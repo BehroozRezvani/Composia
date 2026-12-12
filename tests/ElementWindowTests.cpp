@@ -77,6 +77,29 @@ void flush(ElementWindow& window) {
     window.rethrow_callback_error();
 }
 
+int lifetime(const testing::Options& options) {
+    Application app{options.warp};
+    for (int i = 0; i < 12; ++i) {
+        const bool commitWhileOpen = i % 3 == 2;
+        HWND handle{};
+        std::weak_ptr<Tile> weak;
+        {
+            auto root = std::make_shared<Tile>(0x408020);
+            weak = root;
+            ElementWindow window{app, L"Transient", 140, 80, root};
+            handle = window.hwnd();
+            window.show(SW_SHOWNOACTIVATE);
+            flush(window);
+            require(root->paints, "The short-lived window never painted");
+            if (commitWhileOpen) { app.commit(); }
+        }
+        require(weak.expired() && !IsWindow(handle), "Window teardown retained its tree or HWND");
+        app.commit();
+    }
+    app.close();
+    return 0;
+}
+
 int pixels(const testing::Options& options) {
     Application app{options.warp};
     {
@@ -662,7 +685,7 @@ int focus_keeping(const testing::Options& options) {
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"pixels", pixels}, {"navigation", navigation}, {"hosted", hosted}, {"focus-keeping", focus_keeping},
+    return testing::run(argc, argv, {{"pixels", pixels}, {"lifetime", lifetime}, {"navigation", navigation}, {"hosted", hosted}, {"focus-keeping", focus_keeping},
         {"tooltips", tooltips}, {"visuals", visuals}, {"snapshot", snapshot}, {"hosted-teardown", hosted_teardown},
         {"focus-cues", focus_cues}, {"layout-draws", layout_draws}});
 }

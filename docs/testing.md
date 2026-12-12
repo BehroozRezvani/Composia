@@ -79,7 +79,7 @@ Tests are named `<area>-<scenario>`; a `-warp` suffix runs the same scenario on 
 | Tests | Check |
 | --- | --- |
 | `element-layout`, `element-routing`, `element-damage` | Nested measurement and resizing, z order, clipping, reentrant event routing, focus, dirty bounds, and cached scrolling through 2,048 rows |
-| `element-window-*` | Surface pixel readback after partial paint, translation, reordering and device recovery, plus mouse input and Tab traversal into a native EDIT |
+| `element-window-*` | Tree and HWND release before and after the first commit, surface pixel readback after partial paint, translation, reordering and device recovery, mouse input and Tab traversal into a native EDIT |
 | `element-accessibility-*` | UIA navigation across drawn controls and textboxes, relationships, selection rules, range events, scroll, hit-testing, painted keyboard focus and stale provider references |
 | `controls-behaviour`, `controls-popup`, `controls-virtualization` | Command availability, pointer capture, keyboard selection, popup lifetime, and bounded realization and label reads when jumping across a million rows |
 | `controls-interaction` | The playback example's rendered pixels before and after popup dismissal, native capture cancellation, and a UI Automation client expanding the dropdown, selecting a row and toggling mute |
