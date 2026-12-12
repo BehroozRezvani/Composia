@@ -256,12 +256,13 @@ class Clicker : public Element {
 public:
     Clicker() { set_preferred_size({100, 30}); }
     unsigned downs{}, ups{}, wheels{};
+    layout::Axis lastAxis{};
     std::function<void()> onDown;
 private:
     bool on_pointer(const PointerEvent& e) override {
         if (e.kind == PointerEvent::Kind::down) { ++downs; if (onDown) { onDown(); } }
         if (e.kind == PointerEvent::Kind::up) { ++ups; }
-        if (e.kind == PointerEvent::Kind::wheel) { ++wheels; }
+        if (e.kind == PointerEvent::Kind::wheel) { ++wheels; lastAxis = e.wheelAxis; }
         return true;
     }
 };
@@ -329,15 +330,24 @@ int dismissal(const testing::Options& options) {
         GetWindowRect(stage.owner->hwnd(), &ownerRect);
         PostMessageW(stage.owner->hwnd(), WM_NCLBUTTONDOWN, HTNOWHERE, MAKELPARAM(ownerRect.left + 2, ownerRect.top + 2));
         require(pump_until([&] { return !popup.is_open(); }), "A press on the owner's frame did not close the popup");
+        for (const auto message : {WM_MOUSEWHEEL, WM_MOUSEHWHEEL}) {
+            popup.show_below(anchor, {100, 60});
+            PostMessageW(stage.owner->hwnd(), message, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(ownerRect.right - 5, ownerRect.bottom - 5));
+            require(pump_until([&] { return !popup.is_open(); }) && reasons.back() == Reason::outside_press,
+                "The wheel outside did not dismiss the popup");
+
+            // The wheel over the popup is the popup's, wherever Windows sent it.
+            popup.show_below(anchor, {100, 60});
+            RECT popupRect{};
+            GetWindowRect(popup.hwnd(), &popupRect);
+            const auto before = content->wheels;
+            const auto axis = message == WM_MOUSEWHEEL ? layout::Axis::vertical : layout::Axis::horizontal;
+            PostMessageW(stage.owner->hwnd(), message, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(popupRect.left + 5, popupRect.top + 5));
+            require(pump_until([&] { return content->wheels == before + 1; }) && content->lastAxis == axis && popup.is_open(),
+                "The wheel over the popup closed it, went missing or changed axis");
+            popup.close();
+        }
         popup.show_below(anchor, {100, 60});
-        PostMessageW(stage.owner->hwnd(), WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(ownerRect.right - 5, ownerRect.bottom - 5));
-        require(pump_until([&] { return !popup.is_open(); }), "The wheel outside did not close the popup");
-        // The wheel over the popup is the popup's, wherever Windows sent it.
-        popup.show_below(anchor, {100, 60});
-        RECT popupRect{};
-        GetWindowRect(popup.hwnd(), &popupRect);
-        PostMessageW(stage.owner->hwnd(), WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(popupRect.left + 5, popupRect.top + 5));
-        require(pump_until([&] { return content->wheels == 1; }) && popup.is_open(), "The wheel over the popup did not reach it, or closed it");
 
         // A press in another window, or sent rather than posted, closes it as well.
         ElementWindow other{app, L"Other", 100, 100, std::make_shared<Clicker>()};
@@ -397,6 +407,18 @@ int anchor(const testing::Options& options) {
         stage.click(stage.owner->hwnd(), stage.at(10, 45));
         pump_until([] { return false; }, std::chrono::milliseconds{50});
         require(!popup.closed_by_anchor_press() && !detail::popup_hooks_installed(false), "The next press did not end closed_by_anchor_press");
+
+        // A double click or a different mouse button on the trigger must not reopen the popup.
+        struct Press { UINT message; WPARAM buttons; };
+        for (const auto press : {Press{WM_LBUTTONDBLCLK, MK_LBUTTON},
+                Press{WM_RBUTTONDOWN, MK_RBUTTON}, Press{WM_RBUTTONDBLCLK, MK_RBUTTON},
+                Press{WM_MBUTTONDOWN, MK_MBUTTON}, Press{WM_MBUTTONDBLCLK, MK_MBUTTON},
+                Press{WM_XBUTTONDOWN, MAKEWPARAM(MK_XBUTTON1, XBUTTON1)}, Press{WM_XBUTTONDBLCLK, MAKEWPARAM(MK_XBUTTON2, XBUTTON2)}}) {
+            popup.show_below(stage.anchor(), {100, 60});
+            PostMessageW(stage.owner->hwnd(), press.message, press.buttons, stage.at(10, 10));
+            require(pump_until([&] { return !popup.is_open(); }) && reasons.back() == Reason::anchor_press &&
+                popup.closed_by_anchor_press() && stage.a->downs == 0, "The anchor press reached the trigger or was misclassified");
+        }
 
         // Without consuming it, the button sees the press and can tell the popup closed for it.
         auto passing = keeping();
