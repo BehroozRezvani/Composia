@@ -145,6 +145,30 @@ int scrollbar(const testing::Options&) {
         "Replacing the content retained the previous child or its focus");
     view->set_content(nullptr);
     require(view->children().empty() && !replacement->parent(), "The view kept its cleared content");
+
+    for (auto axis : {layout::Axis::vertical, layout::Axis::horizontal}) {
+        const bool vertical = axis == layout::Axis::vertical;
+        auto panel = std::make_shared<ui::ScrollView>(L"Panel", axis, 100);
+        auto page = std::make_shared<Element>();
+        page->set_preferred_size({400, 400});
+        panel->set_content(page);
+        ElementTree keys(panel);
+        keys.set_viewport(vertical ? layout::Size{80, 100} : layout::Size{100, 80});
+        keys.update_layout();
+        require(keys.focus(panel.get()), "The scroll view did not accept focus");
+        const unsigned forward = vertical ? VK_DOWN : VK_RIGHT, back = vertical ? VK_UP : VK_LEFT;
+        const unsigned across = vertical ? VK_RIGHT : VK_DOWN;
+        require(!keys.key({forward, false}) && !keys.key({forward, true, true}) &&
+            !keys.key({across, true}) && !panel->scroll_offset(),
+            "Scrolling consumed an unrelated key");
+        require(keys.key({forward, true}) && panel->scroll_offset() == 16 &&
+            keys.key({back, true}) && !panel->scroll_offset() && !keys.key({back, true}),
+            "Arrow keys did not scroll one step or bubble at the start");
+        require(keys.key({VK_END, true}) && panel->scroll_offset() == 300 && !keys.key({forward, true}) &&
+            keys.key({VK_PRIOR, true}) && panel->scroll_offset() == 200 &&
+            keys.key({VK_NEXT, true}) && panel->scroll_offset() == 300 &&
+            keys.key({VK_HOME, true}) && !panel->scroll_offset(), "Paging or scrolling to the ends failed");
+    }
     return 0;
 }
 
