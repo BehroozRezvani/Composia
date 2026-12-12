@@ -73,7 +73,9 @@ public:
             };
         }
         a.invoke = [this] { choose(true); };
-        describe(list, a, false);
+        describe(a, list.menu_ ? std::nullopt : list.expansion(i),
+            list.items_.checked ? list.items_.checked(i) : std::nullopt);
+        if (list.items_.accelerator) { a.acceleratorKey = list.items_.accelerator(i); }
         std::tie(a.positionInSet, a.sizeOfSet) = list.place_in_set(i);
         if (list.tree()) {
             a.level = static_cast<int>(std::min<std::size_t>(list.level(i), INT_MAX - 1)) + 1;
@@ -90,19 +92,13 @@ public:
             if (auto content = list.items_.content(i)) { add(std::move(content)); }
         }
     }
-    // What the items say of the row that can change while it is realized: its label (when
-    // `relabel`; a new row has it already), check state and accelerator.
-    void describe(const List& list, ElementAccessibility& a, bool relabel) {
-        if (relabel) { a.name = list.items_.label(index); }
-        // A menu row can have a level without exposing a tree item's ExpandCollapse pattern.
-        if (const auto open = list.menu_ ? std::nullopt : list.expansion(index)) {
+    void describe(ElementAccessibility& a, std::optional<bool> open, std::optional<bool> on) {
+        if (open) {
             if (a.expansion) { a.expansion->on = *open; }
             else { a.expansion = ElementAccessibility::Switch{*open, [this](bool on) {
                 if (owner) { owner->expand_.emit(index, on); }
             }}; }
         } else { a.expansion.reset(); }
-        a.acceleratorKey = list.items_.accelerator ? list.items_.accelerator(index) : std::wstring{};
-        const auto on = list.items_.checked ? list.items_.checked(index) : std::nullopt;
         if (!on) { a.toggle.reset(); }
         else if (a.toggle) { a.toggle->on = *on; }
         else { a.toggle = ElementAccessibility::Switch{*on, [this](bool) { choose(true); }}; }
@@ -657,13 +653,29 @@ void List::refresh(std::size_t index) {
     for (const auto& child : rows_->children()) {
         auto& row = static_cast<Row&>(*child);
         if (row.index != index) { continue; }
+        const auto keep = child;
         if (!row.separator) {
+            // A query can replace the model or release the list. Keep its callable alive
+            // and stop at the first detachment, before consulting another old index.
+            const auto label = items_.label;
+            auto name = label(index);
+            if (!row.owner) { return; }
+            const auto expanded = items_.expanded;
+            const auto open = !menu_ && expanded ? expanded(index) : std::nullopt;
+            if (!row.owner) { return; }
+            const auto key = items_.accelerator;
+            auto accelerator = key ? key(index) : std::wstring{};
+            if (!row.owner) { return; }
+            const auto checked = items_.checked;
+            const auto on = checked ? checked(index) : std::nullopt;
+            if (!row.owner) { return; }
             const auto& old = *row.accessibility();
-            auto a = old;
-            row.describe(*this, a, true);
-            if (a.name != old.name || a.acceleratorKey != old.acceleratorKey || a.toggle.has_value() != old.toggle.has_value() ||
-                (a.toggle && a.toggle->on != old.toggle->on) || a.expansion.has_value() != old.expansion.has_value() ||
-                (a.expansion && a.expansion->on != old.expansion->on)) {
+            const auto state = [](const auto& value) { return value ? std::optional{value->on} : std::nullopt; };
+            if (name != old.name || accelerator != old.acceleratorKey || on != state(old.toggle) || open != state(old.expansion)) {
+                auto a = old;
+                a.name = std::move(name);
+                a.acceleratorKey = std::move(accelerator);
+                row.describe(a, open, on);
                 row.set_accessibility(std::move(a));
             }
         }

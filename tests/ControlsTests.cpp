@@ -571,6 +571,30 @@ void required_selection(ui::ListSelection mode) {
     }
 }
 
+void refresh_reentry() {
+    for (int stop = 0; stop < 4; ++stop) {
+        for (bool release : {false, true}) {
+            auto list = std::make_shared<ui::List>(L"Rows", ui::Items{});
+            int reads{};
+            bool refreshing{};
+            const auto read = [&] {
+                if (!refreshing || reads++ != stop) { return; }
+                if (release) { list.reset(); }
+                else { list->set_items({}); }
+            };
+            ui::Items items{1, [&](std::size_t) { read(); return L"One"; }};
+            items.expanded = [&](std::size_t) { read(); return true; };
+            items.accelerator = [&](std::size_t) { read(); return L"Ctrl+R"; };
+            items.checked = [&](std::size_t) { read(); return true; };
+            list->replace_items(std::move(items), 0);
+            refreshing = true;
+            list->refresh(0);
+            require(reads == stop + 1 && (release ? !list : list->items().count == 0),
+                "Refresh continued reading a discarded row");
+        }
+    }
+}
+
 void selection_reentry() {
     auto list = std::make_shared<ui::List>(L"Rows", ui::Items{});
     auto items = ui::Items::strings({L"One", L"Two"});
@@ -649,6 +673,7 @@ void removal_reentry() {
 }
 
 int multiselect(const testing::Options&) {
+    refresh_reentry();
     required_selection(ui::ListSelection::single);
     required_selection(ui::ListSelection::multiple);
     removal_reentry();
