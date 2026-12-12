@@ -114,17 +114,16 @@ a GPU or qualify driver recovery.
 .\scripts\build.ps1 -Preset coverage -Test
 ```
 
-builds the library and the tests with clang source-based coverage, runs every test, and
-writes to `out/build/coverage`: `coverage-html/index.html`, a summary in `coverage.txt`, and
-each function's coverage in `coverage-functions.txt`. It warns about a library source that
-no test links, since such a file would be missing from the report rather than shown as
-uncovered.
+This command instruments the library and tests with clang source-based coverage and
+runs the full suite. It writes `coverage-html/index.html`, `coverage.txt` and
+`coverage-functions.txt` under `out/build/coverage`. Reports cover `src` and `include`,
+plus `controls/src` and `controls/include` when controls are enabled. This also works
+when Composia itself lives under `external` or `out`.
 
-On the machine below, the tests run 301 of the library's 305 functions and 98.7% of its
-lines. The functions left are the `NativeControl` constructor's cleanup after a failure that
-follows creating the control, and the handler for `UISettings` change events, which runs only
-when the real settings change. The other lines left are failure-only cleanup and error logging,
-and the window constructor's correction for a monitor whose DPI differs from the system DPI.
+The script fails if no library lines are reported or if any enabled library `.cpp`
+file is missing from the report. A test executable must link a source file for LLVM
+to report it, even at zero coverage. A run limited by `-TestLabel` measures only
+that subset of tests.
 
 ## Continuous integration
 

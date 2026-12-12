@@ -49,7 +49,9 @@ try {
     if ($Test) {
         $buildDir = Join-Path $repoRoot "out/build/$Preset"
         $profiles = Join-Path $buildDir 'profiles'
-        if ($Preset -eq 'coverage') { Remove-Item $profiles -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($Preset -eq 'coverage' -and (Test-Path -LiteralPath $profiles)) {
+            Get-ChildItem -LiteralPath $profiles -File -Filter *.profraw | Remove-Item -Force
+        }
         $testSuite = if ($TestLabel) { $TestLabel } else { 'all' }
         $resultsPath = Join-Path $buildDir "test-results-$testSuite.xml"
         $testArguments = @('--preset', $Preset, '--output-junit', $resultsPath)
@@ -60,23 +62,39 @@ try {
             # Line, function, and region coverage of the library's own sources, from every test run.
             $llvm = Split-Path (Get-Command clang-cl).Source -Parent
             $data = Join-Path $buildDir 'composia.profdata'
-            & (Join-Path $llvm 'llvm-profdata.exe') merge -sparse (Get-ChildItem $profiles -Filter *.profraw).FullName -o $data
+            $raw = @(Get-ChildItem -LiteralPath $profiles -File -Filter *.profraw)
+            if (!$raw.Count) { throw 'No coverage profiles were recorded.' }
+            & (Join-Path $llvm 'llvm-profdata.exe') merge -sparse $raw.FullName -o $data
             if ($LASTEXITCODE) { throw 'Merging coverage profiles failed.' }
-            $binaries = @(Get-ChildItem (Join-Path $buildDir 'tests') -Filter *.exe).FullName
-            $objects = @($binaries[0]) + @($binaries | Select-Object -Skip 1 | ForEach-Object { '-object', $_ })
-            $filter = @("-instr-profile=$data", '-ignore-filename-regex=[\\/](tests|external|out|Windows Kits|Microsoft Visual Studio)[\\/]')
+            $binaries = @(Get-ChildItem (Join-Path $buildDir 'tests') -File -Filter *.exe)
+            if (!$binaries.Count) { throw 'No coverage test executables were built.' }
+            $objects = @($binaries[0].FullName) + @($binaries | Select-Object -Skip 1 | ForEach-Object { '-object', $_.FullName })
+            # A checkout can itself be under external or out. Include only this project's library trees.
+            $roots = @('src', 'include')
+            if (Select-String -LiteralPath "$buildDir/CMakeCache.txt" -Pattern '^COMPOSIA_BUILD_CONTROLS:BOOL=(ON|TRUE|YES|1)$' -Quiet) {
+                $roots += 'controls/src', 'controls/include'
+            }
+            $sources = (Resolve-Path -LiteralPath $roots).Path
+            $filter = @("-instr-profile=$data", '-sources') + $sources
             $llvmCov = Join-Path $llvm 'llvm-cov.exe'
-            & $llvmCov show @objects @filter -format=html "-output-dir=$(Join-Path $buildDir 'coverage-html')"
+            # Unlinked sources are absent from LLVM's report, even when every listed file is covered.
+            $export = & $llvmCov export @objects -summary-only @filter
+            if ($LASTEXITCODE -or !$export) { throw 'Exporting coverage failed.' }
+            $coverage = ($export | ConvertFrom-Json).data[0]
+            if (!$coverage.totals.lines.count) { throw 'The coverage report contains no library lines.' }
+            $reported = $coverage.files | Where-Object { $_.summary.lines.count -gt 0 } | ForEach-Object { $_.filename }
+            $missing = Get-ChildItem -LiteralPath $sources -Recurse -File -Filter *.cpp |
+                Where-Object { $reported -notcontains $_.FullName }
+            if ($missing) { throw "Missing coverage for: $($missing.FullName -join ', ')" }
+            & $llvmCov show @objects -format=html "-output-dir=$(Join-Path $buildDir 'coverage-html')" @filter
+            if ($LASTEXITCODE) { throw 'Writing coverage HTML failed.' }
             $summary = & $llvmCov report @objects @filter
+            if ($LASTEXITCODE -or !$summary) { throw 'Reporting coverage failed.' }
             $summary | Set-Content -Encoding utf8 (Join-Path $buildDir 'coverage.txt')
             $summary
-            # A source file no test links is absent from the report rather than shown as uncovered.
-            $reported = $summary | ForEach-Object { ($_ -split '\s+')[0] }
-            foreach ($file in Get-ChildItem src -Filter *.cpp) {
-                if ($reported -notcontains "src\$($file.Name)") { Write-Warning "No test links src\$($file.Name); it is missing from the report." }
-            }
-            & $llvmCov report @objects @filter -show-functions (Get-ChildItem src, include -Recurse -File).FullName |
+            & $llvmCov report @objects -show-functions @filter |
                 Set-Content -Encoding utf8 (Join-Path $buildDir 'coverage-functions.txt')
+            if ($LASTEXITCODE) { throw 'Reporting function coverage failed.' }
             Write-Output "Coverage report: $(Join-Path $buildDir 'coverage-html\index.html')"
         }
         if ($testsFailed) { throw 'Tests failed.' }
