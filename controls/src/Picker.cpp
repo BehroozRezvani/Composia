@@ -229,6 +229,7 @@ void Picker::set_expanded(bool value) {
     a.controllerFor.clear();
     if (value) { a.controllerFor.push_back(list_); }
     list_->popupFocus_ = value;
+    if (!value) { list_->prefix_.clear(); }
     set_accessibility(std::move(a));
 }
 bool Picker::open() {
@@ -380,11 +381,19 @@ bool Picker::on_pointer(const PointerEvent& e) {
     return Pressable::on_pointer(e);
 }
 bool Picker::on_text_input(std::wstring_view text) {
-    if (!expanded() && menu_) { return false; }
-    preview_ = expanded();
-    const auto reset = wil::scope_exit([&] { preview_ = false; });
+    if (expanded()) {
+        preview_ = true;
+        const auto reset = wil::scope_exit([&] { preview_ = false; });
+        return list_->type_ahead(text);
+    }
+    if (menu_) { return false; }
+    // The popup can still have a cancelled preview selected. Search from the committed value.
+    if (list_->prefix_.empty()) { list_->set_current(selected_); }
     if (!list_->type_ahead(text)) { return false; }
-    if (!expanded()) { commit(list_->selected()); }
+    // A search callback can open and dismiss the popup, clearing the prefix.
+    if (!expanded() && !list_->prefix_.empty() && list_->current() == list_->selected()) {
+        commit(list_->selected());
+    }
     return true;
 }
 bool Picker::on_key(const KeyEvent& e) {

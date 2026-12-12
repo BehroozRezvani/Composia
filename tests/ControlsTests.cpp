@@ -544,6 +544,13 @@ int popup(const testing::Options&) {
     require(b.y == 32 && b.height == 60 && dropdown->focused(), "Popup placement or focus");
     tree.key({VK_DOWN, true}); tree.key({VK_ESCAPE, true});
     require(!dropdown->expanded() && dropdown->selected() == 0, "Escape committed a preview");
+    tree.text_input(L"z");
+    require(dropdown->selected() == 0, "An unmatched search committed the cancelled preview");
+    tree.key({VK_F4, true}); tree.text_input(L"su");
+    require(dropdown->popup().selected() == 2 && dropdown->selected() == 0, "Typing committed a preview");
+    tree.key({VK_ESCAPE, true}); tree.text_input(L"s");
+    require(dropdown->selected() == 2, "A cancelled search changed the next dropdown search");
+    dropdown->set_selected(0);
     tree.key({VK_F4, true}); tree.key({VK_DOWN, true}); tree.key({VK_RETURN, true});
     require(!dropdown->expanded() && dropdown->selected_text() == L"Mono", "Keyboard dropdown commit");
     tree.text_input(L"s"); tree.text_input(L"u");
@@ -951,6 +958,20 @@ int choices(const testing::Options&) {
     require(dropdown->open(), "The dropdown did not open again");
     tree.key({VK_RETURN, true});
     require(!dropdown->expanded() && dropdown->selected() == 1 && sorted.empty(), "A dropdown raised a choice that kept its value");
+    dropdown->set_selected({});
+    tree.text_input(L"s");
+    require(!dropdown->selected() && dropdown->popup().current() == 0, "Search chose a heading");
+    tree.text_input(L"s");
+    require(dropdown->selected() == 2, "Repeated search did not advance past the heading");
+    items.findPrefix = [&](std::wstring_view, std::size_t) {
+        require(dropdown->open(), "Search could not open dropdown");
+        tree.key({VK_DOWN, true}); tree.key({VK_ESCAPE, true});
+        return std::nullopt;
+    };
+    dropdown->set_items(items);
+    dropdown->set_selected(1);
+    tree.text_input(L"z");
+    require(dropdown->selected() == 1, "Search committed a preview cancelled by its callback");
     // A menu that starts with a separator opens on the row after it.
     auto led = ui::Items::strings({L"", L"Undo"});
     led.separator = [](std::size_t i) { return i == 0; };
