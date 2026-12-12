@@ -383,8 +383,13 @@ HRESULT ElementProvider::GetRuntimeId(SAFEARRAY** out) noexcept {
     if (!element) {
         return UIA_E_ELEMENTNOTAVAILABLE;
     }
-    if (const auto& runtimeId = info().runtimeId) {
-        try { return runtimeId(out); }
+    if (info().runtimeId) {
+        try {
+            // A virtual row can replace its description or detach during this query.
+            const auto target = window.elements().reference(element);
+            auto runtimeId = info().runtimeId;
+            return runtimeId(out);
+        }
         CATCH_RETURN();
     }
     auto array = SafeArrayCreateVector(VT_I4, 0, 2);

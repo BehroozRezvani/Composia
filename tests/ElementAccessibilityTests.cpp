@@ -241,6 +241,21 @@ void provider_contracts(Controls& f) {
     wil::unique_bstr text;
     THROW_IF_FAILED(value->get_Value(text.put()));
     require(text && std::wstring_view{text.get()} == L"Mono", "The retained pattern missed a change to editable");
+
+    // A virtual item can switch to the element's default runtime ID during the query.
+    auto custom = *field->accessibility();
+    custom.runtimeId = [node = field.get(), token = std::make_shared<int>()](SAFEARRAY** out) -> HRESULT {
+        const std::weak_ptr<int> held = token;
+        const auto fragment = automation_peer(*node).query<IRawElementProviderFragment>();
+        node->set_accessibility({.name = L"Realized"});
+        if (held.expired()) { return E_ABORT; }
+        return fragment->GetRuntimeId(out);
+    };
+    field->set_accessibility(std::move(custom));
+    wil::unique_any<SAFEARRAY*, decltype(&SafeArrayDestroy), SafeArrayDestroy> id;
+    THROW_IF_FAILED(automation_peer(*field).query<IRawElementProviderFragment>()->GetRuntimeId(id.put()));
+    require(id && id.get()->rgsabound[0].cElements == 2 && static_cast<LONG*>(id.get()->pvData)[0] == UiaAppendRuntimeId,
+            "The runtime ID callback did not survive replacement of its own description");
     field->clear_accessibility();
     require(!automation_peer(*field) && value->get_Value(text.put()) == static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE),
         "Clearing accessibility left a live pattern");
