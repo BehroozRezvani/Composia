@@ -225,7 +225,7 @@ add_test(NAME package-consumer COMMAND ${CMAKE_COMMAND}
     -DTOOLCHAIN=${CMAKE_TOOLCHAIN_FILE} -DVCPKG_INSTALLED_DIR=${VCPKG_INSTALLED_DIR}
     -DTRIPLET=${VCPKG_TARGET_TRIPLET} -DRUNTIME=${CMAKE_MSVC_RUNTIME_LIBRARY}
     -P ${CMAKE_CURRENT_SOURCE_DIR}/PackageTest.cmake)
-set_tests_properties(package-consumer PROPERTIES TIMEOUT 120 LABELS core RUN_SERIAL TRUE)
+set_tests_properties(package-consumer PROPERTIES TIMEOUT 300 LABELS core RUN_SERIAL TRUE)
 
 # The source tree, added to another build with add_subdirectory.
 add_test(NAME subproject-consumer COMMAND ${CMAKE_COMMAND}

@@ -1,4 +1,4 @@
-// Every public header, compiled and linked from an installed, relocated package.
+// UI-only application, shared by the source, installed SDK and release overlay tests.
 #include <composia/Accessible.hpp>
 #include <composia/AnimationHelpers.hpp>
 #include <composia/Appearance.hpp>
@@ -26,9 +26,6 @@
 #include <composia/VirtualSurface.hpp>
 #include <composia/Window.hpp>
 #include <string_view>
-#ifdef COMPOSIA_TEST_CONTROLS
-#include <composia/Controls.hpp>
-#endif
 
 static_assert(std::string_view{COMPOSIA_VERSION_STRING} == COMPOSIA_PACKAGE_VERSION, "The headers do not match the package version");
 static_assert(COMPOSIA_VERSION == COMPOSIA_VERSION_MAJOR * 10000 + COMPOSIA_VERSION_MINOR * 100 + COMPOSIA_VERSION_PATCH);
@@ -41,17 +38,21 @@ static_assert(click.modifiers == MK_SHIFT && click.doubleClick);
 static_assert(click.wheelLines == 3 && !click.wheelPages);
 #endif
 
+class ClickWindow final : public composia::Window {
+public:
+    explicit ClickWindow(composia::Application& app)
+        : Window(app, L"Clicks", 100, 40, nullptr, WS_EX_TOOLWINDOW, true) {}
+};
+
 int main(int argc, char**) {
-#ifdef COMPOSIA_TEST_CONTROLS
-    composia::controls::Dropdown choices{L"Output", composia::controls::Items::strings({L"Stereo"})};
-    choices.set_selected(0);
-    if (choices.selected_text() != L"Stereo") { return 4; }
-#endif
     composia::ElementTree tree{std::make_shared<composia::Element>()};
     tree.set_viewport({20, 10});
     if (!tree.hit_test({1, 1})) { return 3; }
     // The package's manifest is embedded as the application manifest.
-    if (!FindResourceW(nullptr, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(24))) { return 2; }
+    const auto resource = FindResourceW(nullptr, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(24));
+    if (!resource) { return 2; }
+    const auto xml = static_cast<const char*>(LockResource(LoadResource(nullptr, resource)));
+    if (!xml || !std::string_view{xml, SizeofResource(nullptr, resource)}.contains("PerMonitorV2")) { return 2; }
     // Keep a runtime-dependent call so Release also checks transitive static linking.
     if (argc > 1) {
         composia::Application app{true};
@@ -61,6 +62,7 @@ int main(int argc, char**) {
             composia::VirtualSurface document{app.graphics(), {1000000, 1000000}};
             document.update({0, 0, 100, 100}, [](auto& draw, const RECT&) { draw.context()->Clear(D2D1::ColorF(0)); });
             composia::Window window{app, L"Consumer", 320, 240, composia::Window::Content::composition};
+            ClickWindow clicks{app};
             composia::ElementWindow elements{app, L"Retained", 300, 180, std::make_shared<composia::Element>()};
             elements.elements().root().set_accessibility({.name=L"Message", .controlType=UIA_GroupControlTypeId});
             elements.elements().root().add(std::make_shared<composia::TextBox>(

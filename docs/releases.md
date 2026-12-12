@@ -31,6 +31,33 @@ test helpers can evolve between releases. Rebuild consumers when upgrading
 the static library. Binary compatibility across toolsets, runtime choices or
 configurations is outside the compatibility commitment.
 
+## Moving a 0.3 application to 0.4
+
+Link `Composia::UI` for the foundation alone. An application using controls
+can link `Composia::Controls` alone, which brings in UI. The umbrella
+`<composia/Controls.hpp>` still works. For smaller dependencies, include
+`Command.hpp`, `Control.hpp`, `List.hpp` or `Picker.hpp` from `composia/`.
+
+In 0.4 a control inherits its palette until given its own. Pass an explicit
+`StyleTokens` value where a 0.3 call used a bare braced initializer.
+This code builds on both versions.
+
+```cpp
+const composia::controls::StyleTokens palette{.accent = 0x123456};
+choices.set_tokens(palette);
+choices.set_popup_tokens(palette);
+auto effective = choices.tokens();
+```
+
+`tokens()` now returns the resolved palette by value. Take a fresh copy
+after a theme change. In 0.4 pass `std::nullopt` to resume inheritance,
+or `StyleTokens{}` for the default palette. A bare `{}` now selects
+inheritance. Use `own_tokens()` to inspect an explicit override.
+
+The installed package test builds each public header independently and
+runs separate UI and controls applications. The overlay test runs the
+same applications against the tagged SDK in Debug and Release.
+
 ## Installing release assets
 
 The x64 SDK ZIP contains Debug and Release static libraries, headers, the

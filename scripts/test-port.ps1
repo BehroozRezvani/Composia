@@ -11,6 +11,8 @@ if ($LASTEXITCODE) { throw 'Port configuration failed.' }
 foreach ($config in 'Debug', 'Release') {
     & cmake --build $build --config $config
     if ($LASTEXITCODE) { throw "$config consumer build failed." }
-    & "$build/$config/consumer.exe"
-    if ($LASTEXITCODE) { throw "$config consumer failed." }
+    foreach ($consumer in 'consumer', 'controls-consumer') {
+        & "$build/$config/$consumer.exe"
+        if ($LASTEXITCODE) { throw "$config $consumer failed." }
+    }
 }
