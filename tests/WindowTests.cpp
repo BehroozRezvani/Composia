@@ -257,7 +257,7 @@ int dialog_options(const testing::Options&) {
 }
 
 // A window retired from inside its own handler lives until that handler returns, a modal loop it
-// ran included; a window retired at any other time goes at once; close() takes those left.
+// ran included. A window retired at any other time goes at once.
 int retire(const testing::Options&) {
     Application app{true};
     struct Watched final : Window {
@@ -265,6 +265,7 @@ int retire(const testing::Options&) {
         ~Watched() override { destroyed_ = true; }
         std::function<void()> action;
         bool& destroyed_;
+        void on_paint() override { if (action) { action(); } }
         std::optional<LRESULT> on_message(UINT message, WPARAM, LPARAM) override {
             if (message == actionMessage && action) { action(); return 0; }
             return std::nullopt;
@@ -293,16 +294,19 @@ int retire(const testing::Options&) {
     app.retire(std::move(idle));
     require(idleDestroyed, "A window retired while idle was not destroyed at once");
 
-    // A window still waiting when the application closes goes with it.
+    // Shutdown must not release a window underneath BeginPaint or a nested message.
     bool lateDestroyed{};
     auto late = std::make_unique<Watched>(app, lateDestroyed);
     auto* lateRaw = late.get();
+    bool refused{};
     lateRaw->action = [&] {
         app.retire(std::move(late));
-        app.close();
+        refused = testing::throws<std::logic_error>([&] { app.close(); }) && !lateDestroyed;
+        if (refused) { SendMessageW(lateRaw->hwnd(), WM_NULL, 0, 0); }
     };
-    SendMessageW(lateRaw->hwnd(), actionMessage, 0, 0);
-    require(lateDestroyed, "close() did not destroy a window that was waiting to be retired");
+    SendMessageW(lateRaw->hwnd(), WM_PAINT, 0, 0);
+    require(refused && lateDestroyed, "Shutdown freed the window inside its paint handler or leaked it");
+    app.close();
     return 0;
 }
 

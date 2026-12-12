@@ -107,11 +107,7 @@ bool Application::enqueue(const std::shared_ptr<CallbackState>& state, std::func
 void Application::close() {
     verify_thread();
     if (closed_) { return; }
-    // Retired windows are no longer anyone's to destroy.
-    while (!retired_.empty()) {
-        auto doomed = std::move(retired_.back());
-        retired_.pop_back();
-    }
+    // Retired windows stay attached until the outermost dispatch releases them.
     if (!windows_.empty()) { throw std::logic_error("Destroy window objects before closing Application"); }
     if (closing_) { throw std::logic_error("Application shutdown is already in progress"); }
     closing_ = true;

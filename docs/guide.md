@@ -55,6 +55,9 @@ surfaces use physical pixels, and each window's visual tree applies the DPI scal
 `Application::retire` destroys a window now, or, while the window is handling a message, as
 soon as that handling is over, so a handler, or a callback a modal loop runs inside one, can
 let go of the window it belongs to. `Window::dispatching` says whether that handling is going on.
+The retired window lives through nested messages and paint cleanup. Calling `app.close()`
+while it is still dispatching throws `std::logic_error`. Close the application after
+`run()` returns and all window objects have gone.
 
 `Window` owns an HWND: a top-level window, or a child when given a parent HWND. Child
 windows are tab stops. Derive from it and override the hooks you need: `on_paint`,

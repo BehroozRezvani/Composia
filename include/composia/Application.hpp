@@ -46,7 +46,7 @@ public:
     bool post(std::function<void()> callback);
     // Destroys a window now, or, while it is handling a message (one of its handlers destroying it,
     // say, or a modal loop a handler started), as soon as that handling is over. Hide it first if it
-    // must not show meanwhile. close() destroys a window still waiting. UI thread only.
+    // must not show meanwhile. close() rejects shutdown until dispatch returns. UI thread only.
     void retire(std::unique_ptr<Window> window);
     // Shuts down: drops callbacks not yet run, drains the dispatcher queue, then releases the
     // compositor and graphics device, and rethrows a callback error not yet reported. Destroy
