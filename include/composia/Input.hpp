@@ -14,10 +14,11 @@ struct PointerEvent {
     Button button{};
     float wheelDelta{};                       // Detents, positive towards the start.
     layout::Axis wheelAxis{layout::Axis::vertical};
-    float wheelLines{3};                      // Lines a detent scrolls, as the system is set.
-    bool wheelPages{};                        // A detent scrolls a page instead (WHEEL_PAGESCROLL).
     unsigned modifiers{};                     // Win32 mouse key state (MK_SHIFT, MK_LBUTTON, ...).
     bool doubleClick{};
+    // Keep the 0.3 positional initializer intact. Append new fields here.
+    float wheelLines{3};                      // Lines a detent scrolls, as the system is set.
+    bool wheelPages{};                        // A detent scrolls a page instead (WHEEL_PAGESCROLL).
 };
 
 // The pointer's shape over an element (Element::set_cursor): Windows' standard cursors.

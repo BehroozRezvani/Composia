@@ -33,6 +33,14 @@
 static_assert(std::string_view{COMPOSIA_VERSION_STRING} == COMPOSIA_PACKAGE_VERSION, "The headers do not match the package version");
 static_assert(COMPOSIA_VERSION == COMPOSIA_VERSION_MAJOR * 10000 + COMPOSIA_VERSION_MINOR * 100 + COMPOSIA_VERSION_PATCH);
 
+// Build the same 0.3 caller against both the release overlay and the development SDK.
+using Pointer = composia::PointerEvent;
+constexpr Pointer click{Pointer::Kind::down, {1, 1}, Pointer::Button::left, 0, composia::layout::Axis::vertical, MK_SHIFT, true};
+static_assert(click.modifiers == MK_SHIFT && click.doubleClick);
+#if COMPOSIA_VERSION >= 400
+static_assert(click.wheelLines == 3 && !click.wheelPages);
+#endif
+
 int main(int argc, char**) {
 #ifdef COMPOSIA_TEST_CONTROLS
     composia::controls::Dropdown choices{L"Output", composia::controls::Items::strings({L"Stereo"})};
