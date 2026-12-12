@@ -16,14 +16,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from accessibility_tools import check, close_desktop, create_desktop, exit_code, start, wait
 
 
-def lifecycle(directory, output, count, interval, warp, recover_every):
+def lifecycle(directory, output, count, interval, warp, workload):
     exe = (directory / "bench-Lifecycle.exe").resolve(strict=True)
     with ExitStack() as stack:
         desktop = "ComposiaLifecycle" + uuid.uuid4().hex
         handle = create_desktop(desktop, None, None, 0, 0x10000000, None)
         check(handle)
         stack.callback(close_desktop, handle)
-        args = [exe, output, count, interval, recover_every]
+        args = [exe, output, count, interval, workload]
         child = start(stack, desktop, args + (["--warp"] if warp else []))
         if wait(child.process, min(0xfffffffe, 60000 + count * (interval + 1000))) != 0:
             raise TimeoutError("Lifecycle")
@@ -72,22 +72,23 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path, help="Release benchmarks binary directory")
     parser.add_argument("output", type=Path)
     parser.add_argument("--rounds", type=int, default=11)
-    parser.add_argument("--lifecycle", type=int, metavar="WINDOWS", help="Measure repeated edit and teardown")
-    parser.add_argument("--interval", type=int, default=100, help="Milliseconds between windows")
+    parser.add_argument("--lifecycle", type=int, metavar="SAMPLES", help="Measure window lifetime or repeated input")
+    parser.add_argument("--interval", type=int, default=100, help="Milliseconds between samples")
     parser.add_argument("--warp", action="store_true", help="Use WARP for the lifecycle run")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--recover-every", type=int, help="Simulate device loss every N windows (default 100), or 0 to disable")
     mode.add_argument("--transient", action="store_true", help="Measure early teardown, idle and live commits")
+    mode.add_argument("--typing", action="store_true", help="Type into one editor with its text provider active")
     args = parser.parse_args()
     if args.lifecycle is not None:
         if not (1 <= args.lifecycle <= 2147483647 and 1 <= args.interval <= 2147483647):
-            parser.error("Use positive 32-bit window counts and intervals")
+            parser.error("Use positive 32-bit sample counts and intervals")
         recover_every = 100 if args.recover_every is None else args.recover_every
         if not 0 <= recover_every <= 2147483647:
             parser.error("Use zero or a positive 32-bit recovery interval")
-        lifecycle(args.directory, args.output, args.lifecycle, args.interval, args.warp,
-                  "--transient" if args.transient else recover_every)
+        workload = "--transient" if args.transient else "--typing" if args.typing else recover_every
+        lifecycle(args.directory, args.output, args.lifecycle, args.interval, args.warp, workload)
     else:
-        if args.rounds < 1 or args.warp or args.recover_every is not None or args.transient:
-            parser.error("Use positive rounds and specify --warp, --transient and --recover-every only with --lifecycle")
+        if args.rounds < 1 or args.warp or args.recover_every is not None or args.transient or args.typing:
+            parser.error("Use positive rounds and specify --warp, --typing, --transient and --recover-every only with --lifecycle")
         measure(args.directory, args.output, args.rounds)

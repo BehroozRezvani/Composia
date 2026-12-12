@@ -6,6 +6,8 @@
 #include <cwchar>
 #include <fstream>
 #include <iostream>
+#include <optional>
+#include <string>
 #include <stdexcept>
 #include <utility>
 
@@ -34,33 +36,54 @@ const char* transient(Application& app, int sample) {
     return "live";
 }
 
-// The clock stops after a paint of the new text and a composition commit. Windows
-// may present the frame later. The caller runs us on a private desktop.
-double edit(Application& app, bool recover) {
+struct Editor {
+    std::wstring expected;
     bool painted{};
-    auto field = std::make_shared<TextBox>(TextBox::Options{.name = L"Query"}, L"",
-        [&](ScopedSurfaceDraw& draw, TextBox& box) {
+    std::shared_ptr<TextBox> field = std::make_shared<TextBox>(TextBox::Options{.name = L"Query"}, L"",
+        [this](ScopedSurfaceDraw& draw, TextBox& box) {
             box.draw_text(draw);
-            painted = box.text() == L"x";
+            painted = box.text() == expected;
         });
-    ElementWindow window{app, L"Lifecycle", 320, 100, field};
-    window.show(SW_SHOWNOACTIVATE);
-    UpdateWindow(window.hwnd());
-    if (!window.focus_element(*field)) { throw std::runtime_error("Focus failed"); }
-    if (recover) {
-        const auto generation = app.graphics().generation();
-        app.render([once = true]() mutable {
-            if (std::exchange(once, false)) { throw winrt::hresult_error(DXGI_ERROR_DEVICE_REMOVED); }
-        });
-        if (app.graphics().generation() != generation + 1) { throw std::runtime_error("Recovery failed"); }
+    ElementWindow window;
+
+    explicit Editor(Application& app) : window(app, L"Lifecycle", 320, 100, field) {
+        window.show(SW_SHOWNOACTIVATE);
+        UpdateWindow(window.hwnd());
+        if (!window.focus_element(*field)) { throw std::runtime_error("Focus failed"); }
     }
-    const auto start = Clock::now();
-    app.update(window, [&] { SendMessageW(window.hwnd(), WM_CHAR, L'x', 1); });
-    const auto elapsed = Clock::now() - start;
-    window.rethrow_callback_error();
-    if (!painted) { throw std::runtime_error("Edited text was not painted"); }
-    return std::chrono::duration<double, std::micro>(elapsed).count();
-}
+
+    // Exercise the native text provider even without an external automation client.
+    void prepare_typing() {
+        field->set_text(L"x");
+        field->select(0, -1);
+        if (field->selection_rectangles().empty()) { throw std::runtime_error("No selection geometry"); }
+        field->set_text(L"");
+    }
+
+    double edit(bool recover) {
+        auto& app = window.application();
+        if (recover) {
+            const auto generation = app.graphics().generation();
+            app.render([once = true]() mutable {
+                if (std::exchange(once, false)) { throw winrt::hresult_error(DXGI_ERROR_DEVICE_REMOVED); }
+            });
+            if (app.graphics().generation() != generation + 1) { throw std::runtime_error("Recovery failed"); }
+        }
+        if (expected.size() == 64) {
+            field->set_text(L""); // Also clears undo history.
+            expected.clear();
+        }
+        expected.push_back(L'x');
+        painted = false;
+        // Stop after paint and commit. Windows may present the frame later.
+        const auto start = Clock::now();
+        app.update(window, [&] { SendMessageW(window.hwnd(), WM_CHAR, L'x', 1); });
+        const auto elapsed = Clock::now() - start;
+        window.rethrow_callback_error();
+        if (!painted) { throw std::runtime_error("Edited text was not painted"); }
+        return std::chrono::duration<double, std::micro>(elapsed).count();
+    }
+};
 }
 
 int wmain(int argc, wchar_t** argv) try {
@@ -74,22 +97,30 @@ int wmain(int argc, wchar_t** argv) try {
     };
     const int count = number(argv[2]), interval = number(argv[3]);
     const bool bursts = args == 5 && std::wstring_view{argv[4]} == L"--transient";
-    const int recoverEvery = args == 5 && !bursts ? number(argv[4]) : 100;
+    const bool typing = args == 5 && std::wstring_view{argv[4]} == L"--typing";
+    const int recoverEvery = args == 5 && !bursts && !typing ? number(argv[4]) : 100;
     if (count < 1 || interval < 1 || recoverEvery < 0) { return 2; }
     std::ofstream output;
     output.exceptions(std::ios::failbit | std::ios::badbit);
     output.open(argv[1]);
-    output << (bursts ? "sample,elapsed_ms,generation,phase" : "windows,elapsed_ms,generation,edit_us")
-           << ",handles,gdi,user,private_bytes,driver\n";
+    if (bursts) { output << "sample,elapsed_ms,generation,phase"; }
+    else { output << (typing ? "edits" : "windows") << ",elapsed_ms,generation,edit_us"; }
+    output << ",handles,gdi,user,private_bytes,driver";
+    if (typing) { output << ",heap_allocated,heap_committed"; }
+    output << '\n';
     Application app{warp};
     {
         Window host{app, L"Dispatcher", 100, 100};
+        std::optional<Editor> editor;
+        if (typing) { editor.emplace(app).prepare_typing(); }
         int completed{};
         const auto start = Clock::now();
         Timer tick{app, [&] {
             ++completed;
             const auto phase = bursts ? transient(app, completed) : nullptr;
-            const auto elapsed = bursts ? 0 : edit(app, recoverEvery && completed % recoverEvery == 0);
+            double elapsed{};
+            if (editor) { elapsed = editor->edit(false); }
+            else if (!bursts) { elapsed = Editor{app}.edit(recoverEvery && completed % recoverEvery == 0); }
             const auto process = GetCurrentProcess();
             DWORD handles{};
             PROCESS_MEMORY_COUNTERS_EX memory{};
@@ -102,7 +133,14 @@ int wmain(int argc, wchar_t** argv) try {
             else { output << elapsed; }
             output << ',' << handles << ','
                    << GetGuiResources(process, GR_GDIOBJECTS) << ',' << GetGuiResources(process, GR_USEROBJECTS)
-                   << ',' << memory.PrivateUsage << ',' << driver(app.graphics()) << std::endl;
+                   << ',' << memory.PrivateUsage << ',' << driver(app.graphics());
+            if (typing) {
+                HEAP_SUMMARY usage{};
+                usage.cb = sizeof(usage);
+                THROW_IF_WIN32_BOOL_FALSE(HeapSummary(GetProcessHeap(), 0, &usage));
+                output << ',' << usage.cbAllocated << ',' << usage.cbCommitted;
+            }
+            output << std::endl;
             if (completed == count) { tick.stop(); PostQuitMessage(0); }
         }};
         tick.start(std::chrono::milliseconds{interval}, true);
