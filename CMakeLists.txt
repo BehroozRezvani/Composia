@@ -14,6 +14,7 @@ option(COMPOSIA_BUILD_CONTROLS "Provide the optional appearance-independent cont
 option(COMPOSIA_INSTALL "Generate Composia's install rules" ${PROJECT_IS_TOP_LEVEL})
 option(COMPOSIA_WARNINGS_AS_ERRORS "Treat warnings in Composia's own code as errors" ${PROJECT_IS_TOP_LEVEL})
 option(COMPOSIA_COVERAGE "Instrument the library for clang source-based code coverage" OFF)
+option(COMPOSIA_ASAN "Check standalone tests with clang AddressSanitizer" OFF)
 option(COMPOSIA_BUILD_BENCHMARKS "Build the comparative drawing workload" OFF)
 
 # A top-level build uses the static CRT, so its executables depend only on Windows system DLLs.
@@ -74,11 +75,21 @@ set(COMPOSIA_SOURCES
 )
 list(TRANSFORM COMPOSIA_SOURCES PREPEND ${PROJECT_SOURCE_DIR}/src/)
 
-if(COMPOSIA_COVERAGE)
-    # Programs that link an instrumented library need clang's profile runtime.
+if(COMPOSIA_COVERAGE OR COMPOSIA_ASAN)
     execute_process(COMMAND ${CMAKE_CXX_COMPILER} /clang:-print-resource-dir
         OUTPUT_VARIABLE resourceDir OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
     set(COMPOSIA_PROFILE_RUNTIME ${resourceDir}/lib/windows/clang_rt.profile-x86_64.lib)
+endif()
+if(COMPOSIA_ASAN)
+    if(NOT PROJECT_IS_TOP_LEVEL OR NOT COMPOSIA_BUILD_TESTS OR COMPOSIA_BUILD_EXAMPLES OR COMPOSIA_BUILD_BENCHMARKS
+        OR COMPOSIA_INSTALL OR COMPOSIA_COVERAGE OR NOT CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL "MultiThreaded")
+        message(FATAL_ERROR "Use the standalone asan preset with the static CRT, without installation or coverage")
+    endif()
+    # Keep exception unwinding reliable on clang-cl versions affected by LLVM PR 226340.
+    add_compile_options(-fsanitize=address -fsanitize-address-use-after-return=never /Oy-)
+    set(asanDir "${resourceDir}/lib/windows")
+    add_link_options("${asanDir}/clang_rt.asan_dynamic-x86_64.lib"
+        "/wholearchive:${asanDir}/clang_rt.asan_static_runtime_thunk-x86_64.lib" /INCREMENTAL:NO)
 endif()
 
 # Defines a Composia library target. The tests define a second one with failure injection

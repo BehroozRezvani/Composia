@@ -205,6 +205,11 @@ composia_add_scenarios(composia-texture-tests texture WARP SCENARIOS surface)
 composia_test_target(composia-capture-tests CaptureTests.cpp)
 composia_add_scenarios(composia-capture-tests capture WARP TIMEOUT 40 SCENARIOS window monitor)
 
+if(COMPOSIA_ASAN)
+    file(COPY "${asanDir}/clang_rt.asan_dynamic-x86_64.dll" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
+    return() # Instrumented libraries are private to this build.
+endif()
+
 # The installed package, relocated, consumed through find_package.
 add_test(NAME package-consumer COMMAND ${CMAKE_COMMAND}
     -DEXPECT_CONTROLS=${COMPOSIA_BUILD_CONTROLS}

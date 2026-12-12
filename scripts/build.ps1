@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('debug', 'release', 'coverage')]
+    [ValidateSet('debug', 'release', 'coverage', 'asan')]
     [string]$Preset = 'debug',
     [switch]$Test,
     [switch]$TestPort,

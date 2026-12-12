@@ -20,6 +20,17 @@
     { "name": "debug", "inherits": "windows-clang", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
     { "name": "release", "inherits": "windows-clang", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
     {
+      "name": "asan",
+      "inherits": "windows-clang",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded",
+        "COMPOSIA_ASAN": true,
+        "COMPOSIA_INSTALL": false,
+        "COMPOSIA_BUILD_EXAMPLES": false
+      }
+    },
+    {
       "name": "coverage",
       "inherits": "windows-clang",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "COMPOSIA_COVERAGE": true }
@@ -28,11 +39,13 @@
   "buildPresets": [
     { "name": "debug", "configurePreset": "debug" },
     { "name": "release", "configurePreset": "release" },
+    { "name": "asan", "configurePreset": "asan" },
     { "name": "coverage", "configurePreset": "coverage" }
   ],
   "testPresets": [
     { "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true } },
     { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } },
+    { "name": "asan", "configurePreset": "asan", "output": { "outputOnFailure": true } },
     {
       "name": "coverage",
       "configurePreset": "coverage",
