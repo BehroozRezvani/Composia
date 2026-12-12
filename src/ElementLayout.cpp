@@ -1,5 +1,4 @@
 #include <composia/Element.hpp>
-#include <composia/ElementAccessibility.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -10,7 +9,13 @@ namespace {
 using layout::Size;
 constexpr float unbounded = std::numeric_limits<float>::infinity();
 
-void validate(ElementLayout value) {
+// The room left for children inside the padding.
+Size inside(Size outer, const layout::Insets& p) {
+    return {std::max(0.0f, outer.width - p.left - p.right), std::max(0.0f, outer.height - p.top - p.bottom)};
+}
+}
+
+void Element::validate_layout(ElementLayout value) {
     if (!std::isfinite(value.gap) || value.gap < 0 || !value.columns ||
         (value.viewportLength && (!std::isfinite(*value.viewportLength) || *value.viewportLength < 0))) {
         throw std::invalid_argument("Element layout needs a nonnegative finite gap and at least one column");
@@ -21,17 +26,9 @@ void validate(ElementLayout value) {
     }
 }
 
-// The room left for children inside the padding.
-Size inside(Size outer, const layout::Insets& p) {
-    return {std::max(0.0f, outer.width - p.left - p.right), std::max(0.0f, outer.height - p.top - p.bottom)};
-}
-}
-
-Element::Element(ElementLayout value) : layout_(value) { validate(value); }
-
 void Element::set_layout(ElementLayout value) {
     check_mutation();
-    validate(value);
+    validate_layout(value);
     if (value.kind == ElementLayout::Kind::scroll && children_.size() > 1) {
         throw std::invalid_argument("A scroll element accepts one child");
     }

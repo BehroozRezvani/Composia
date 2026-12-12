@@ -52,6 +52,9 @@ if(COMPOSIA_BUILD_EXAMPLES)
     composia_add_scenarios(composia-editor-tests editor WARP SCENARIOS document)
 endif()
 
+add_test(NAME layers COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckLayers.cmake)
+set_tests_properties(layers PROPERTIES LABELS core)
+
 # Every public header compiles on its own and tolerates a second inclusion; the build fails if not.
 file(GLOB publicHeaders CONFIGURE_DEPENDS RELATIVE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/include/composia/*.hpp)
 list(APPEND publicHeaders composia/Version.hpp)

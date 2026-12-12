@@ -28,6 +28,10 @@ void validate_size(Size s) {
 }
 }
 
+// Construct beside the destructor so only the host-facing code needs the complete
+// accessibility descriptor. Measurement and arrangement use just the element API.
+Element::Element(ElementLayout value) : layout_(value) { validate_layout(value); }
+
 Element::~Element() {
     for (auto& child : children_) { child->parent_ = nullptr; }
 }

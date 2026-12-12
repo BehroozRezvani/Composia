@@ -159,6 +159,7 @@ private:
     bool accessibility_key(const KeyEvent&);
     void enabled_changed();
     void mark_layout(bool measure);
+    static void validate_layout(ElementLayout);
     void arrange(layout::Rect);
     layout::Size measure(layout::Size);
     layout::Size layout_children(layout::Size, bool arranging, layout::Point origin = {});
