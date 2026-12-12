@@ -105,6 +105,7 @@ def run(fixture, nvda, checker, playback):
         shutil.copy(Path(__file__).parent / "support/nvda_probe.py", plugins / "composiaProbe.py")
         (profile / "nvda.ini").write_text("[general]\nlanguage = en\nshowWelcomeDialogAtStartup = False\n"
             "playStartAndExitSounds = False\n[speech]\nsynth = silence\n[update]\nautoCheck = False\n"
+            "[addonStore]\nautomaticUpdates = disabled\n"
             "[development]\nenableScratchpadDir = True\n", encoding="utf-8")
         result = Path(work) / "result.json"
         expected = ({"Output device": ("Output device", "COMBOBOX"), "Mute audio": ("Mute audio", "CHECKBOX"),
@@ -138,6 +139,17 @@ def run(fixture, nvda, checker, playback):
                     or "selected" not in report["device1"]["speech"].split()
                     or report["document"].rstrip() != "Surround sound"):
                 raise AssertionError("Unexpected NVDA value, focus, selection state or document text")
+            if [row["name"] for row in report["navigation"]] != ["Device 1", "Device 2"]:
+                raise AssertionError("Tab did not visit the first two devices in order")
+            for index, row in enumerate(report["navigation"], 1):
+                words = row["speech"].split()
+                if (row["role"] != "LISTITEM" or row["name"] not in row["speech"] or "focused" not in words
+                        or ("selected" in words) != (index == 1) or f"{index} of 7" not in row["speech"]):
+                    raise AssertionError(f"Unexpected NVDA focus description for device {index}")
+            if report["notification"] != {"source": "apply", "text": "Audio settings applied",
+                                           "activity": "audio.apply", "completed": True,
+                                           "important": True, "focus": "device2"}:
+                raise AssertionError("Incorrect Apply notification or changed keyboard focus")
         check_log = Path(work) / "checker.xml"
         inspect = start(stack, name, [checker, "-hwnd", hex(hwnd), "-enable", "CheckName",
                         "-enable", "CheckRole", "-enable", "CheckTreeDepth", "-logfile", check_log])

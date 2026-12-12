@@ -1,3 +1,4 @@
+#include <composia/Accessible.hpp>
 #include <composia/ElementAccessibility.hpp>
 #include <composia/ElementWindow.hpp>
 #include <composia/ScopedSurfaceDraw.hpp>
@@ -420,6 +421,11 @@ int inspect(const testing::Options& options) {
 }
 int fixture(const testing::Options& options) {
     Controls f(options.warp);
+    auto apply = *f.button->accessibility();
+    apply.invoke = [&] {
+        THROW_IF_FAILED(announce(automation_peer(*f.button).get(), L"Audio settings applied", L"audio.apply"));
+    };
+    f.button->set_accessibility(std::move(apply));
     std::cout << reinterpret_cast<UINT_PTR>(f.window->hwnd()) << std::endl;
     return f.app.run();
 }
