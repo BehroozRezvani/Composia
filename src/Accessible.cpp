@@ -2,6 +2,7 @@
 #include <composia/Application.hpp>
 #include "WindowHelpers.hpp"
 #include <UIAutomation.h>
+#include <limits>
 #include <mutex>
 #include <stdexcept>
 
@@ -156,6 +157,22 @@ void text_changed(IRawElementProviderSimple* provider, PROPERTYID property, cons
     now.bstrVal = SysAllocStringLen(after.data(), static_cast<UINT>(after.size()));
     if (old.bstrVal && now.bstrVal) { LOG_IF_FAILED(UiaRaiseAutomationPropertyChangedEvent(provider, property, old, now)); }
 }
+}
+
+HRESULT announce(IRawElementProviderSimple* provider, std::wstring_view text, std::wstring_view activity,
+                 NotificationProcessing processing) noexcept {
+    if (!provider || text.empty() || !UiaClientsAreListening()) { return S_FALSE; }
+    // A BSTR stores its byte length in a UINT, even on x64.
+    constexpr auto maxLength = std::numeric_limits<UINT>::max() / sizeof(OLECHAR);
+    if (text.size() > maxLength || activity.size() > maxLength) { return E_INVALIDARG; }
+    const wil::unique_bstr message{SysAllocStringLen(text.data(), static_cast<UINT>(text.size()))};
+    const wil::unique_bstr id{SysAllocStringLen(activity.data(), static_cast<UINT>(activity.size()))};
+    if (!message || !id) { return E_OUTOFMEMORY; }
+    return UiaRaiseNotificationEvent(provider, NotificationKind_ActionCompleted, processing, message.get(), id.get());
+}
+
+HRESULT Accessible::announce(std::wstring_view text, std::wstring_view activity, NotificationProcessing processing) const noexcept {
+    return composia::announce(provider_.get(), text, activity, processing);
 }
 
 Accessible::Accessible(Window& window, Options options) : window_(&window), state_(std::make_shared<detail::AccessibleState>()) {

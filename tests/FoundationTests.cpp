@@ -712,6 +712,11 @@ void accessible(bool warp) {
         require(access.window() == &knob, "The provider does not name its window");
         const auto provider = access.provider();
         require(static_cast<bool>(provider), "The provider is missing");
+        require(composia::announce(nullptr, L"Ready", L"volume") == S_FALSE &&
+                access.announce({}, L"volume") == S_FALSE, "An empty notification was raised");
+        const auto focusBefore = GetFocus();
+        THROW_IF_FAILED(access.announce(L"Volume set", L"volume", NotificationProcessing_MostRecent));
+        require(GetFocus() == focusBefore, "An announcement moved keyboard focus");
         const auto property = [&](PROPERTYID id) {
             wil::unique_variant result;
             THROW_IF_FAILED(provider->GetPropertyValue(id, result.addressof()));
@@ -781,6 +786,7 @@ void accessible(bool warp) {
         wil::unique_variant loneName;
         require(outliving->window() == nullptr && loneProvider->GetPropertyValue(UIA_NamePropertyId, loneName.addressof()) == static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE),
             "An Accessible kept serving a destroyed Window object");
+        require(outliving->announce(L"Closed", L"lone") == S_FALSE, "A detached provider raised an announcement");
         outliving.reset();
 
         require(app.post([&] {

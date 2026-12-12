@@ -5,9 +5,17 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace composia {
 namespace detail { struct AccessibleState; }
+
+// Ask UI Automation to announce a completed action without moving focus. A stable activity
+// ID groups related messages for the reader's queue. Call on the UI thread with public text.
+// Returns S_FALSE for a missing provider, empty text or no listeners, otherwise the UIA
+// result or a string conversion error. Success does not guarantee speech.
+HRESULT announce(IRawElementProviderSimple* provider, std::wstring_view text, std::wstring_view activity,
+                 NotificationProcessing processing = NotificationProcessing_ImportantMostRecent) noexcept;
 
 // A UI Automation provider for a Window-based control, built on the window's public signals and
 // automation provider slot. Attach one to a Window to expose a name, a control type, the focus
@@ -36,6 +44,9 @@ public:
     void set_name(std::wstring);    // Raises a Name property change.
     void set_value(std::wstring);   // Current Value pattern text; raises a property change.
     void raise_invoked();           // Announces that an invocation happened, from the pointer or the keyboard as well.
+    // Like composia::announce, returning S_FALSE once the window is gone.
+    HRESULT announce(std::wstring_view text, std::wstring_view activity,
+                     NotificationProcessing processing = NotificationProcessing_ImportantMostRecent) const noexcept;
     [[nodiscard]] std::wstring name() const;
     [[nodiscard]] std::wstring value() const;
     [[nodiscard]] const wil::com_ptr<IRawElementProviderSimple>& provider() const noexcept { return provider_; }
