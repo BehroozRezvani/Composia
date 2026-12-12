@@ -62,8 +62,7 @@ void TextBox::Host::initialize() {
     THROW_IF_FAILED(rich_edit().create(nullptr, this, unknown.put()));
     THROW_IF_FAILED(unknown->QueryInterface(rich_edit().services, engine.put_void()));
     send(EM_SETTEXTMODE, TM_PLAINTEXT | TM_MULTILEVELUNDO | TM_MULTICODEPAGE);
-    const DWORD flags = SES_USECTF | SES_LOGICALCARET;
-    send(EM_SETEDITSTYLE, flags, flags);
+    send(EM_SETEDITSTYLE, SES_LOGICALCARET, SES_LOGICALCARET);
     send(EM_SETEDITSTYLEEX, SES_EX_USEMOUSEWPARAM, SES_EX_USEMOUSEWPARAM);
     send(EM_SETEVENTMASK, 0, ENM_CHANGE | ENM_SELCHANGE | ENM_SCROLL);
 }
@@ -145,6 +144,11 @@ void TextBox::Host::focus(bool value) {
     if (value) {
         sync();
         if (!inPlace) { return; }
+        // Enabling TSF without an active window can stall construction for seconds.
+        if (!tsfInitialized) {
+            send(EM_SETEDITSTYLE, SES_USECTF, SES_USECTF);
+            tsfInitialized = true;
+        }
         THROW_IF_FAILED(engine->OnTxUIActivate());
         active = true;
         send(WM_SETFOCUS);

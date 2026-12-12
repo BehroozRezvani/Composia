@@ -153,6 +153,7 @@ struct TextBox::Host final : ITextHost2,
     std::map<UINT, std::unique_ptr<Timer>> timers;
     std::unique_ptr<Timer> blinkTimer;
     bool inPlace{}, active{}, captured{}, showCaret{}, caretOn{}, nativeCaret{}, ole{}, changePending{};
+    bool tsfInitialized{};
 };
 
 }

@@ -7,6 +7,7 @@
 #include "support/TestSupport.hpp"
 #include <UIAutomation.h>
 #include <msctf.h>
+#include <richedit.h>
 #include <thread>
 
 using namespace composia;
@@ -296,13 +297,16 @@ int composition_input(const testing::Options& options) {
         auto root = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
         auto first = std::make_shared<TextBox>(TextBox::Options{.name = L"Subject"}, L"Draft");
         auto box = std::make_shared<TextBox>(TextBox::Options{.name = L"Composition"});
+        require(!(box->send(EM_GETEDITSTYLE) & SES_USECTF), "An unattached editor started text services");
         root->add(first);
         root->add(box);
         ElementWindow window{app, L"Composition input", 200, 110, root};
         window.show(SW_SHOWNOACTIVATE);
         flush(window);
         window.focus();
-        window.elements().focus(box.get());
+        require(window.elements().focus(box.get()) && window.elements().focus(first.get()) &&
+            window.elements().focus(box.get()), "Could not return to the composition field");
+        require(box->send(EM_GETEDITSTYLE) & SES_USECTF, "The focused editor did not enable TSF");
         wil::com_ptr<ITfThreadMgr> manager;
         THROW_IF_FAILED(
             CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(manager.put())));
