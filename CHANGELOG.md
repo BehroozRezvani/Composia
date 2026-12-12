@@ -133,7 +133,8 @@ an intermediate checkout should assign the wheel fields by name.
   deactivating, being disabled or entering a modal state.
 - `Application::retire` destroys a window at once, or as soon as it has finished handling the
   message it is in (a modal loop one of its handlers ran included); `Window::dispatching` says
-  whether it is in one. `close()` destroys a window still waiting.
+  whether it is in one. `Application::close()` throws `std::logic_error`
+  while a retired window is still handling a message.
 - `ElementLayout::crossAlign` and `mainAlign` align a stack's or flex container's children
   across and along its axis (`layout::Align`), and `Element::set_align` aligns one child.
   `ElementLayout` compares with `==`.

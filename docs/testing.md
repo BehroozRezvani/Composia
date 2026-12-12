@@ -46,8 +46,16 @@ The optional `accessibility-tools` test starts a retained preferences panel, por
 and the Windows SDK's AccCheckConsole on a new, inactive Win32 desktop. The panel has one
 HWND. An NVDA global plugin reads the virtual controls through NVDA's UI Automation adapter
 and checks its generated English speech for the slider, list, selection and button. It also
-reads the textbox through NVDA's text navigation interface. AccCheckConsole independently
-checks names, roles and tree depth. NVDA uses a temporary profile and a silent synthesizer.
+reads the textbox through NVDA's text navigation interface.
+
+The plugin posts Tab messages only to the panel. After each Tab it finds the focused
+descendant and checks NVDA's generated description, including selection and position
+in the list. It invokes Apply with UI Automation's automatic focus change disabled.
+NVDA's notification handler must receive the completion text and activity ID while
+Device 2 still has keyboard focus. The desktop is inactive and NVDA uses a temporary
+profile with a silent synthesizer. Foreground focus events and audible announcements
+still need a manual check.
+AccCheckConsole independently checks names, roles and tree depth.
 With `Composia::Controls` enabled, `accessibility-playback` checks NVDA's announcements
 for the custom dropdown, its selected option, the toggle and the slider.
 
@@ -98,8 +106,8 @@ Tests are named `<area>-<scenario>`; a `-warp` suffix runs the same scenario on 
 | `virtual-*` | Bounded caching across 80 distant viewports, pixels after trimming, tile reuse and invalidation, paint failures, resize, device replacement, the largest extent, partial updates at five DPIs, retained pixels on an ordinary surface after committed tile updates, and invalid arguments |
 | `texture-surface` | Composition textures, where the system supports them |
 | `capture-window`, `capture-monitor` | `ScreenCapture` of an owned window and its monitor: changing pixels, a target resize, device replacement, close and restart, and the target closing |
-| `package-consumer` | The installed package, moved elsewhere, consumed with `find_package`: every header, the version macros, and the embedded manifest |
-| `subproject-consumer` | The source tree added to another build with `add_subdirectory`, using that build's DLL runtime library, with no tests or examples |
+| `package-consumer` | A relocated SDK found by `find_package`. Each installed header compiles independently. Separate applications link only UI or, when enabled, only Controls. Checks include version selection and the embedded manifest. |
+| `subproject-consumer` | The UI application with `add_subdirectory` and the host build's DLL runtime library, with controls, examples and Composia's own tests disabled. |
 
 ## Test hooks
 
@@ -135,8 +143,8 @@ that subset of tests.
 Each push to main and each pull request builds x64 Debug and Release on Windows
 Server 2022 and 2025. All four jobs run the core suite, including the installed
 and source-tree consumers, and retain JUnit results. The 2025 Release job also
-builds the benchmarks and tests the vcpkg overlay with a separate consumer in
-both configurations. It runs the WARP `smoke` subset and saves interaction timings
+builds the benchmarks and runs both consumer applications against the released
+vcpkg overlay in Debug and Release. It runs the WARP `smoke` subset and saves interaction timings
 and callback counts. A separate Windows 2025 job runs the core suite under ASan.
 [Workflow](../.github/workflows/windows.yml)
 
