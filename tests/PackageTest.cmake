@@ -9,6 +9,14 @@ if(NOT inside_build)
     message(FATAL_ERROR "Package staging directory is outside the build directory")
 endif()
 file(RENAME "${stage}/install" "${stage}/relocated")
+# An old consumer asking for an exact patch must never pick up the development SDK.
+set(PACKAGE_FIND_VERSION 0.3.0)
+set(PACKAGE_FIND_VERSION_MAJOR 0)
+set(PACKAGE_FIND_VERSION_MINOR 3)
+include("${BINARY_DIR}/ComposiaConfigVersion.cmake")
+if(PACKAGE_VERSION_EXACT OR PACKAGE_VERSION_COMPATIBLE)
+    message(FATAL_ERROR "The installed SDK still identifies as a 0.3 package")
+endif()
 execute_process(COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIR}/tests/consumer" -B "${stage}/consumer" -G Ninja
     "-DCMAKE_BUILD_TYPE=${CONFIG}" "-DCMAKE_CXX_COMPILER=${COMPILER}"
     "-DCMAKE_TOOLCHAIN_FILE=${TOOLCHAIN}" "-DVCPKG_INSTALLED_DIR=${VCPKG_INSTALLED_DIR}"

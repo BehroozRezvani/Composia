@@ -5,6 +5,12 @@ change the API; each change is listed here.
 
 ## 0.4.0 (unreleased)
 
+Development installs identify themselves as `0.4.0-dev`. Request the 0.4
+line with CMake or pin a source commit. The release overlay stays on 0.3.0.
+The new wheel fields follow the original `PointerEvent` fields so positional
+initializers keep their modifiers and double-click flag. Code written against
+an intermediate checkout should assign the wheel fields by name.
+
 ### Added
 
 - `List::replace_items` can restore a complete selection, keyboard row and Shift anchor together.

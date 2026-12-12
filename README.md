@@ -119,7 +119,8 @@ below. The overlay installs both configurations and resolves WIL and C++/WinRT.
 
 ### With CMake
 
-From an installed package:
+Install the development checkout and request the 0.4 line. The published
+vcpkg overlay and the tagged source example below still provide 0.3.0.
 
 ```powershell
 cmake --install out/build/release --prefix C:/libs/composia
@@ -127,7 +128,7 @@ cmake --install out/build/release --prefix C:/libs/composia
 
 ```cmake
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-find_package(Composia 0.3 CONFIG REQUIRED)
+find_package(Composia 0.4 CONFIG REQUIRED)
 add_executable(my_app WIN32 main.cpp ${COMPOSIA_MANIFEST})
 target_link_libraries(my_app PRIVATE Composia::UI)
 ```

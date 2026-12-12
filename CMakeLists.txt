@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Composia VERSION 0.3.0
+project(Composia VERSION 0.4.0
     DESCRIPTION "A small C++23 foundation for native Windows applications on Windows Composition"
     HOMEPAGE_URL "https://github.com/BehroozRezvani/Composia"
     LANGUAGES CXX)
@@ -22,11 +22,12 @@ if(PROJECT_IS_TOP_LEVEL AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-# vcpkg.json carries the same version for the package manager; the two must not drift apart.
+# project() accepts only numeric components. Preserve the prerelease suffix in the SDK.
+set(COMPOSIA_SDK_VERSION "${PROJECT_VERSION}-dev")
 file(READ ${PROJECT_SOURCE_DIR}/vcpkg.json manifest)
-string(JSON manifestVersion GET "${manifest}" version)
-if(NOT manifestVersion STREQUAL PROJECT_VERSION)
-    message(FATAL_ERROR "vcpkg.json declares version ${manifestVersion}, but CMakeLists.txt declares ${PROJECT_VERSION}.")
+string(JSON manifestVersion GET "${manifest}" version-semver)
+if(NOT manifestVersion STREQUAL COMPOSIA_SDK_VERSION)
+    message(FATAL_ERROR "vcpkg.json declares version ${manifestVersion}, but CMakeLists.txt declares ${COMPOSIA_SDK_VERSION}.")
 endif()
 
 include(GNUInstallDirs)
@@ -153,7 +154,8 @@ if(COMPOSIA_INSTALL)
     install(EXPORT ComposiaTargets NAMESPACE Composia:: DESTINATION ${configDestination})
     configure_package_config_file(cmake/ComposiaConfig.cmake.in ${PROJECT_BINARY_DIR}/ComposiaConfig.cmake
         INSTALL_DESTINATION ${configDestination} PATH_VARS COMPOSIA_MANIFEST_INSTALL)
-    write_basic_package_version_file(${PROJECT_BINARY_DIR}/ComposiaConfigVersion.cmake COMPATIBILITY SameMinorVersion)
+    write_basic_package_version_file(${PROJECT_BINARY_DIR}/ComposiaConfigVersion.cmake
+        VERSION "${COMPOSIA_SDK_VERSION}" COMPATIBILITY SameMinorVersion)
     install(FILES ${PROJECT_BINARY_DIR}/ComposiaConfig.cmake ${PROJECT_BINARY_DIR}/ComposiaConfigVersion.cmake
         DESTINATION ${configDestination})
 endif()

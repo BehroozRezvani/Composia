@@ -5,7 +5,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/..").Path
-$version = (Get-Content "$root/vcpkg.json" -Raw | ConvertFrom-Json).version
+$version = (Get-Content "$root/vcpkg.json" -Raw | ConvertFrom-Json).'version-semver'
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "A release requires a final SDK version, got '$version'." }
 $stage = Join-Path ([IO.Path]::GetTempPath()) ("composia-release-" + [guid]::NewGuid())
 $sdk = Join-Path $stage 'sdk'
 $editor = Join-Path $stage 'editor'
@@ -15,7 +16,8 @@ try {
         $config, $build = $entry
         $cache = Get-Content "$build/CMakeCache.txt"
         if ($cache -notcontains "CMAKE_BUILD_TYPE:STRING=$config" -or
-            $cache -notcontains "CMAKE_PROJECT_VERSION:STATIC=$version") {
+            $cache -notcontains "CMAKE_PROJECT_VERSION:STATIC=$version" -or
+            (Get-Content "$build/include/composia/Version.hpp") -notcontains "#define COMPOSIA_VERSION_STRING `"$version`"") {
             throw "Expected Composia $version $config at $build"
         }
         & cmake --install $build --prefix $sdk
