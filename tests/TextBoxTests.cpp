@@ -181,7 +181,42 @@ int editing(const testing::Options& options) {
     return 0;
 }
 
-int clipboard(const testing::Options&) {
+void clipboard_shortcuts(Application& app) {
+    auto root = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+    auto plain = std::make_shared<TextBox>(TextBox::Options{.name = L"From"});
+    auto password = std::make_shared<TextBox>(TextBox::Options{.name = L"Password", .passwordChar = L'\x25CF'}, L"secret");
+    root->add(plain);
+    root->add(password);
+    ElementWindow window{app, L"Clipboard", 220, 120, root};
+    BYTE original[256]{};
+    THROW_IF_WIN32_BOOL_FALSE(GetKeyboardState(original));
+    const auto restore = wil::scope_exit([&] { SetKeyboardState(original); });
+    const auto shortcut = [&](TextBox& edit, int key) {
+        require(window.elements().focus(&edit), "Clipboard shortcut target did not take focus");
+        edit.select(0, -1);
+        BYTE keys[256]{};
+        keys[key == VK_DELETE ? VK_SHIFT : VK_CONTROL] = 0x80;
+        THROW_IF_WIN32_BOOL_FALSE(SetKeyboardState(keys));
+        SendMessageW(window.hwnd(), WM_KEYDOWN, key, 1);
+        if (key == 'C' || key == 'X') { SendMessageW(window.hwnd(), WM_CHAR, key & 31, 1); }
+        SendMessageW(window.hwnd(), WM_KEYUP, key, 0xc0000001);
+        window.rethrow_callback_error();
+    };
+    for (int key : {int('C'), int('X'), VK_INSERT, VK_DELETE}) {
+        // Each plain shortcut writes a distinct sentinel before trying the same keys on a password.
+        const auto sentinel = L"Clipboard " + std::to_wstring(key);
+        plain->set_text(sentinel);
+        shortcut(*plain, key);
+        require(plain->text().empty() == (key == 'X' || key == VK_DELETE), "Plain cut shortcut failed");
+        shortcut(*password, key);
+        require(password->text() == L"secret", "A shortcut cut password text");
+        plain->set_text(L"");
+        plain->paste();
+        require(plain->text() == sentinel, "A shortcut failed to preserve the plain clipboard text");
+    }
+}
+
+int clipboard(const testing::Options& options) {
     // Clipboards belong to window stations. Use a new station even on a private desktop.
     auto originalStation = GetProcessWindowStation();
     auto originalDesktop = GetThreadDesktop(GetCurrentThreadId());
@@ -195,6 +230,9 @@ int clipboard(const testing::Options&) {
     const auto closeDesktop = wil::scope_exit([&] { CloseDesktop(desk); });
     THROW_IF_WIN32_BOOL_FALSE(SetThreadDesktop(desk));
     const auto restoreDesktop = wil::scope_exit([&] { SetThreadDesktop(originalDesktop); });
+    Application app{options.warp};
+    clipboard_shortcuts(app);
+    app.close();
     TextBox source{{.name = L"From"}, L"日本語 \U0001f642"};
     TextBox destination{{.name = L"To"}};
     source.select(0, -1);
