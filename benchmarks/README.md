@@ -83,3 +83,16 @@ It excludes window creation, recovery and presentation. The benchmark rejects
 missed edits and incomplete runs. After each window is destroyed it records
 process handles, GDI and USER objects, private bytes and the graphics generation.
 Compare trends after warm-up. Driver and allocator caches can outlive a window.
+
+To isolate cleanup after short-lived windows, run two cycles on the same device.
+
+```powershell
+python benchmarks/run.py out/build/release/benchmarks out/transient.csv --lifecycle 4400 --interval 1 --warp --transient
+```
+
+Here the count is timer samples. Each 2,200-sample cycle destroys 2,000 painted
+windows before the message loop commits, idles for 100 ticks, then commits each
+of 100 frames while its window is still alive. The phase replaces edit time.
+Compare handles, GDI and USER counts and private bytes at the end of each phase
+across cycles. Idle time alone may leave work pending. Use elapsed time from the
+CSV because timer granularity can exceed the requested interval.

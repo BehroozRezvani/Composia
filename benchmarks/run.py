@@ -75,7 +75,9 @@ if __name__ == "__main__":
     parser.add_argument("--lifecycle", type=int, metavar="WINDOWS", help="Measure repeated edit and teardown")
     parser.add_argument("--interval", type=int, default=100, help="Milliseconds between windows")
     parser.add_argument("--warp", action="store_true", help="Use WARP for the lifecycle run")
-    parser.add_argument("--recover-every", type=int, help="Simulate device loss every N windows (default 100), or 0 to disable")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--recover-every", type=int, help="Simulate device loss every N windows (default 100), or 0 to disable")
+    mode.add_argument("--transient", action="store_true", help="Measure early teardown, idle and live commits")
     args = parser.parse_args()
     if args.lifecycle is not None:
         if not (1 <= args.lifecycle <= 2147483647 and 1 <= args.interval <= 2147483647):
@@ -83,8 +85,9 @@ if __name__ == "__main__":
         recover_every = 100 if args.recover_every is None else args.recover_every
         if not 0 <= recover_every <= 2147483647:
             parser.error("Use zero or a positive 32-bit recovery interval")
-        lifecycle(args.directory, args.output, args.lifecycle, args.interval, args.warp, recover_every)
+        lifecycle(args.directory, args.output, args.lifecycle, args.interval, args.warp,
+                  "--transient" if args.transient else recover_every)
     else:
-        if args.rounds < 1 or args.warp or args.recover_every is not None:
-            parser.error("Use positive rounds and specify --warp and --recover-every only with --lifecycle")
+        if args.rounds < 1 or args.warp or args.recover_every is not None or args.transient:
+            parser.error("Use positive rounds and specify --warp, --transient and --recover-every only with --lifecycle")
         measure(args.directory, args.output, args.rounds)
