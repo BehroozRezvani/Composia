@@ -4,6 +4,7 @@
 #include <map>
 #include <composia/HostedVisual.hpp>
 #include <thread>
+#include <vector>
 
 using namespace composia;
 using testing::require;
@@ -98,6 +99,83 @@ int row_drag(const testing::Options& options) {
     return 0;
 }
 
+std::vector<LONG> runtime_id(const wil::com_ptr<IRawElementProviderSimple>& peer) {
+    wil::unique_any<SAFEARRAY*, decltype(&SafeArrayDestroy), SafeArrayDestroy> id;
+    THROW_IF_FAILED(peer.query<IRawElementProviderFragment>()->GetRuntimeId(id.put()));
+    require(id && id.get()->rgsabound[0].cElements, "Missing row identity");
+    const auto first = static_cast<const LONG*>(id.get()->pvData);
+    return {first, first + id.get()->rgsabound[0].cElements};
+}
+
+// Retain providers across model operations on the UI thread. The client test below
+// exercises the same selection through COM from another apartment.
+void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
+    constexpr auto gone = static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE);
+    float height = 24;
+    controls::Items items{1000, [](std::size_t i) { return L"Track " + std::to_wstring(i); }};
+    items.height = [&](std::size_t i) { return i == 500 ? height : 24.f; };
+    auto list = std::make_shared<controls::List>(L"Library", items, 24, 120, controls::ListRole::list, mode);
+    auto& tree = window.elements();
+    tree.root().add(list);
+    list->replace_items(items, 500, 0);
+    tree.update_layout();
+    const auto selected = [&] {
+        auto peers = list->accessibility()->selection->providers();
+        require(peers.size() == 1 && peers.front(), "Missing selected row");
+        return peers.front();
+    };
+    const auto row = selected();
+    const auto id = runtime_id(row);
+    const auto item = row.query<ISelectionItemProvider>();
+    const auto fragment = row.query<IRawElementProviderFragment>();
+    UiaRect bounds{};
+    THROW_IF_FAILED(fragment->get_BoundingRectangle(&bounds));
+    require(!bounds.height, "Offscreen row exposed visible bounds");
+    wil::com_ptr<IRawElementProviderSimple> owner;
+    THROW_IF_FAILED(item->get_SelectionContainer(owner.put()));
+    require(owner.get() == automation_peer(*list).get(), "Wrong selection container");
+    wil::unique_variant name, offscreen;
+    THROW_IF_FAILED(row->GetPropertyValue(UIA_NamePropertyId, name.addressof()));
+    THROW_IF_FAILED(row->GetPropertyValue(UIA_IsOffscreenPropertyId, offscreen.addressof()));
+    require(name.vt == VT_BSTR && name.bstrVal && std::wstring_view{name.bstrVal} == L"Track 500" &&
+        offscreen.vt == VT_BOOL && offscreen.boolVal == VARIANT_TRUE, "Offscreen selection metadata");
+
+    height = 36;
+    require(list->refresh_heights({500, 501}), "Offscreen resize ignored");
+    tree.update_layout();
+    require(runtime_id(selected()) == id && list->current() == 0, "Resizing changed row identity or keyboard row");
+    if (mode == controls::ListSelection::multiple) { THROW_IF_FAILED(row.query<IVirtualizedItemProvider>()->Realize()); }
+    else { list->reveal(500); tree.update_layout(); }
+    THROW_IF_FAILED(fragment->get_BoundingRectangle(&bounds));
+    require(runtime_id(selected()) == id && std::abs(bounds.height - height * window.scale()) < 0.1,
+        "Retained provider lost the resized row during realization");
+    THROW_IF_FAILED(item->Select());
+    require(list->current() == 500, "Selecting through a retained provider did not move the keyboard");
+
+    list->replace_items(items, 500, 0);
+    tree.update_layout();
+    const auto replacement = selected();
+    require(runtime_id(replacement) != id && item->RemoveFromSelection() == gone &&
+        list->selected() == 500, "An old provider acted on a replacement at the same index");
+    // Scroll the replacement away. The geometry request itself runs layout and detaches it.
+    list->set_scroll_offset(0);
+    list->select(0);
+    if (mode == controls::ListSelection::multiple) {
+        wil::unique_variant value;
+        require(replacement->GetPropertyValue(UIA_IsOffscreenPropertyId, value.addressof()) == gone,
+            "A property query used a row discarded during layout");
+    } else {
+        require(replacement.query<IRawElementProviderFragment>()->get_BoundingRectangle(&bounds) == gone,
+            "A bounds query used a row discarded during layout");
+    }
+    list->replace_items(items, 500, 0);
+    const auto detached = selected().query<ISelectionItemProvider>();
+    tree.root().remove(*list);
+    list.reset();
+    BOOL on{};
+    require(detached->get_IsSelected(&on) == gone, "A selection provider survived its list");
+}
+
 int selection_providers(const testing::Options& options) {
     Application app(options.warp);
     namespace ui = composia::controls;
@@ -105,9 +183,15 @@ int selection_providers(const testing::Options& options) {
     auto list = std::make_shared<ui::List>(L"Tracks", ui::Items{1000, [&](std::size_t i) {
         ++labels; return L"Track " + std::to_wstring(i);
     }}, 24, 120, ui::ListRole::list, ui::ListSelection::multiple);
-    ElementWindow window(app, L"Selected tracks", 240, 140, list);
+    auto root = std::make_shared<Element>();
+    ElementWindow window(app, L"Selected tracks", 240, 140, root);
     window.show(SW_SHOWNOACTIVATE);
     flush(window);
+    SendMessageW(window.hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
+    provider_lifetime(window, ui::ListSelection::single);
+    provider_lifetime(window, ui::ListSelection::multiple);
+    root->add(list);
+    window.elements().update_layout();
     SendMessageW(window.hwnd(), WM_KEYDOWN, VK_F8, 0);
     window.elements().focus(nullptr);
     require(window.focus_element(*list) && list->current() == 0 && !list->selected(),
