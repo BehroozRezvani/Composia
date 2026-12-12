@@ -221,7 +221,7 @@ void ScrollView::on_layout_updated() {
 void ScrollView::set_content(std::shared_ptr<Element> content) {
     if (!children().empty()) {
         if (children().front() == content) { return; }
-        if (content && (content.get() == this || content->parent())) { throw std::invalid_argument("Expected unattached content"); }
+        if (content) { validate_child(content.get()); }
         auto old = children().front();
         remove(*old);
         try { if (content) { add(std::move(content)); } }

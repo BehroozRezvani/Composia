@@ -130,6 +130,21 @@ int scrollbar(const testing::Options&) {
     content->set_preferred_size({96, 80});
     tree.update_layout();
     require(view->scroll_limit() == 0 && tree.hit_test({90, 50}) == content.get(), "Content that fits showed a scrollbar");
+
+    content->set_focusable(true);
+    require(tree.focus(content.get()), "Could not focus the scroll content");
+    auto replacement = std::make_shared<Element>();
+    {
+        ElementTree other(replacement);
+        require(testing::throws<std::invalid_argument>([&] { view->set_content(replacement); }) &&
+            content->parent() == view.get() && tree.focused() == content.get(),
+            "Rejecting another tree's root displaced the focused content");
+    }
+    view->set_content(replacement);
+    require(!content->parent() && replacement->parent() == view.get() && !tree.focused(),
+        "Replacing the content retained the previous child or its focus");
+    view->set_content(nullptr);
+    require(view->children().empty() && !replacement->parent(), "The view kept its cleared content");
     return 0;
 }
 

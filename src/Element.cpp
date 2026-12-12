@@ -72,13 +72,17 @@ void Element::add(std::shared_ptr<Element> child) {
     insert(children_.size(), std::move(child));
 }
 
+void Element::validate_child(const Element* child) const {
+    if (!child || child->parent_ || child->tree_) { throw std::invalid_argument("Expected an unattached child"); }
+    for (auto* p = this; p; p = p->parent_) {
+        if (p == child) { throw std::invalid_argument("An element cannot contain an ancestor"); }
+    }
+}
+
 void Element::insert(std::size_t index, std::shared_ptr<Element> child) {
     check_mutation();
     if (index > children_.size()) { throw std::out_of_range("Invalid child index"); }
-    if (!child || child->parent_ || child->tree_) { throw std::invalid_argument("Expected an unattached child"); }
-    for (auto* p = this; p; p = p->parent_) {
-        if (p == child.get()) { throw std::invalid_argument("An element cannot contain an ancestor"); }
-    }
+    validate_child(child.get());
     if (layout_.kind == ElementLayout::Kind::scroll && !children_.empty()) {
         throw std::invalid_argument("A scroll element accepts one child");
     }

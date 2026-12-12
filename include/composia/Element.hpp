@@ -107,6 +107,8 @@ public:
     void invalidate_measure();
 
 protected:
+    // Validate ownership before removing a child that has focus or capture.
+    void validate_child(const Element* child) const;
     struct SelectionUpdate { std::shared_ptr<Element> item; bool selected; };
     // Project a model change onto the affected selection items before notifying automation.
     // Omit the individual action for a batch and call notify_selection_changed afterwards.
