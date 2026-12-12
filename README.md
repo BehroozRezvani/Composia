@@ -93,7 +93,7 @@ cd Composia
 
 The script enters the Visual Studio developer environment, bootstraps the pinned vcpkg
 submodule, which supplies WIL and C++/WinRT, and configures, builds, and tests a preset:
-`debug`, `release`, or `coverage`. Output goes to `out\build\<preset>`, with the examples
+`debug`, `release`, `asan` or `coverage`. Output goes to `out\build\<preset>`, with any examples
 in its `examples` folder.
 
 ## Using Composia
@@ -182,11 +182,17 @@ declarations in your own manifest.
 | `Element.hpp` | Retained elements, layout, clipped drawing, routed input, focus, tooltips, and dirty regions |
 | `ElementWindow.hpp` | A window or child pane that hosts and repaints an element tree |
 | `HostedWindow.hpp` | A child window placed, clipped and tab-ordered as a retained element |
+| `HostedVisual.hpp` | Composition visuals that follow element layout and clipping |
+| `PopupWindow.hpp` | Owned popups, activation, positioning and dismissal |
+| `Timer.hpp` | Dispatcher-based timers on the UI thread |
+| `Lifetime.hpp` | Guarded callbacks for work that can outlive a UI object |
 | `Signal.hpp` | Signals and connections |
 | `Log.hpp` | A handler for Composia's diagnostic events |
 | `Version.hpp` | The library version |
 
 ## Documentation
+
+- [Architecture and ownership](docs/architecture.md) explains the module boundaries, event flow and data exposed to Windows.
 
 - [Releases and compatibility](docs/releases.md) covers version selection, SDK downloads and the public API policy.
 

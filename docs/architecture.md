@@ -1,0 +1,91 @@
+# Architecture and ownership
+
+Composia supplies native Windows UI building blocks. The application owns its data,
+worker scheduling and visual design. UI objects belong to the UI thread.
+Use `Application::post` to hand work back from a worker.
+
+## Choosing a dependency
+
+| Need | Include under `composia/` | Link |
+| --- | --- | --- |
+| Geometry, input values, signals, callback guards | `Layout.hpp`, `Input.hpp`, `Signal.hpp`, `Lifetime.hpp` | `Composia::UI` |
+| Retained layout, hit testing, input and focus | `Element.hpp` | `Composia::UI` |
+| Native window, composition and UI Automation | `ElementWindow.hpp`, `ElementAccessibility.hpp` | `Composia::UI` |
+| Observable state and actions | `Command.hpp` | `Composia::Controls` |
+| Buttons, toggles, sliders and scrolling | `Control.hpp` | `Composia::Controls` |
+| Lists, dropdowns and menus | `List.hpp`, `Picker.hpp` | `Composia::Controls` |
+
+`Controls.hpp` includes the whole optional controls API. The UI library builds
+without that target. Each public header compiles on its own. The build checks
+that value types, element declarations, commands and basic controls stay free of
+`windows.h`. The [layers test](../tests/CheckLayers.cmake) checks literal includes
+in the library sources and the dependency direction between these headers.
+
+## From input to pixels
+
+1. `Application` waits for Windows messages and graphics device removal. It calls
+   `commit()` after each dispatched message and rechecks the wait after at most 64.
+2. `ElementWindow` converts input to DIPs. The tree resolves layout and the hit
+   target. Pointer and key events bubble over a retained route. A handler can
+   detach a node. Dispatch skips nodes that have left the tree.
+3. Hover enters parent first and leaves child first. A nested transition can
+   supersede the route. Keep the tree and window alive for the entire dispatch.
+   Use `Application::retire` or post window destruction when appropriate.
+4. Invalidation schedules one update until the host drains the dirty bounds.
+   Several rectangles merge into a bounding rectangle. A repaint rebuilds every
+   layer intersecting that area. A new graphics generation requires a full image.
+5. The system compositor runs submitted animations. An idle application needs
+   no polling loop. See [resizing](resizing.md) for shared pane transactions.
+
+## Callback lifetime
+
+A parent owns its children. A `Connection` controls a subscription. Disconnect
+skips future calls and releases captures after active calls finish. Callbacks
+may run inside modal message loops. To abandon queued work when an owner closes,
+keep a `Lifetime` member and use it where the work is posted.
+
+```cpp
+class Pane {
+    composia::Lifetime lifetime_;
+    void refresh();
+public:
+    void schedule(composia::Application& app) {
+        app.post(lifetime_.guard([this] { refresh(); }));
+    }
+    void close() { lifetime_.end(); }
+};
+```
+
+End the lifetime before teardown that can reenter the message loop. The guard
+checks on entry. If calling application code could destroy the owner, take
+`auto alive = lifetime_.watch()` first and check `alive()` before using the
+owner again. Run the check, callback and teardown on the same UI thread.
+
+## Large lists
+
+The owner supplies indexed data. The list owns selection, keyboard position,
+range anchor and realized elements. Its UI Automation providers expose this state
+to clients. Tokens identifying the rows change on model replacement.
+
+Fixed-height geometry uses arithmetic. Variable-height geometry groups 32 rows
+per leaf in a tree of subtree sums and minimum heights. Full model replacement
+reads all supplied heights and separator flags. Changing a contiguous range
+reads just that range and rebuilds its blocks and their ancestors. The index
+update costs O(k + log n) for k consecutive rows out of n. Layout also visits
+realized rows. A small height update preserves the identity of rows that remain
+realized. See the [interaction benchmark](../benchmarks/README.md).
+
+## Data exposed to Windows
+
+Accessible names, values and announcements can reach assistive technology.
+Send public text only. `Accessible::announce` and `composia::announce` group
+notifications by activity ID. A successful request cannot guarantee speech.
+Password fields disable copy and cut and mark the field protected. Windows may
+return masked characters. The application can still read the actual text.
+Masking provides no secure-memory or screen-capture guarantee.
+
+Clipboard contents belong to the window station and can outlive the application.
+The clipboard test runs in its own station. Screen capture starts only when
+requested. Limit its target and duration to the operation the user chose.
+Composia sends diagnostic events to the debugger or the application's handler.
+Keep labels, input, document content and credentials out of logs.

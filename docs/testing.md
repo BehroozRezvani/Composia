@@ -11,6 +11,7 @@ failures or a stand-in system appearance (see [Test hooks](#test-hooks)).
 ```powershell
 .\scripts\build.ps1 -Preset release -Test               # everything
 .\scripts\build.ps1 -Preset release -Test -TestLabel core  # no windows needed
+.\scripts\build.ps1 -Preset asan -Test -TestLabel core     # AddressSanitizer
 ```
 
 or, from an x64 Visual Studio developer shell, `ctest --preset release`. Each test
@@ -22,15 +23,19 @@ optional `--warp` for the WARP software device:
 ```
 
 Tests labeled `core` need no desktop. Tests labeled `desktop` open windows, so they need an
-interactive session and run one at a time; they send messages rather than moving the
-mouse, so they do not need the foreground and can run while you work. A scenario that the
-machine cannot run, such as screen capture without Windows Graphics Capture, exits with 77,
-which CTest reports as skipped rather than passed. The desktop tests also run on a private
-desktop that is never shown, created with `CreateDesktop` and named in the `lpDesktop` of the
-process that starts CTest, so their windows stay off your screen; screen capture sees only the
-desktop on screen, so its scenarios skip there. CTest keeps output in
+interactive session and run one at a time. To keep test windows off your screen, create
+a private desktop with `CreateDesktop` and start CTest with `STARTUPINFO.lpDesktop`
+set to its name. The build script uses the caller's desktop. Capture cases skip on
+an inactive desktop. CTest reports exit code 77 as a skip. It keeps output in
 `out/build/<preset>/Testing/Temporary/LastTest.log`, and `build.ps1 -Test` also writes JUnit
 results to `out/build/<preset>/test-results-*.xml`.
+
+The `asan` preset instruments standalone tests with clang-cl and places its matching
+runtime DLL beside them. Use the static CRT. The preset leaves out examples, the
+editor fixture, package consumers and installation. It disables stack-use-after-return
+instrumentation for Windows exception handling. The `stress-lifetime` scenario exercises
+100,000 elements, a million signal emissions and 10,000 list replacements with a fixed
+random seed. Run it under ASan to check destruction during dispatch.
 
 The test build also compiles every public header on its own, twice, so a header that is not
 self-contained, or lacks an include guard, fails the build.
@@ -131,7 +136,9 @@ Each push to main and each pull request builds x64 Debug and Release on Windows
 Server 2022 and 2025. All four jobs run the core suite, including the installed
 and source-tree consumers, and retain JUnit results. The 2025 Release job also
 builds the benchmarks and tests the vcpkg overlay with a separate consumer in
-both configurations. [Workflow](../.github/workflows/windows.yml)
+both configurations. It runs the WARP `smoke` subset and saves interaction timings
+and callback counts. A separate Windows 2025 job runs the core suite under ASan.
+[Workflow](../.github/workflows/windows.yml)
 
 For client runtime qualification, dispatch the workflow from main with
 `desktop` selected. Register dedicated interactive x64 Windows 10 and Windows

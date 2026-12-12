@@ -472,6 +472,17 @@ the whole selection. Releasing within the threshold performs the usual click.
 it. They draw above the row renderer and take the pointer first; a press they leave selects
 the row. `index_at` finds the row at a point in the list, for a drop target, and `refresh`
 reads a row's label again and repaints it after a change that keeps its height.
+
+For a batch of changed heights, call `list.refresh_heights({first, end})` with
+an exclusive end. The list reads only those heights. It keeps the first visible
+row and its offset where possible, even if a row above it grows. A change cancels
+the current row animation. Refresh labels separately with `refresh(index)`.
+An empty range, a list without a height callback or identical heights return
+false. An invalid range throws `std::out_of_range`. Nonpositive or nonfinite
+heights throw `std::invalid_argument` and leave the old geometry in place.
+When constructing a row the list queries its label, content, command and
+metadata. Keep the model and the list intact until those queries finish.
+
 `set_overlay` lays a `HostedVisual` over all the rows: it scrolls with them, and `row_bounds`
 gives each row's place in it, so an application can glide an indicator from row to row with a
 compositor animation on its own visual.
@@ -898,3 +909,7 @@ or warning level. They go to `OutputDebugString` unless `set_log_handler` in
 `composia/Log.hpp` routes them elsewhere, such as an application's own log. Set the handler
 before creating the `Application` to see every event; Composia depends on no logging
 library.
+
+For privacy, keep diagnostics to event names, error codes and device or
+appearance state. See [data exposed to Windows](architecture.md#data-exposed-to-windows)
+for text fields, clipboard, screen capture and accessibility.

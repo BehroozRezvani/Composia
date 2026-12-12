@@ -13,6 +13,13 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Added
 
+- `List::refresh_heights` updates a range without rebuilding the view. Lists share
+  selection state across keyboard, pointer and UI Automation requests.
+- Controls have independent `Command.hpp`, `Control.hpp`, `List.hpp` and `Picker.hpp`
+  headers. Existing includes of `Controls.hpp` still work.
+- `Lifetime` guards deferred UI work. `Accessible::announce` and `composia::announce`
+  send notifications to assistive technology without changing keyboard focus.
+
 - `List::replace_items` can restore a complete selection, keyboard row and Shift anchor together.
 
 - `List::on_drag_started` hands a row drag to the application after releasing pointer capture.
@@ -132,6 +139,11 @@ an intermediate checkout should assign the wheel fields by name.
   `ElementLayout` compares with `==`.
 
 ### Changed
+
+- Hover enters from parent to child and leaves from child to parent. An input
+  handler can remove its own element without leaving an ancestor hovered.
+- Disconnecting a signal releases its callback as soon as running calls return.
+  Objects captured by the callback may now be destroyed during disconnect.
 
 - After each layout the tree hovers the element under the pointer's resting place, so content
   that appears, goes or moves under a still pointer (replaced rows, scrolling) is hovered
