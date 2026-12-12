@@ -587,6 +587,16 @@ void selection_reentry() {
     };
     list->set_items(items);
     require(!list->go_to(1) && !list->items().count && !list->current(), "Navigated to a replaced row");
+    bool replace{}, ran{};
+    auto command = std::make_shared<ui::Command>([&] { ran = true; });
+    items.command = [&](std::size_t) {
+        if (replace) { list->set_items({}); }
+        return command;
+    };
+    list->set_items(items);
+    list->select(1);
+    replace = true;
+    require(!list->activate_selected() && !ran && !list->items().count, "Activated a row replaced by its command lookup");
     list->set_items(ui::Items::strings({L"One", L"Two"}));
     auto watch = list->on_selection([&](ui::List::Index) { list.reset(); });
     require(list->go_to(1) && !list, "A selection listener could not release its list");
@@ -599,9 +609,49 @@ void selection_reentry() {
     }
 }
 
+void removal_reentry() {
+    struct Preview : Element {
+        std::function<void()> leave;
+        void on_hover_changed(bool inside) override { if (!inside) { leave(); } }
+    };
+    auto list = std::make_shared<ui::List>(L"Rows", ui::Items{}, 20);
+    ElementTree tree(list);
+    tree.set_viewport({120, 20});
+    auto items = ui::Items::strings({L"One", L"Two"});
+    bool rejected{};
+    items.content = [&](std::size_t) {
+        auto preview = std::make_shared<Preview>();
+        preview->leave = [&] { rejected = testing::throws<std::logic_error>([&] { list->set_items({}); }); };
+        return preview;
+    };
+    list->set_items(items);
+    tree.pointer({PointerEvent::Kind::move, {8, 10}});
+    list->set_scroll_offset(20);
+    tree.update_layout();
+    require(rejected && list->visible_rows().first == 1, "A leave handler replaced a model during row recycling");
+    rejected = false;
+    list->set_items(ui::Items::strings({L"New"}));
+    tree.update_layout();
+    require(rejected && list->items().label(0) == L"New" && list->select(0),
+        "A nested replacement interrupted the outer model change");
+
+    struct Release : Element {
+        explicit Release(std::shared_ptr<ui::List>& list) : owner(list) {}
+        ~Release() override { owner.reset(); }
+        std::shared_ptr<ui::List>& owner;
+    };
+    auto detached = std::make_shared<ui::List>(L"Rows", ui::Items{});
+    items.content = [&](std::size_t) { return std::make_shared<Release>(detached); };
+    detached->set_items(items);
+    require(detached->select(0), "Did not realize the selected row");
+    detached->set_items({});
+    require(!detached, "Row destruction failed to release its list");
+}
+
 int multiselect(const testing::Options&) {
     required_selection(ui::ListSelection::single);
     required_selection(ui::ListSelection::multiple);
+    removal_reentry();
     selection_reentry();
     selection_inputs(ui::ListSelection::single);
     selection_inputs(ui::ListSelection::multiple);

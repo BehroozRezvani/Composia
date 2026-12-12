@@ -168,6 +168,17 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
         require(replacement.query<IRawElementProviderFragment>()->get_BoundingRectangle(&bounds) == gone,
             "A bounds query used a row discarded during layout");
     }
+    if (mode == controls::ListSelection::multiple) {
+        auto resetting = items;
+        resetting.command = [&](std::size_t i) {
+            if (i == 500) { list->set_items(controls::Items::strings({L"New"})); }
+            return std::shared_ptr<controls::Command>{};
+        };
+        list->replace_items(resetting, 500, 0);
+        auto old = selected().query<ISelectionItemProvider>();
+        require(old->Select() == gone && list->items().count == 1 && !list->selected() && !list->current(),
+            "A command lookup allowed a virtual selection to act on a replacement list");
+    }
     list->replace_items(items, 500, 0);
     const auto detached = selected().query<ISelectionItemProvider>();
     tree.root().remove(*list);

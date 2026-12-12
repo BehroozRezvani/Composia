@@ -119,7 +119,7 @@ public:
             doubleClick = e.doubleClick;
             modifiers = e.modifiers;
             const bool handled = Pressable::on_pointer(e);
-            if (state().pressed && owner && owner->dragStarted_.connected() && owner->selectable(index)) {
+            if (state().pressed && owner && owner->dragStarted_.connected() && owner->selectable(index) && owner) {
                 const auto* window = host_window();
                 const auto dpi = window ? window->dpi() : USER_DEFAULT_SCREEN_DPI;
                 const float scale = static_cast<float>(dpi) / USER_DEFAULT_SCREEN_DPI;
@@ -221,9 +221,10 @@ List::~List() {
     for (auto& child : rows_->children()) { static_cast<Row&>(*child).owner = nullptr; }
 }
 void List::set_items(Items items) {
+    const auto alive = alive_;
     const bool notify = !selection_.empty();
     assign(std::move(items), {}, {}, {}, false);
-    if (notify) { changed_.emit({}); }
+    if (*alive && notify) { changed_.emit({}); }
 }
 void List::replace_items(Items items, Index selected, Index current) {
     std::vector<std::size_t> rows;
@@ -234,6 +235,7 @@ void List::replace_items(Items items, std::vector<std::size_t> selected, Index c
     assign(std::move(items), std::move(selected), current, anchor, true);
 }
 void List::assign(Items items, std::vector<std::size_t> selected, Index current, Index anchor, bool keepView) {
+    if (discardingRow_) { throw std::logic_error("Cannot replace list items while removing a row"); }
     if (items.count && !items.label) { throw std::invalid_argument("A list needs row labels"); }
     if (!std::ranges::is_sorted(selected)) { std::ranges::sort(selected); }
     selected.erase(std::unique(selected.begin(), selected.end()), selected.end());
@@ -265,9 +267,7 @@ void List::assign(Items items, std::vector<std::size_t> selected, Index current,
     } else { Heights::validate_extent(extent, rowHeight_); }
     animation_.reset();
     while (!rows_->children().empty()) {
-        auto row = rows_->children().back();
-        static_cast<Row&>(*row).owner = nullptr;
-        rows_->remove(*row);
+        if (!discard_row(rows_->children().back())) { return; }
     }
     selection_.clear();
     anchor_ = anchor;
@@ -488,6 +488,23 @@ List::Row& List::realize(std::size_t index) {
     rows_->insert(at, row);
     return *row;
 }
+bool List::discard_row(std::shared_ptr<Element> child) {
+    // A leave callback can reenter before remove has unlinked the row. Another
+    // replacement would then try to remove that same child forever.
+    const auto alive = alive_;
+    auto& row = static_cast<Row&>(*child);
+    discardingRow_ = true;
+    row.owner = nullptr;
+    const auto reset = wil::scope_exit([&] {
+        if (*alive) {
+            discardingRow_ = false;
+            if (child && row.parent()) { row.owner = this; } // A callback threw before removal.
+        }
+    });
+    rows_->remove(row);
+    child.reset(); // Destroying row content can release the list too.
+    return *alive;
+}
 void List::position_row(Row& row) {
     const auto box = row_bounds(row.index);
     const auto height = row_height(row.index);
@@ -575,6 +592,7 @@ void List::animate_rows(RowRange range, bool open, std::chrono::milliseconds dur
 }
 
 void List::on_layout_updated() {
+    if (discardingRow_) { return; }
     // Constrain child measurement too: a row's content can ask for more than its preferred width.
     const float gutter = reserveGutter_ ? scrollbar_gutter() : 0;
     rows_->set_layout({.kind = ElementLayout::Kind::canvas, .padding = {.right = gutter}});
@@ -587,8 +605,7 @@ void List::on_layout_updated() {
     for (auto n = realized_count(); n > 0; --n) {
         auto& row = static_cast<Row&>(*rows_->children()[n - 1]);
         if ((multiple_ || selected() != row.index) && current_ != row.index && (row.index < range.first || row.index >= range.end || top(row.index) == top(row.index + 1))) {
-            row.owner = nullptr;
-            rows_->remove(row);
+            if (!discard_row(rows_->children()[n - 1])) { return; }
         } else { position_row(row); }
     }
     for (auto i = range.first; i < range.end;) {
@@ -713,10 +730,12 @@ void List::reveal(std::size_t index) {
 }
 bool List::activate_selected() {
     if (!current_ || !interactive()) { return false; }
+    const auto current = selection_guard();
     const auto index = *current_;
     auto& row = realize(index);
-    if (!row.interactive() || !available(index)) { return false; }
+    if (!current() || !row.interactive()) { return false; }
     auto command = row.command;
+    if (!available(index) || !current() || current_ != index || !interactive()) { return false; }
     const auto alive = alive_;
     const auto generation = generation_;
     activated_.emit(index);
@@ -788,8 +807,11 @@ void List::on_focus_changed(bool gained) {
     if (!gained || !multiple_ || current_ || !focus_visible()) { return; }
     // Entering with the keyboard gives it a row to act on without selecting anything.
     if (const auto row = selected()) { set_current(row); return; }
+    const auto current = selection_guard();
     for (std::size_t i = 0; i < items_.count; ++i) {
-        if (!separator(i) && available(i)) { set_current(i); return; }
+        const bool enabledRow = !separator(i) && available(i);
+        if (!current() || current_) { return; }
+        if (enabledRow) { set_current(i); return; }
     }
 }
 bool List::navigate(const KeyEvent& e) {

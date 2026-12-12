@@ -45,7 +45,9 @@ public:
         if (auto peer = realized()) { return peer->GetPropertyValue(id, out); }
         switch (id) {
         case UIA_NamePropertyId: {
-            auto name = list_.items_.label(index_);
+            const auto label = list_.items_.label;
+            auto name = label(index_);
+            if (!connected()) { return UIA_E_ELEMENTNOTAVAILABLE; }
             out->bstrVal = SysAllocStringLen(name.data(), static_cast<UINT>(name.size()));
             if (!out->bstrVal) { return E_OUTOFMEMORY; }
             out->vt = VT_BSTR;
@@ -55,8 +57,11 @@ public:
             out->vt = VT_I4; out->lVal = list_.tree() ? UIA_TreeItemControlTypeId : UIA_ListItemControlTypeId; return S_OK;
         case UIA_SelectionItemIsSelectedPropertyId:
             out->vt = VT_BOOL; out->boolVal = list_.selected_row(index_) ? VARIANT_TRUE : VARIANT_FALSE; return S_OK;
-        case UIA_IsEnabledPropertyId:
-            out->vt = VT_BOOL; out->boolVal = list_.interactive() && list_.available(index_) ? VARIANT_TRUE : VARIANT_FALSE; return S_OK;
+        case UIA_IsEnabledPropertyId: {
+            const bool enabled = list_.interactive() && list_.available(index_);
+            if (!connected()) { return UIA_E_ELEMENTNOTAVAILABLE; }
+            out->vt = VT_BOOL; out->boolVal = enabled ? VARIANT_TRUE : VARIANT_FALSE; return S_OK;
+        }
         case UIA_IsOffscreenPropertyId: case UIA_IsSelectionItemPatternAvailablePropertyId:
         case UIA_IsContentElementPropertyId: case UIA_IsControlElementPropertyId:
             out->vt = VT_BOOL; out->boolVal = VARIANT_TRUE; return S_OK;
@@ -124,14 +129,17 @@ public:
         return S_OK;
     } CATCH_RETURN()
 private:
-    bool connected() const { return *alive_ && list_.generation_ == generation_ && automation_peer(list_).get() == parent_.get(); }
+    bool connected() const { return parent_ && *alive_ && list_.generation_ == generation_ && automation_peer(list_).get() == parent_.get(); }
     wil::com_ptr<IRawElementProviderSimple> realized() const {
         if (auto* row = list_.find_row(index_)) { return automation_peer(*row); }
         return {};
     }
     HRESULT apply(SelectionAction action) noexcept try {
         if (!connected()) { return UIA_E_ELEMENTNOTAVAILABLE; }
-        if (!list_.interactive() || !list_.available(index_)) { return UIA_E_ELEMENTNOTENABLED; }
+        if (!list_.interactive()) { return UIA_E_ELEMENTNOTENABLED; }
+        const bool available = list_.available(index_);
+        if (!connected()) { return UIA_E_ELEMENTNOTAVAILABLE; }
+        if (!available || !list_.interactive()) { return UIA_E_ELEMENTNOTENABLED; }
         return list_.change_row(index_, action) ? S_OK : UIA_E_INVALIDOPERATION;
     } CATCH_RETURN()
     List& list_;

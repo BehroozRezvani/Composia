@@ -75,6 +75,7 @@ public:
     ~List() override;
     [[nodiscard]] ListRole role() const noexcept { return menu_ ? ListRole::menu : ListRole::list; }
     // New rows: the selection, the current row and the scroll position start over.
+    // From a row's removal callbacks, post set_items or replace_items until after removal.
     void set_items(Items);
     // New rows for the same view, as when a tree row opens: the scroll position stays where it
     // can, the given row is selected (or none), and the keyboard rests on `current` if given,
@@ -154,6 +155,7 @@ private:
     class VirtualItem;
     void assign(Items, std::vector<std::size_t> selected, Index current, Index anchor, bool keepView);
     Row& realize(std::size_t);
+    bool discard_row(std::shared_ptr<Element>);
     struct RowAnimation;
     std::shared_ptr<RowAnimation> animation_;
     [[nodiscard]] double natural_top(std::size_t) const noexcept;
@@ -202,6 +204,7 @@ private:
     bool on_key(const KeyEvent& e) override { return navigate(e); }
     bool on_text_input(std::wstring_view text) override { return type_ahead(text); }
     std::shared_ptr<Element> content_, rows_;   // The rows, under the overlay.
+    bool discardingRow_{};
     std::shared_ptr<HostedVisual> overlay_;
     Items items_;
     class Heights;
