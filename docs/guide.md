@@ -38,6 +38,15 @@ that are tab stops, as in a dialog. It also watches for graphics device removal 
 idle (see [Graphics device loss](#graphics-device-loss)), and rethrows the first
 exception that escaped a window's message handler or a posted callback.
 
+The message loop commits Composition changes after dispatch. If a callback
+repeatedly creates, paints and destroys a window before its first commit, pending
+work can accumulate. In a WARP run, handle counts rose and stayed high while idle.
+They fell after several commits with a live Composition target. Private memory
+stayed higher. Reuse a window when possible. For a window that needs a frame
+before the callback returns, `app.update(window, layout)` runs the layout callback,
+paints pending changes and commits at the end of the outermost update. Keep the
+window alive through that update. A commit does not guarantee screen presentation.
+
 To shut down, destroy the window objects and any Composition objects you hold, then call
 `app.close()`. It drops posted callbacks that have not run, drains the dispatcher queue
 while the graphics device still exists, releases the compositor and the device, and
