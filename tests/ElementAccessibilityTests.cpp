@@ -333,6 +333,66 @@ void recycled_patterns(Controls& f) {
     unavailable(static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE));
 }
 
+// Automation clients retain both the HWND root and its fragments after a window closes.
+int fragments(const testing::Options& options) {
+    Controls f(options.warp);
+    SendMessageW(f.window->hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
+    auto button = automation_peer(*f.button);
+    require(!!button, "The window did not attach its automation tree");
+    auto child = button.query<IRawElementProviderFragment>();
+    wil::com_ptr<IRawElementProviderFragmentRoot> root;
+    THROW_IF_FAILED(child->get_FragmentRoot(root.put()));
+    auto host = root.query<IRawElementProviderFragment>();
+    auto simple = root.query<IRawElementProviderSimple>();
+    for (auto* provider : {simple.get(), button.get()}) {
+        require(provider->get_ProviderOptions(nullptr) == E_POINTER &&
+                provider->get_HostRawElementProvider(nullptr) == E_POINTER &&
+                provider->GetPatternProvider(UIA_InvokePatternId, nullptr) == E_POINTER &&
+                provider->GetPropertyValue(UIA_NamePropertyId, nullptr) == E_POINTER, "Missing provider output");
+    }
+    for (auto* fragment : {host.get(), child.get()}) {
+        require(fragment->Navigate(NavigateDirection_Parent, nullptr) == E_POINTER &&
+                fragment->GetRuntimeId(nullptr) == E_POINTER && fragment->GetEmbeddedFragmentRoots(nullptr) == E_POINTER &&
+                fragment->get_BoundingRectangle(nullptr) == E_POINTER && fragment->get_FragmentRoot(nullptr) == E_POINTER,
+                "Missing fragment output");
+    }
+    require(root->GetFocus(nullptr) == E_POINTER && root->ElementProviderFromPoint(0, 0, nullptr) == E_POINTER,
+            "Missing fragment root output");
+
+    UiaRect box{};
+    RECT window{};
+    THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(f.window->hwnd(), &window));
+    THROW_IF_FAILED(host->get_BoundingRectangle(&box));
+    require(box.left == window.left && box.top == window.top && box.width == window.right - window.left &&
+            box.height == window.bottom - window.top, "The automation root lost the window's screen coordinates");
+    wil::com_ptr<IRawElementProviderFragment> hit;
+    THROW_IF_FAILED(root->ElementProviderFromPoint(box.left - 1, box.top - 1, hit.put()));
+    require(hit.get() == host.get(), "The window returned a child outside its bounds");
+    wil::com_ptr<IUnknown> invoke;
+    THROW_IF_FAILED(simple->GetPatternProvider(UIA_InvokePatternId, invoke.put()));
+    require(!invoke, "The window advertised its child's Invoke pattern");
+    THROW_IF_FAILED(child->SetFocus());
+    THROW_IF_FAILED(host->SetFocus());
+    THROW_IF_FAILED(root->GetFocus(hit.put()));
+    require(hit.get() == child.get(), "The root lost logical focus");
+    require(f.window->elements().key({VK_RETURN, true}) && f.calls == 1, "Enter did not invoke the focused button");
+
+    f.window.reset();
+    constexpr auto gone = static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE);
+    for (auto* fragment : {host.get(), child.get()}) {
+        box = {1, 2, 3, 4};
+        require(fragment->get_BoundingRectangle(&box) == gone && !box.width && !box.height &&
+                fragment->SetFocus() == gone && fragment->Navigate(NavigateDirection_Parent, hit.put()) == gone &&
+                !hit, "A closed window left a live fragment");
+    }
+    require(root->GetFocus(hit.put()) == gone && root->ElementProviderFromPoint(0, 0, hit.put()) == gone &&
+            child->get_FragmentRoot(root.put()) == gone && !root &&
+            simple->GetPatternProvider(UIA_InvokePatternId, invoke.put()) == gone &&
+            button->GetPatternProvider(UIA_InvokePatternId, invoke.put()) == gone,
+            "A disconnected provider still exposed its tree");
+    return 0;
+}
+
 int inspect(const testing::Options& options) {
     Controls f(options.warp);
     const auto hwnd = f.window->hwnd();
@@ -641,5 +701,5 @@ int relations(const testing::Options& options) {
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"inspect", inspect}, {"selection", selection_model}, {"fixture", fixture}, {"relations", relations}});
+    return testing::run(argc, argv, {{"inspect", inspect}, {"fragments", fragments}, {"selection", selection_model}, {"fixture", fixture}, {"relations", relations}});
 }
