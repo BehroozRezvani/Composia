@@ -821,8 +821,45 @@ void changing_choices() {
     require(!picker && !calls, "Released picker published a selection");
 }
 
+void detached_choices() {
+    enum class Change { remove, release, move };
+    for (auto change : {Change::remove, Change::release, Change::move}) {
+        auto content = std::make_shared<Element>();
+        auto other = std::make_shared<Element>();
+        auto second = std::make_shared<ui::PopupHost>(other);
+        ElementTree destination(second);
+        destination.set_viewport({180, 200});
+        auto picker = std::make_shared<ui::Dropdown>(L"Sort", ui::Items{});
+        bool detach{};
+        auto items = ui::Items::strings({L"Date"});
+        items.command = [&](std::size_t) {
+            require(picker != nullptr, "Command queried after picker release");
+            if (detach) {
+                detach = false;
+                content->remove(*picker);
+                if (change == Change::release) { picker.reset(); }
+                if (change == Change::move) {
+                    other->add(picker);
+                    require(picker->request_focus(), "Moved picker could not regain focus");
+                }
+            }
+            return std::shared_ptr<ui::Command>{};
+        };
+        picker->set_items(items);
+        content->add(picker);
+        auto host = std::make_shared<ui::PopupHost>(content);
+        ElementTree tree(host);
+        tree.set_viewport({180, 200});
+        detach = true;
+        require(!picker->open() && !detach && host->children().size() == 1 &&
+            second->children().size() == 1 && (!picker || !picker->expanded()),
+            "A detached picker opened during command lookup");
+    }
+}
+
 int choices(const testing::Options&) {
     changing_choices();
+    detached_choices();
     auto items = ui::Items::strings({L"Sort by", L"Date", L"Sender"});
     items.selectable = [](std::size_t i) { return i != 0; };
     auto content = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});

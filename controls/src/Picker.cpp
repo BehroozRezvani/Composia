@@ -37,12 +37,16 @@ PopupHost::~PopupHost() {
     try { dismiss(); } catch (...) { LOG_CAUGHT_EXCEPTION(); }
 }
 void PopupHost::present(Picker& picker) {
-    dismiss();
     auto siblings = picker.parent()->children();
     auto it = std::find_if(siblings.begin(), siblings.end(), [&](const auto& p) { return p.get() == &picker; });
     auto anchor = std::static_pointer_cast<Picker>(*it);
+    // Dismissing the previous popup can change focus or detach this trigger.
+    const auto ready = [&] { return picker.host() == this && picker.focused() && picker.interactive() && !layer_; };
+    dismiss();
+    if (!ready()) { return; }
     if (auto* oldLayer = picker.list_->parent()) {
         if (auto* oldHost = dynamic_cast<PopupHost*>(oldLayer->parent())) { oldHost->dismiss(); }
+        if (!ready()) { return; }
     }
     auto layer = std::make_shared<PopupLayer>(anchor);
     layer->add(picker.list_);
@@ -231,16 +235,28 @@ bool Picker::open() {
     if (expanded()) { return true; }
     auto* target = host();
     auto* window = target ? nullptr : host_window();
-    if ((!target && !window) || !list_->items().count || !interactive() || !request_focus()) { return false; }
-    list_->prefix_.clear();
-    list_->select(menu_ ? List::Index{} : selected_);
-    if (!list_->selected()) { list_->navigate({VK_HOME, true}); }
+    const auto alive = alive_;
+    auto* const list = list_.get();
+    const auto generation = list->generation_;
+    // Focus and command queries can replace the rows, move the trigger or release it.
+    const auto ready = [&] {
+        return *alive && list->generation_ == generation && focused() && interactive() &&
+            host() == target && (target || host_window() == window);
+    };
+    if ((!target && !window) || !list->items().count || !interactive() || !request_focus() || !ready()) { return false; }
+    list->prefix_.clear();
+    list->select(menu_ ? List::Index{} : selected_);
+    if (!ready()) { return false; }
+    if (!list->selected()) { list->navigate({VK_HOME, true}); }
+    if (!ready()) { return false; }
     if (!target) { return open_window(*window); }
     target->present(*this);
+    if (!*alive || !expanded()) { return false; }
     update_host_layout();
-    if (auto i = list_->selected()) { list_->reveal(*i); }
-    update_host_layout();
-    return expanded();
+    if (!*alive || !expanded()) { return false; }
+    if (auto i = list->selected()) { list->reveal(*i); }
+    if (*alive) { update_host_layout(); }
+    return *alive && expanded();
 }
 RECT Picker::screen_anchor(const ElementWindow& owner) const {
     const auto box = viewport_bounds(true);
