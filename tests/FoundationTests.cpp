@@ -1008,6 +1008,7 @@ void native(bool warp) {
 
             // Tab goes through the application's dialog loop; each check runs after the focus move.
             // A multiline edit control hands Tab to its parent with WM_NEXTDLGCTL, as in a dialog.
+            composia::testing::reset_keyboard();
             edit.focus();
             host.check = [&] {
                 if (tabs++ == 0) {

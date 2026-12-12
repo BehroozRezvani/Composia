@@ -180,7 +180,6 @@ int key_preview(const testing::Options&) {
         };
         const auto hold_control = [](bool held) {
             BYTE keys[256]{};
-            THROW_IF_WIN32_BOOL_FALSE(GetKeyboardState(keys));
             keys[VK_CONTROL] = held ? 0x80 : 0;
             THROW_IF_WIN32_BOOL_FALSE(SetKeyboardState(keys));
         };

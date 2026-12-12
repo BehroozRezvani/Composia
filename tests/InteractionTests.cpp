@@ -23,6 +23,7 @@ private:
 };
 
 int input(const composia::testing::Options&) {
+    composia::testing::reset_keyboard();
     composia::Application app{true};
     {
         Host host{app};
