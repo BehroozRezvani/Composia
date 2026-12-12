@@ -631,6 +631,7 @@ bool List::on_context_menu(const ContextMenuEvent& e) {
 bool List::select(Index index) {
     if (index) { return select(*index, SelectionAction::select); }
     if (!selection_.empty() && selection_required(*this)) { return false; }
+    if (!multiple_ && current_ == selected()) { set_current({}); }
     anchor_.reset();
     commit_selection({});
     return true;
