@@ -16,6 +16,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from accessibility_tools import check, close_desktop, create_desktop, exit_code, start, wait
 
 
+def lifecycle(directory, output, count, interval, warp):
+    exe = (directory / "bench-Lifecycle.exe").resolve(strict=True)
+    with ExitStack() as stack:
+        desktop = "ComposiaLifecycle" + uuid.uuid4().hex
+        handle = create_desktop(desktop, None, None, 0, 0x10000000, None)
+        check(handle)
+        stack.callback(close_desktop, handle)
+        args = [exe, output, count, interval]
+        child = start(stack, desktop, args + (["--warp"] if warp else []))
+        if wait(child.process, min(0xfffffffe, 60000 + count * (interval + 1000))) != 0:
+            raise TimeoutError("Lifecycle")
+        code = wintypes.DWORD()
+        check(exit_code(child.process, ct.byref(code)))
+        if code.value:
+            raise RuntimeError(f"Lifecycle exited with {code.value}")
+
+
 def measure(directory, output, rounds):
     rng = random.Random(303)
     backends = ["Composia", "Direct2D", "Gdi"]
@@ -55,7 +72,15 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path, help="Release benchmarks binary directory")
     parser.add_argument("output", type=Path)
     parser.add_argument("--rounds", type=int, default=11)
+    parser.add_argument("--lifecycle", type=int, metavar="WINDOWS", help="Measure repeated edit and teardown")
+    parser.add_argument("--interval", type=int, default=100, help="Milliseconds between windows")
+    parser.add_argument("--warp", action="store_true", help="Use WARP for the lifecycle run")
     args = parser.parse_args()
-    if args.rounds < 1:
-        parser.error("--rounds must be positive")
-    measure(args.directory, args.output, args.rounds)
+    if args.lifecycle is not None:
+        if not (1 <= args.lifecycle <= 2147483647 and 1 <= args.interval <= 2147483647):
+            parser.error("Use positive 32-bit window counts and intervals")
+        lifecycle(args.directory, args.output, args.lifecycle, args.interval, args.warp)
+    else:
+        if args.rounds < 1 or args.warp:
+            parser.error("Use positive rounds and specify --warp only with --lifecycle")
+        measure(args.directory, args.output, args.rounds)

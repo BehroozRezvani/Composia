@@ -63,3 +63,20 @@ Each CSV row reports nearest-rank p50, p95 and p99 in microseconds plus total
 model callback counts over 200 samples after four warm-ups. Compare repeated
 Release runs on the same machine. These CPU timings exclude painting, window
 messages and GPU presentation. Only correctness checks can fail the benchmark.
+
+## Window lifetime and input
+
+Run the same Release build on a private desktop. This sample creates 1,000 windows
+on one dispatcher with a 100 ms timer. Add `--warp` to use the software device.
+
+```powershell
+python benchmarks/run.py out/build/release/benchmarks out/lifecycle.csv --lifecycle 1000 --interval 100
+```
+
+Each window focuses an empty text box. Every hundredth window first simulates a
+device loss and verifies recovery. The edit timer covers dispatching a character
+through WM_CHAR, painting the changed text and committing the composition update.
+It excludes window creation, recovery and presentation. The benchmark rejects
+missed edits and incomplete runs. After each window is destroyed it records
+process handles, GDI and USER objects, private bytes and the graphics generation.
+Compare trends after warm-up. Driver and allocator caches can outlive a window.
