@@ -333,6 +333,76 @@ void recycled_patterns(Controls& f) {
     unavailable(static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE));
 }
 
+// A client may hold the original pattern when a row becomes read-only or changes role.
+void retained_values(Controls& f) {
+    const auto peer = automation_peer(*f.slider);
+    const auto range = peer.query<IRangeValueProvider>();
+    require(range->get_IsReadOnly(nullptr) == E_POINTER && range->get_Value(nullptr) == E_POINTER,
+            "Missing range outputs");
+    for (double invalid : {-1., 101., std::numeric_limits<double>::quiet_NaN()}) {
+        require(range->SetValue(invalid) == E_INVALIDARG, "Invalid level accepted");
+    }
+    double level{};
+    THROW_IF_FAILED(range->get_Value(&level));
+    require(level == 25, "Invalid writes changed the level");
+    f.slider->set_accessibility({.name = L"Mode", .value = ElementAccessibility::Value{L"Stereo", {}}});
+    const auto value = peer.query<IValueProvider>();
+    BOOL locked{};
+    THROW_IF_FAILED(value->get_IsReadOnly(&locked));
+    require(locked && value->SetValue(nullptr) == E_INVALIDARG && value->get_Value(nullptr) == E_POINTER,
+            "Invalid value arguments or editability");
+    constexpr auto unsupported = static_cast<HRESULT>(UIA_E_NOTSUPPORTED);
+    require(range->SetValue(0) == unsupported && range->get_Value(&level) == unsupported,
+            "The previous range still worked on a text value");
+
+    f.slider->set_accessibility({.name = L"Heading"});
+    wil::unique_bstr text;
+    const auto stale = [&](HRESULT expected) {
+        require(value->get_IsReadOnly(&locked) == expected && value->get_Value(text.put()) == expected &&
+                !text && value->SetValue(L"Mono") == expected && range->get_Minimum(&level) == expected,
+                "Stale value patterns exposed a different control");
+    };
+    stale(unsupported);
+    f.wrapper->remove(*f.slider);
+    stale(static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE));
+}
+
+void retained_list(Controls& f) {
+    auto peer = automation_peer(*f.list);
+    auto scroll = peer.query<IScrollProvider>();
+    auto selection = peer.query<ISelectionProvider>();
+    auto item = automation_peer(*f.last).query<ISelectionItemProvider>();
+    require(scroll->get_HorizontallyScrollable(nullptr) == E_POINTER &&
+            scroll->get_VerticallyScrollable(nullptr) == E_POINTER && scroll->get_VerticalViewSize(nullptr) == E_POINTER,
+            "Missing scroll outputs");
+    require(selection->GetSelection(nullptr) == E_POINTER && selection->get_IsSelectionRequired(nullptr) == E_POINTER &&
+            selection->get_CanSelectMultiple(nullptr) == E_POINTER && item->get_IsSelected(nullptr) == E_POINTER &&
+            item->get_SelectionContainer(nullptr) == E_POINTER, "Missing selection outputs");
+    THROW_IF_FAILED(scroll->Scroll(ScrollAmount_NoAmount, ScrollAmount_NoAmount));
+    THROW_IF_FAILED(scroll->SetScrollPercent(UIA_ScrollPatternNoScroll, 100));
+    require(f.list->scroll_limit() > 0 && f.list->scroll_offset() == f.list->scroll_limit(),
+            "The final row did not scroll into view");
+
+    f.list->remove(*f.rows);
+    BOOL enabled{};
+    THROW_IF_FAILED(scroll->get_VerticallyScrollable(&enabled));
+    constexpr auto invalid = static_cast<HRESULT>(UIA_E_INVALIDOPERATION);
+    require(!enabled && !f.list->scroll_offset() && scroll->SetScrollPercent(UIA_ScrollPatternNoScroll, 50) == invalid &&
+            scroll->Scroll(ScrollAmount_NoAmount, ScrollAmount_SmallIncrement) == invalid,
+            "An empty list accepted a scroll");
+    constexpr auto gone = static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE);
+    wil::com_ptr<IRawElementProviderSimple> owner;
+    require(item->get_SelectionContainer(owner.put()) == gone && !owner, "A removed item kept its selection owner");
+    f.list->set_accessibility({.name = L"Placeholder"});
+    wil::unique_any<SAFEARRAY*, decltype(&SafeArrayDestroy), SafeArrayDestroy> selected;
+    require(selection->GetSelection(selected.put()) == static_cast<HRESULT>(UIA_E_NOTSUPPORTED) && !selected,
+            "A placeholder advertised the original selection");
+    f.root->remove(*f.list);
+    double size{};
+    require(scroll->get_VerticalViewSize(&size) == gone && selection->GetSelection(selected.put()) == gone && !selected,
+            "A detached list still exposed scroll or selection state");
+}
+
 // Automation clients retain both the HWND root and its fragments after a window closes.
 int fragments(const testing::Options& options) {
     Controls f(options.warp);
@@ -377,6 +447,8 @@ int fragments(const testing::Options& options) {
     require(hit.get() == child.get(), "The root lost logical focus");
     require(f.window->elements().key({VK_RETURN, true}) && f.calls == 1, "Enter did not invoke the focused button");
 
+    retained_values(f);
+    retained_list(f);
     f.window.reset();
     constexpr auto gone = static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE);
     for (auto* fragment : {host.get(), child.get()}) {
