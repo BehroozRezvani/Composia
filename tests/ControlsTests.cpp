@@ -362,6 +362,31 @@ int tree(const testing::Options&) {
         "Automation's Expand did not reach the owner");
     list->set_items(ui::Items::strings({L"Plain"}));
     require(list->accessibility()->controlType == UIA_ListControlTypeId, "A list without levels stayed a tree");
+    bool replace{};
+    auto changing = rows();
+    changing.expanded = [&](std::size_t) {
+        if (replace) { list->set_items({}); }
+        return false;
+    };
+    list->set_items(changing);
+    list->go_to(0);
+    tree.update_layout();
+    replace = true;
+    tree.key({VK_RIGHT, true});
+    require(!list->items().count && requests.size() == 3, "Expanded a row from a replaced model");
+
+    replace = false;
+    changing.expanded = {};
+    changing.level = [&](std::size_t row) {
+        if (replace && !row) { list->set_items({}); }
+        return row;
+    };
+    list->set_items(changing);
+    list->go_to(1);
+    tree.update_layout();
+    replace = true;
+    tree.key({VK_LEFT, true});
+    require(!list->items().count && !list->current(), "Visited a parent after its model changed");
     return 0;
 }
 

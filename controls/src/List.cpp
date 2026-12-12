@@ -792,23 +792,28 @@ bool List::tree_key(bool right) {
     // A menu's levels are only depth: its rows do not open or fold.
     if (!tree() || !current_ || menu_) { return false; }
     const auto index = *current_;
-    const auto open = expansion(index);
-    if (right) {
-        if (open == false) {
-            expand_.emit(index, true);
-        } else if (open == true && index + 1 < items_.count && level(index + 1) > level(index)) {
-            go_to(index + 1);
-        }
+    const auto valid = selection_guard();
+    const auto current = [&] { return valid() && current_ == index; };
+    const auto expanded = items_.expanded;
+    const auto open = expanded ? expanded(index) : std::nullopt;
+    if (!current()) { return true; }
+    if (open && *open != right) {
+        expand_.emit(index, right);
         return true;
     }
-    if (open == true) {
-        expand_.emit(index, false);
+    const auto readLevel = items_.level;
+    if (!readLevel || (right && (!open || index + 1 == items_.count))) { return true; }
+    const auto depth = readLevel(index);
+    if (!current()) { return true; }
+    if (right) {
+        if (readLevel(index + 1) > depth && current()) { go_to(index + 1); }
         return true;
     }
     // The parent is the nearest row above at a shallower level.
-    const auto depth = level(index);
     for (auto row = index; depth > 0 && row-- > 0;) {
-        if (level(row) < depth) {
+        const auto parentDepth = readLevel(row);
+        if (!current()) { return true; }
+        if (parentDepth < depth) {
             go_to(row);
             break;
         }
