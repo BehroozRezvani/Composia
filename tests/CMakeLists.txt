@@ -52,9 +52,6 @@ if(COMPOSIA_BUILD_EXAMPLES)
     composia_add_scenarios(composia-editor-tests editor WARP SCENARIOS document)
 endif()
 
-add_test(NAME layers COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckLayers.cmake)
-set_tests_properties(layers PROPERTIES LABELS core)
-
 # Every public header compiles on its own and tolerates a second inclusion; the build fails if not.
 file(GLOB publicHeaders CONFIGURE_DEPENDS RELATIVE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/include/composia/*.hpp)
 list(APPEND publicHeaders composia/Version.hpp)
@@ -81,6 +78,11 @@ if(COMPOSIA_BUILD_CONTROLS)
     target_link_libraries(composia-header-check PRIVATE Composia::Controls)
 endif()
 target_compile_options(composia-header-check PRIVATE /W4 $<$<BOOL:${COMPOSIA_WARNINGS_AS_ERRORS}>:/WX>)
+
+add_test(NAME layers COMMAND ${CMAKE_COMMAND} "-DGENERATOR=${CMAKE_GENERATOR}" "-DNINJA=${CMAKE_MAKE_PROGRAM}"
+    "-DBUILD=${CMAKE_BINARY_DIR}" "-DUI_OBJECTS=$<TARGET_OBJECTS:composia>"
+    "-DHEADER_OBJECTS=$<TARGET_OBJECTS:composia-header-check>" -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckLayers.cmake)
+set_tests_properties(layers PROPERTIES LABELS core)
 
 # The library with failure injection compiled in, for the application checks only.
 composia_add_library(composia-testing)

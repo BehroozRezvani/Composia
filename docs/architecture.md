@@ -20,6 +20,10 @@ without that target. Each public header compiles on its own. The build checks
 that value types, element declarations, commands and basic controls stay free of
 `windows.h`. The [layers test](../tests/CheckLayers.cmake) checks literal includes
 in the library sources and the dependency direction between these headers.
+On the Ninja presets it also checks the compiler's recorded dependencies for
+the UI sources and standalone UI headers against the controls directory. After a full build, run `ctest -R "^layers$" -V`
+from the build directory to see each standalone header's dependency count.
+Compare counts on the same toolchain, since they include system headers.
 
 ## From input to pixels
 
