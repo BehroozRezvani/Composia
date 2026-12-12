@@ -117,7 +117,8 @@ int showing(const testing::Options& options) {
         PopupWindow::Options settings;
         settings.activation = PopupWindow::Activation::keep_owner_focus;
         settings.background = 0x204060;
-        PopupWindow popup{owner, block(120, 80), L"Choices", settings};
+        auto choices = block(120, 80);
+        PopupWindow popup{owner, choices, L"Choices", settings};
         require(!popup.is_open() && !IsWindowVisible(popup.hwnd()), "A popup was shown when it was made");
         require(GetWindow(popup.hwnd(), GW_OWNER) == owner.hwnd(), "A popup was not owned by its owner's window");
         const auto style = GetWindowLongPtrW(popup.hwnd(), GWL_STYLE), extended = GetWindowLongPtrW(popup.hwnd(), GWL_EXSTYLE);
@@ -142,6 +143,16 @@ int showing(const testing::Options& options) {
         require(active == owner.hwnd() && GetActiveWindow() == owner.hwnd(), "A popup that keeps its owner's focus took the activation");
         const auto pixel = testing::surface_pixel(app, popup.composition_target().surface(), 5, 5);
         require(testing::matches(pixel, 0x204060), "The popup's background was not painted under its content");
+        auto other = block(120, 80);
+        {
+            ElementTree tree(other);
+            require(testing::throws<std::invalid_argument>([&] { popup.set_content(other); }) &&
+                choices->parent() == &popup.elements().root() && popup.is_open(),
+                "Rejecting an attached replacement emptied the popup");
+        }
+        popup.set_content(choices);
+        popup.set_content(other);
+        require(!choices->parent() && other->parent() == &popup.elements().root(), "The popup kept its old content");
         popup.set_background(0x406020);
         flush(popup);
         UpdateWindow(popup.hwnd());

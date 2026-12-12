@@ -240,6 +240,7 @@ bool popup_hooks_installed(bool sentMessages) noexcept { return PopupTracker::ge
 class PopupWindow::Surface final : public Element {
 public:
     explicit Surface(std::uint32_t color) : color_(color) {}
+    using Element::validate_child;
     void set_color(std::uint32_t color) {
         if (color == color_) { return; }
         color_ = color;
@@ -336,6 +337,9 @@ RECT PopupWindow::owner_area(POINT screen) const {
 }
 
 void PopupWindow::set_content(std::shared_ptr<Element> content) {
+    if (content && content->parent() == surface_) {
+        if (surface_->children().size() == 1) { return; }
+    } else if (content) { surface_->validate_child(content.get()); }
     while (!surface_->children().empty()) { surface_->remove(*surface_->children().back()); }
     if (content) { surface_->add(std::move(content)); }
 }
