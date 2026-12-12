@@ -49,6 +49,7 @@ struct Controls {
     std::unique_ptr<ElementWindow> window;
     unsigned calls{};
     explicit Controls(bool warp) : app(warp) {
+        testing::reset_keyboard();
         root->set_accessibility(
             {.name = L"Preferences", .automationId = L"preferences", .controlType = UIA_GroupControlTypeId});
         heading = std::make_shared<Row>(app, L"Sound level", UIA_TextControlTypeId, L"label");
@@ -333,7 +334,6 @@ void recycled_patterns(Controls& f) {
 }
 
 int inspect(const testing::Options& options) {
-    testing::reset_keyboard();
     Controls f(options.warp);
     const auto hwnd = f.window->hwnd();
     // The UI callback can finish after the inspector's wait times out.
