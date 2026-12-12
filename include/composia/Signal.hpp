@@ -14,19 +14,24 @@ namespace composia {
 class Connection {
 public:
     Connection() = default;
-    explicit Connection(std::shared_ptr<bool> active) : active_(std::move(active)) {}
+    explicit Connection(std::shared_ptr<bool> active)
+        : disconnect_([active = std::move(active)] noexcept { if (active) { *active = false; } }) {}
     ~Connection() { disconnect(); }
-    Connection(Connection&&) noexcept = default;
+    Connection(Connection&& other) noexcept { disconnect_.swap(other.disconnect_); }
     Connection& operator=(Connection&& other) noexcept {
-        if (this != &other) { disconnect(); active_ = std::move(other.active_); }
+        Connection previous(std::move(other));
+        disconnect_.swap(previous.disconnect_);
         return *this;
     }
     Connection(const Connection&) = delete;
     Connection& operator=(const Connection&) = delete;
-    void disconnect() noexcept { if (active_) { *active_ = false; active_.reset(); } }
+    void disconnect() noexcept {
+        if (auto release = std::exchange(disconnect_, nullptr)) { release(); }
+    }
 
 private:
-    std::shared_ptr<bool> active_;
+    template<class...> friend class Signal;
+    std::move_only_function<void() noexcept> disconnect_;
 };
 
 // A list of callbacks to notify. Connections and notifications belong to the owning UI thread.
@@ -35,15 +40,22 @@ class Signal {
 public:
     // Adds a callback that runs on every later emit for as long as the Connection lives.
     Connection connect(std::function<void(Args...)> callback) {
-        std::erase_if(slots_, [](const auto& slot) { return !*slot->active; });
-        auto active = std::make_shared<bool>(true);
-        slots_.push_back(std::make_shared<Slot>(Slot{active, std::move(callback)}));
-        return Connection{std::move(active)};
+        std::erase_if(slots_, [](const auto& slot) { return !slot->active; });
+        auto slot = std::make_shared<Slot>(std::move(callback));
+        Connection connection;
+        connection.disconnect_ = [weak = std::weak_ptr{slot}] noexcept {
+            if (const auto current = weak.lock()) {
+                current->active = false;
+                if (!current->calls) { current->callback = nullptr; }
+            }
+        };
+        slots_.push_back(std::move(slot));
+        return connection;
     }
 
     // True while any callback is connected.
     [[nodiscard]] bool connected() const noexcept {
-        return std::ranges::any_of(slots_, [](const auto& slot) { return *slot->active; });
+        return std::ranges::any_of(slots_, [](const auto& slot) { return slot->active; });
     }
     // Calls the callbacks connected when it starts, skipping any disconnected meanwhile; callbacks
     // connected during the call first run on the next one. Every callback runs even if one
@@ -52,16 +64,22 @@ public:
         const auto snapshot = slots_;
         std::exception_ptr firstError;
         for (const auto& slot : snapshot) {
-            if (*slot->active) {
-                try { slot->callback(args...); }
-                catch (...) { if (!firstError) { firstError = std::current_exception(); } }
-            }
+            if (!slot->active) { continue; }
+            ++slot->calls;
+            try { slot->callback(args...); }
+            catch (...) { if (!firstError) { firstError = std::current_exception(); } }
+            // A nested emission can disconnect the same callable while it is still executing.
+            if (--slot->calls == 0 && !slot->active) { slot->callback = nullptr; }
         }
         if (firstError) { std::rethrow_exception(firstError); }
     }
 
 private:
-    struct Slot { std::shared_ptr<bool> active; std::function<void(Args...)> callback; };
+    struct Slot {
+        std::function<void(Args...)> callback;
+        unsigned calls{};
+        bool active{true};
+    };
     std::vector<std::shared_ptr<Slot>> slots_;
 };
 

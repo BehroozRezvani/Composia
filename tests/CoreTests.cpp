@@ -80,6 +80,43 @@ int signals(const testing::Options&) {
     changing.emit();
     changing.emit();
     require(calls == std::vector{0, 1, 2}, "Replacing a callback during emission lost its state or lifetime");
+
+    Signal<> publisher;
+    auto payload = std::make_shared<int>(42);
+    std::weak_ptr<int> observedPayload = payload;
+    auto subscription = publisher.connect([payload] {});
+    payload.reset();
+    subscription.disconnect();
+    require(observedPayload.expired() && !publisher.connected(), "Disconnect retained an idle listener's captures");
+
+    payload = std::make_shared<int>(42);
+    observedPayload = payload;
+    Signal<bool> recursive;
+    Connection self;
+    self = recursive.connect([&, payload](bool nested) {
+        if (nested) {
+            recursive.emit(false);
+            require(!observedPayload.expired(), "Nested disconnect destroyed the outer callback's captures");
+        } else {
+            self.disconnect();
+            require(!recursive.connected() && !observedPayload.expired(), "Self-disconnect lost state or execution lifetime");
+        }
+    });
+    payload.reset();
+    recursive.emit(true);
+    require(observedPayload.expired(), "A self-disconnected callback survived its last invocation");
+
+    auto owner = std::make_unique<Signal<>>();
+    payload = std::make_shared<int>(42);
+    observedPayload = payload;
+    auto destroy = owner->connect([&, payload] {
+        owner.reset();
+        require(!observedPayload.expired(), "Destroying the signal destroyed its executing callback");
+    });
+    payload.reset();
+    owner->emit();
+    require(observedPayload.expired(), "A surviving connection kept a destroyed signal's captures alive");
+    destroy.disconnect();
     return 0;
 }
 
