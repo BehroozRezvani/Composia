@@ -73,8 +73,11 @@ on one dispatcher with a 100 ms timer. Add `--warp` to use the software device.
 python benchmarks/run.py out/build/release/benchmarks out/lifecycle.csv --lifecycle 1000 --interval 100
 ```
 
-Each window focuses an empty text box. Every hundredth window first simulates a
-device loss and verifies recovery. The edit timer covers dispatching a character
+Each window focuses an empty text box. By default every hundredth window first
+simulates a device loss and verifies recovery. Use `--recover-every 0` for a
+control run with the same workload and no simulated loss. The driver column
+reports the active DXGI adapter type, including any fallback to software.
+The edit timer covers dispatching a character
 through WM_CHAR, painting the changed text and committing the composition update.
 It excludes window creation, recovery and presentation. The benchmark rejects
 missed edits and incomplete runs. After each window is destroyed it records

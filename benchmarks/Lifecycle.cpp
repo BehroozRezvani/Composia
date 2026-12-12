@@ -2,6 +2,8 @@
 #include <composia/TextBox.hpp>
 #include <psapi.h>
 #include <chrono>
+#include <climits>
+#include <cwchar>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -11,6 +13,14 @@ using namespace composia;
 using Clock = std::chrono::steady_clock;
 
 namespace {
+const char* driver(const GraphicsDevice& graphics) {
+    wil::com_ptr<IDXGIAdapter> adapter;
+    THROW_IF_FAILED(graphics.d3d_device().query<IDXGIDevice>()->GetAdapter(adapter.put()));
+    DXGI_ADAPTER_DESC1 desc{};
+    THROW_IF_FAILED(adapter.query<IDXGIAdapter1>()->GetDesc1(&desc));
+    return desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE ? "software" : "hardware";
+}
+
 // The clock stops after a paint of the new text and a composition commit. Windows
 // may present the frame later. The caller runs us on a private desktop.
 double edit(Application& app, bool recover) {
@@ -41,20 +51,29 @@ double edit(Application& app, bool recover) {
 }
 
 int wmain(int argc, wchar_t** argv) try {
-    if (argc != 4 && !(argc == 5 && std::wstring_view{argv[4]} == L"--warp")) { return 2; }
-    const int count = std::stoi(argv[2]), interval = std::stoi(argv[3]);
-    if (count < 1 || interval < 1) { return 2; }
+    const bool warp = argc > 1 && std::wstring_view{argv[argc - 1]} == L"--warp";
+    const auto args = argc - int(warp);
+    if (args != 4 && args != 5) { return 2; }
+    const auto number = [](const wchar_t* text) {
+        wchar_t* end{};
+        const auto value = std::wcstoll(text, &end, 10);
+        return end != text && !*end && value >= 0 && value <= INT_MAX ? static_cast<int>(value) : -1;
+    };
+    const int count = number(argv[2]), interval = number(argv[3]);
+    const int recoverEvery = args == 5 ? number(argv[4]) : 100;
+    if (count < 1 || interval < 1 || recoverEvery < 0) { return 2; }
     std::ofstream output;
     output.exceptions(std::ios::failbit | std::ios::badbit);
     output.open(argv[1]);
-    output << "windows,elapsed_ms,generation,edit_us,handles,gdi,user,private_bytes\n";
-    Application app{argc == 5};
+    output << "windows,elapsed_ms,generation,edit_us,handles,gdi,user,private_bytes,driver\n";
+    Application app{warp};
     {
         Window host{app, L"Dispatcher", 100, 100};
         int completed{};
         const auto start = Clock::now();
         Timer tick{app, [&] {
-            const auto elapsed = edit(app, ++completed % 100 == 0);
+            ++completed;
+            const auto elapsed = edit(app, recoverEvery && completed % recoverEvery == 0);
             const auto process = GetCurrentProcess();
             DWORD handles{};
             PROCESS_MEMORY_COUNTERS_EX memory{};
@@ -64,7 +83,7 @@ int wmain(int argc, wchar_t** argv) try {
             output << completed << ',' << std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count()
                    << ',' << app.graphics().generation() << ',' << elapsed << ',' << handles << ','
                    << GetGuiResources(process, GR_GDIOBJECTS) << ',' << GetGuiResources(process, GR_USEROBJECTS)
-                   << ',' << memory.PrivateUsage << std::endl;
+                   << ',' << memory.PrivateUsage << ',' << driver(app.graphics()) << std::endl;
             if (completed == count) { tick.stop(); PostQuitMessage(0); }
         }};
         tick.start(std::chrono::milliseconds{interval}, true);
