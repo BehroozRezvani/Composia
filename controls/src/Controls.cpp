@@ -1,4 +1,7 @@
-#include <composia/Controls.hpp>
+#include <composia/Control.hpp>
+#include <composia/ElementAccessibility.hpp>
+#include <composia/ElementWindow.hpp>
+#include <composia/TextBox.hpp>
 #include <composia/ScopedSurfaceDraw.hpp>
 #include <algorithm>
 #include <cmath>
