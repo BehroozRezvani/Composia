@@ -1,6 +1,7 @@
 #pragma once
 
 #include <composia/ElementWindow.hpp>
+#include <composia/Lifetime.hpp>
 #include <composia/Signal.hpp>
 #include <cstdint>
 #include <functional>
@@ -111,7 +112,7 @@ private:
     HWND owner_{};
     Options options_;
     Surface* surface_{};
-    std::shared_ptr<bool> alive_{std::make_shared<bool>(true)};
+    Lifetime lifetime_;
     std::uint64_t presentation_{};
     std::optional<CloseReason> pending_;
     std::optional<RECT> anchor_;      // On the screen, while shown below it.

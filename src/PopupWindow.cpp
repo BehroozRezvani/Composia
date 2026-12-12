@@ -310,7 +310,7 @@ PopupWindow::PopupWindow(Window& owner, std::shared_ptr<Surface> root, std::wstr
 }
 
 PopupWindow::~PopupWindow() {
-    *alive_ = false;
+    lifetime_.end();
     // The owner may be going too, so nothing is handed back to it here; but destroying the window
     // while it has the keyboard makes Windows activate the owner. Close a popup before its owner
     // goes.
@@ -380,25 +380,25 @@ void PopupWindow::place(RECT bounds) {
     const auto handle = require_hwnd();
     if (!IsWindow(owner_)) { THROW_WIN32(ERROR_INVALID_WINDOW_HANDLE); }
     const bool take = takes_focus();
-    const auto alive = alive_;
+    const auto alive = lifetime_.watch();
     open_ = true;
     pending_.reset();
     const auto showing = ++presentation_;
     GetWindowRect(owner_, &ownerRect_);
     PopupTracker::get().opened(*this);
     // Activating the popup runs the owner's code, which may close it or show it again.
-    const auto superseded = [&] { return !*alive || presentation_ != showing || !open_; };
+    const auto superseded = [&] { return !alive() || presentation_ != showing || !open_; };
     // Hidden from view until its first frame is composed, so no stale or empty frame shows.
     const bool appearing = !IsWindowVisible(handle);
     const auto cloak = [handle](BOOL on) noexcept { (void)DwmSetWindowAttribute(handle, DWMWA_CLOAK, &on, sizeof(on)); };
     if (appearing) { cloak(TRUE); }
     const auto uncloak = wil::scope_exit([&] {
-        if (appearing && *alive && hwnd()) { cloak(FALSE); }
+        if (appearing && alive() && hwnd()) { cloak(FALSE); }
     });
     {
         // Moving onto a monitor with another scale must keep the size worked out for it.
         placing_ = true;
-        const auto placed = wil::scope_exit([this] { placing_ = false; });
+        const auto placed = wil::scope_exit(lifetime_.guard([this] { placing_ = false; }));
         THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(handle, take ? HWND_TOP : HWND_TOPMOST, bounds.left, bounds.top,
             bounds.right - bounds.left, bounds.bottom - bounds.top, SWP_SHOWWINDOW | (take ? 0 : SWP_NOACTIVATE)));
     }
@@ -425,11 +425,9 @@ void PopupWindow::close() { finish_close(CloseReason::requested); }
 
 void PopupWindow::finish_close(CloseReason reason) noexcept {
     if (!open_ || closing_) { return; }
-    const auto alive = alive_;
+    const auto alive = lifetime_.watch();
     closing_ = true;
-    const auto done = wil::scope_exit([&] {
-        if (*alive) { closing_ = false; }
-    });
+    const auto done = wil::scope_exit(lifetime_.guard([this] { closing_ = false; }));
     // The popups this one owns go first: hiding a window does not hide the windows it owns.
     auto& tracker = PopupTracker::get();
     const auto open = tracker.open;
@@ -437,7 +435,7 @@ void PopupWindow::finish_close(CloseReason reason) noexcept {
         auto* popup = *it;
         if (popup == this || std::ranges::find(tracker.open, popup) == tracker.open.end() || !popup->hwnd()) { continue; }
         if (contains(popup->hwnd())) { popup->finish_close(CloseReason::owner_changed); }
-        if (!*alive) { return; }
+        if (!alive()) { return; }
     }
     open_ = false;
     pending_.reset();
@@ -447,22 +445,26 @@ void PopupWindow::finish_close(CloseReason reason) noexcept {
     try {
         if (!destroyed) {
             raise_menu_event(false);
+            if (!alive()) { return; }
+        }
+        // A UI Automation notification can reenter. Hide only the presentation being closed.
+        if (!destroyed && presentation_ == showing && hwnd()) {
             const bool take = takes_focus();
             // Give the keyboard back to the window the popup came from, unless the user went
             // elsewhere: then the popup is no longer this thread's active window.
             const auto receiver = focus_owner();
             const bool giveBack = take && GetActiveWindow() == hwnd() && receiver && IsWindowEnabled(receiver);
             ShowWindow(hwnd(), SW_HIDE);
-            if (!*alive) { return; }
+            if (!alive()) { return; }
             // Hiding the popup ran the owner's code, which may have shown it again.
             if (presentation_ == showing) {
                 if (giveBack && GetActiveWindow() != receiver) {
                     SetForegroundWindow(receiver);
                     // Without the foreground, as on a desktop that is not shown, activate it in
                     // this thread at least, so it takes its focus back.
-                    if (*alive && GetActiveWindow() != receiver) { SetActiveWindow(receiver); }
+                    if (alive() && GetActiveWindow() != receiver) { SetActiveWindow(receiver); }
                 }
-                if (!*alive) { return; }
+                if (!alive()) { return; }
                 if (take && presentation_ == showing) {
                     // Still active while the window that has the keyboard is its own or one of its popups.
                     const auto active = GetActiveWindow();
@@ -471,12 +473,12 @@ void PopupWindow::finish_close(CloseReason reason) noexcept {
                     const bool frameActive = active && (active == frame || active == owner_ || (activePopup && activePopup->frame_owner() == frame));
                     if (frame) { SendMessageW(frame, WM_NCACTIVATE, frameActive, 0); }
                 }
-                if (!*alive) { return; }
+                if (!alive()) { return; }
             }
         }
         closed_.emit(reason);
     } catch (...) {
-        if (*alive) { application().report_error(std::current_exception()); }
+        if (alive()) { application().report_error(std::current_exception()); }
     }
 }
 
@@ -488,10 +490,10 @@ void PopupWindow::close_later(CloseReason reason) noexcept {
     }
     pending_ = reason;
     try {
-        application().post([this, alive = alive_, presentation = presentation_] {
-            if (!*alive || presentation != presentation_ || !pending_) { return; }
+        application().post(lifetime_.guard([this, presentation = presentation_] {
+            if (presentation != presentation_ || !pending_) { return; }
             finish_close(*pending_);
-        });
+        }));
     } catch (...) { pending_.reset(); }
 }
 
@@ -543,9 +545,9 @@ std::optional<LRESULT> PopupWindow::on_message(UINT message, WPARAM wparam, LPAR
         break;
     case WM_CANCELMODE: {
         // A focused text box takes the message first, for its own capture.
-        const auto alive = alive_;
+        const auto alive = lifetime_.watch();
         auto result = ElementWindow::on_message(message, wparam, lparam);
-        if (*alive) { finish_close(CloseReason::escape); }
+        if (alive()) { finish_close(CloseReason::escape); }
         return result ? result : std::optional<LRESULT>{0};
     }
     case WM_CLOSE:
@@ -577,9 +579,9 @@ std::optional<LRESULT> PopupWindow::on_message(UINT message, WPARAM wparam, LPAR
     case WM_DESTROY:
         // The owner is being destroyed, or someone destroyed the window: nothing to hand back.
         if (open_) {
-            const auto alive = alive_;
+            const auto alive = lifetime_.watch();
             finish_close(CloseReason::destroyed);
-            if (!*alive) { return 0; }
+            if (!alive()) { return 0; }
         }
         break;
     default: break;

@@ -1,4 +1,5 @@
 #include <composia/Layout.hpp>
+#include <composia/Lifetime.hpp>
 #include <composia/Signal.hpp>
 #include <composia/TextLayout.hpp>
 #include "support/TestSupport.hpp"
@@ -117,6 +118,26 @@ int signals(const testing::Options&) {
     owner->emit();
     require(observedPayload.expired(), "A surviving connection kept a destroyed signal's captures alive");
     destroy.disconnect();
+
+    auto lifetime = std::make_unique<Lifetime>();
+    const auto alive = lifetime->watch();
+    int total{};
+    auto guarded = lifetime->guard([&, increment = std::make_unique<int>(2)](std::unique_ptr<int> value) {
+        total += *value + *increment;
+    });
+    auto movedGuard = std::move(guarded);
+    movedGuard(std::make_unique<int>(3));
+    require(alive() && total == 5, "A guarded callback lost a move-only capture or argument");
+    lifetime.reset();
+    movedGuard(std::make_unique<int>(4));
+    require(!alive() && total == 5, "A callback ran after its owner was gone");
+
+    Lifetime window;
+    auto onClose = window.guard([&] { window.end(); ++total; });
+    onClose();
+    onClose();
+    window.guard([&] { ++total; })();
+    require(total == 6, "Ending a lifetime did not cancel both existing and later callbacks");
     return 0;
 }
 
