@@ -160,6 +160,8 @@ endif()
 
 # Optional appearance-independent controls.
 if(COMPOSIA_BUILD_CONTROLS)
+    composia_test_target(composia-stress-tests StressTests.cpp Composia::Controls)
+    composia_add_scenarios(composia-stress-tests stress CORE TIMEOUT 120 SCENARIOS lifetime)
     composia_test_target(composia-controls-tests ControlsTests.cpp Composia::Controls)
     composia_add_scenarios(composia-controls-tests controls CORE SCENARIOS behaviour virtualization multiselect popup choices scrolled separators positions checks stays-open roles style scrollbar context heights current tree replace content disclosure)
     composia_test_target(composia-control-window-tests ControlWindowTests.cpp Composia::Controls)
