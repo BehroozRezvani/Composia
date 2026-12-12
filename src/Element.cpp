@@ -94,6 +94,7 @@ void Element::remove(Element& child) {
     check_mutation();
     if (child.parent_ != this) { throw std::invalid_argument("Element is not a direct child"); }
     if (child.detaching_) { return; }
+    const auto keepParent = tree_ ? tree_->reference(this) : nullptr;
     const auto keepChild = children_[child.siblingIndex_];
     child.detaching_ = true;
     const auto reset = wil::scope_exit([&] { child.detaching_ = false; });
@@ -103,10 +104,10 @@ void Element::remove(Element& child) {
             if (p == &child) { tree_->focus(nullptr); break; }
         }
     }
-    const auto index = child.siblingIndex_;
-    if (tree_ && child.hover_) { tree_->update_hover(this); }
+    if (tree_ && child.hover_) { tree_->leave_hover(this); }
     child.attach(nullptr);
     child.parent_ = nullptr;
+    const auto index = child.siblingIndex_; // A leave handler may have edited earlier siblings.
     children_.erase(children_.begin() + index);
     for (auto i = index; i < children_.size(); ++i) { children_[i]->siblingIndex_ = i; }
     orderDirty_ = true;
@@ -323,7 +324,7 @@ std::span<Element* const> Element::visible_children(Rect local, bool point) {
 Element* Element::hit(Point local) {
     if (claims_pointer(local)) { return this; }
     for (auto* child : visible_children({local.x, local.y, 0, 0}, true) | std::views::reverse) {
-        if (child->hostsVisual_) { continue; }   // Hosted visuals let the pointer through.
+        if (child->hostsVisual_ || child->detaching_) { continue; }
         const auto box = child->bounds_;
         if (child->local_clip().contains(local.x - box.x, local.y - box.y)) { return child->hit({local.x - box.x, local.y - box.y}); }
     }

@@ -12,6 +12,8 @@ class Probe : public Element {
 public:
     using Element::Element;
     std::function<bool(const PointerEvent&)> pointer;
+    std::function<void(bool)> hoverChanged;
+    void on_hover_changed(bool value) override { if (hoverChanged) { hoverChanged(value); } }
     std::function<bool(const KeyEvent&)> key;
     std::function<bool(const ContextMenuEvent&)> menu;
     mutable unsigned measures{};
@@ -456,6 +458,79 @@ int hover(const testing::Options&) {
     root->remove(*replacement);
     tree.update_layout();
     require(!second->hovered() && !root->hovered(), "Hover came back after the pointer left");
+
+    second->hoverChanged = [&](bool inside) { if (!inside) { root->remove(*second); } };
+    tree.pointer({Kind::move, {10, 10}});
+    tree.pointer_leave();
+    tree.update_layout();
+    require(!second->parent() && !second->hovered() && !root->hovered(),
+        "A child removing itself on leave stranded its parent's hover");
+
+    // The tree is the only owner. Both enter and the matching leave must finish before destruction.
+    std::weak_ptr<Probe> removed;
+    std::vector<bool> changes;
+    bool delivered{};
+    auto transient = leaf(100, 40);
+    removed = transient;
+    transient->hoverChanged = [&](bool inside) {
+        changes.push_back(inside);
+        if (inside) { root->remove(*root->children().front()); }
+        require(!removed.expired(), "Self-removal destroyed an active hover callback");
+    };
+    transient->pointer = [&](const auto&) { delivered = true; return true; };
+    root->add(std::move(transient));
+    tree.pointer({Kind::down, {10, 10}, PointerEvent::Button::left});
+    require(removed.expired() && changes == std::vector<bool>{true, false} && !delivered && root->hovered(),
+        "A self-removing hit survived enter or received a stale press");
+
+    root->add(first);
+    auto destination = leaf(100, 40);
+    removed = destination;
+    destination->pointer = [&](const auto&) { delivered = true; return true; };
+    root->add(std::move(destination));
+    first->hoverChanged = [&](bool inside) { if (!inside) { root->remove(*root->children().back()); } };
+    tree.pointer({Kind::move, {10, 10}});
+    tree.pointer({Kind::move, {10, 50}});
+    require(removed.expired() && !delivered && !first->hovered() && root->hovered(),
+        "A leave handler removed the next hit but it still received input");
+
+    first->hoverChanged = [&](bool inside) { if (inside) { tree.pointer_leave(); } };
+    tree.pointer({Kind::move, {10, 10}});
+    require(!first->hovered() && !root->hovered(), "An interrupted enter overrode a nested leave");
+
+    first->hoverChanged = {};
+    root->add(second);
+    second->hoverChanged = [&](bool inside) {
+        if (!inside) {
+            root->remove(*first);
+            tree.pointer({Kind::move, {10, 10}});
+        }
+    };
+    tree.pointer({Kind::move, {10, 50}});
+    root->remove(*second);
+    require(root->children().empty() && !second->hovered() && root->hovered(),
+        "Nested input re-entered a detaching child or sibling removal invalidated its index");
+
+    auto candidate = leaf(100, 40);
+    candidate->set_focusable(true);
+    candidate->hoverChanged = [&](bool inside) { if (inside) { root->remove(*root->children().front()); } };
+    removed = candidate;
+    root->add(std::move(candidate));
+    require(!tree.focus(root->children().front().get()) && !tree.focused() && removed.expired(),
+        "A focus candidate removed by a layout hover callback survived or gained focus");
+
+    tree.pointer_leave();
+    auto refreshOnEntry = [&](bool inside) {
+        if (inside) {
+            root->invalidate_measure();
+            tree.update_layout();
+        }
+    };
+    root->hoverChanged = first->hoverChanged = refreshOnEntry;
+    first->pointer = [](const auto& event) { return event.kind == Kind::down; };
+    root->add(first);
+    require(tree.pointer({Kind::down, {10, 10}, PointerEvent::Button::left}) && first->hovered(),
+        "A layout refresh during parent or child enter swallowed the initial press");
 
     // Scrolling moves the next element under a still pointer.
     auto scroll = std::make_shared<Probe>(ElementLayout{ElementLayout::Kind::scroll, Axis::vertical, 0, 1, 100.f});

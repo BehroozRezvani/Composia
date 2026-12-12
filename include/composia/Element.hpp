@@ -114,6 +114,7 @@ protected:
     bool capture_pointer();
     void release_pointer() noexcept;
     virtual void on_capture_lost() noexcept {}
+    // Hover enters from the root and leaves from the deepest hit. Either hook may remove elements.
     virtual void on_hover_changed(bool) {}
     // Opt in to a callback after arrangement, when child membership may safely change. An
     // ElementWindow runs layout before it opens its surface for a paint or a snapshot, so the
@@ -242,7 +243,8 @@ private:
     struct Recipient { std::shared_ptr<Element> element; layout::Point origin; };
     template<class Handler> bool bubble(Element&, Handler&&);
     void schedule();
-    void update_hover(Element*);
+    bool update_hover(Element*);
+    void leave_hover(Element* ancestor);
     void release_capture() noexcept;
     void damage(layout::Rect);
     std::shared_ptr<Element> root_;
@@ -250,6 +252,7 @@ private:
     std::vector<Recipient> route_;
     Element* focused_{};
     Element* hovered_{};
+    std::size_t hoverRevision_{};
     bool pressFocus_{true};   // A left press focuses the focusable element under it.
     Element* captured_{};
     std::optional<layout::Point> pointerAt_;   // Where the pointer rests over the viewport, if it does.

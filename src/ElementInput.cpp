@@ -12,7 +12,7 @@ bool ElementTree::bubble(Element& target, Handler&& handle) {
     auto path = std::move(route_);
     const auto recycle = wil::scope_exit([&] { path.clear(); route_.swap(path); });
     for (auto* p = &target; p; p = p->parent_) {
-        path.push_back({p->parent_ ? p->parent_->children_[p->siblingIndex_] : root_, {}});
+        path.push_back({reference(p), {}});
     }
     layout::Point origin{};
     for (auto it = path.rbegin(); it != path.rend(); ++it) {
@@ -44,10 +44,14 @@ bool ElementTree::press_keeps_focus(layout::Point position) {
 }
 
 bool ElementTree::pointer(PointerEvent event) {
-    pointerAt_ = event.position;
+    // Layout can refresh hover itself. Resolve this event's hit just once, after layout.
+    const auto revision = hoverRevision_;
+    pointerAt_.reset();
     auto* hit = hit_test(event.position);
-    update_hover(hit);
-    auto* target = captured_ && event.kind != PointerEvent::Kind::wheel ? captured_ : hit;
+    if (revision != hoverRevision_) { return false; }
+    pointerAt_ = event.position;
+    const bool stillHit = update_hover(hit);
+    auto* target = captured_ && event.kind != PointerEvent::Kind::wheel ? captured_ : (stillHit ? hovered_ : nullptr);
     if (!target || !target->enabled()) { return false; }
     if (event.kind == PointerEvent::Kind::down && event.button == PointerEvent::Button::left && pressFocus_) {
         const auto keepTarget = reference(target);
@@ -82,19 +86,39 @@ bool ElementTree::pointer(PointerEvent event) {
 
 bool Element::hovered() const noexcept { return hover_; }
 
-void ElementTree::update_hover(Element* next) {
-    if (hovered_ == next) { return; }
-    auto* previous = std::exchange(hovered_, next);
+void ElementTree::leave_hover(Element* ancestor) {
+    const auto revision = hoverRevision_;
+    while (revision == hoverRevision_ && hovered_ != ancestor && (!ancestor || ancestor->hover_)) {
+        const auto previous = reference(hovered_);
+        hovered_ = previous->parent_;
+        previous->hover_ = false;
+        previous->on_hover_changed(false);
+    }
+}
+
+bool ElementTree::update_hover(Element* next) {
+    const auto revision = ++hoverRevision_;
+    if (hovered_ == next) { return true; }
+    // Pin the incoming path before any leave handler can detach it. Publish one edge at
+    // a time so removal and nested input always see a complete chain of hovered ancestors.
+    auto path = std::move(route_);
+    const auto recycle = wil::scope_exit([&] { path.clear(); route_.swap(path); });
     auto* common = next;
-    while (common && !common->hover_) { common = common->parent_; }
-    for (auto* p = previous; p != common; p = p->parent_) {
-        p->hover_ = false;
-        p->on_hover_changed(false);
+    while (common && !common->hover_) {
+        path.push_back({reference(common), {}});
+        common = common->parent_;
     }
-    for (auto* p = next; p != common; p = p->parent_) {
-        p->hover_ = true;
-        p->on_hover_changed(true);
+    const auto keepCommon = reference(common);
+    leave_hover(common);
+    for (auto it = path.rbegin(); it != path.rend(); ++it) {
+        auto& element = *it->element;
+        if (revision != hoverRevision_ || element.tree_ != this || element.parent_ != hovered_) { break; }
+        hovered_ = &element;
+        element.hover_ = true;
+        element.on_hover_changed(true);
     }
+    // A layout refresh from an enter handler may already have reached the intended hit.
+    return hovered_ == next;
 }
 void ElementTree::pointer_leave() {
     pointerAt_.reset();
@@ -158,24 +182,25 @@ bool ElementTree::text_input(std::wstring_view text) {
 
 bool ElementTree::focus(Element* element) {
     root_->check_mutation();
+    if (element && element->tree_ != this) { return false; }
+    const auto next = reference(element);
     // Moved from a layout hook, the focus would reveal bounds still settling: it moves after.
     if (updatingLayout_ && element) {
-        pendingFocus_ = reference(element);
+        pendingFocus_ = next;
         return true;
     }
     if (element) {
+        update_layout(); // A hover callback may remove or disable the prospective focus.
         if (element->tree_ != this || !element->focusable_ || !element->enabled() ||
             (window_ && !window_->enabled())) { return false; }
         for (auto* p = element; p; p = p->parent_) {
             if (p->detaching_) { return false; }
         }
-        update_layout();
         if (!element->reveal(false)) { return false; }
         element->reveal(true);
     }
     if (focused_ == element) { return true; }
     const auto previous = reference(focused_);
-    const auto next = reference(element);
     focused_ = element;
     if (previous) { previous->invalidate(); previous->on_focus_changed(false); }
     if (next && focused_ == element) { next->invalidate(); next->on_focus_changed(true); }
@@ -213,7 +238,9 @@ Element* Element::adjacent(bool backwards) noexcept {
 Element* ElementTree::next_focus(bool backwards, bool wrap) { return next_focus_from(focused_, backwards, wrap); }
 
 Element* ElementTree::next_focus_from(Element* from, bool backwards, bool wrap) {
+    const auto keepFrom = reference(from);
     update_layout();
+    if (from && from->tree_ != this) { return nullptr; }
     const auto first = [&] { return backwards ? root_->last_descendant() : root_.get(); };
     auto* candidate = from ? from->adjacent(backwards) : first();
     for (;;) {
