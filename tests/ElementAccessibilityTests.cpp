@@ -108,10 +108,11 @@ struct Controls {
 };
 using Node = wil::com_ptr<IUIAutomationElement>;
 struct PropertyChanges : winrt::implements<PropertyChanges, IUIAutomationPropertyChangedEventHandler> {
-    wil::unique_event rangeChanged, editorRenamed;
+    wil::unique_event rangeChanged, editorRenamed, statusChanged;
     PropertyChanges() {
         rangeChanged.create();
         editorRenamed.create();
+        statusChanged.create();
     }
     HRESULT STDMETHODCALLTYPE HandlePropertyChangedEvent(IUIAutomationElement*, PROPERTYID id,
                                                          VARIANT value) noexcept override {
@@ -120,6 +121,9 @@ struct PropertyChanges : winrt::implements<PropertyChanges, IUIAutomationPropert
         } else if (id == UIA_NamePropertyId && value.vt == VT_BSTR && value.bstrVal &&
                    std::wstring_view(value.bstrVal) == L"Listening notes") {
             SetEvent(editorRenamed.get());
+        } else if (id == UIA_ItemStatusPropertyId && value.vt == VT_BSTR && value.bstrVal &&
+                   std::wstring_view(value.bstrVal) == L"Applied") {
+            SetEvent(statusChanged.get());
         }
         return S_OK;
     }
@@ -519,9 +523,9 @@ int inspect(const testing::Options& options) {
             same(client.get(), target.get(), slider.get(), "Controller relation");
             auto range = pattern<IUIAutomationRangeValuePattern>(slider.get(), UIA_RangeValuePatternId);
             auto listener = winrt::make_self<PropertyChanges>();
-            PROPERTYID properties[] = {UIA_RangeValueValuePropertyId, UIA_NamePropertyId};
+            PROPERTYID properties[] = {UIA_RangeValueValuePropertyId, UIA_NamePropertyId, UIA_ItemStatusPropertyId};
             THROW_IF_FAILED(client->AddPropertyChangedEventHandlerNativeArray(
-                group.get(), TreeScope_Subtree, nullptr, listener.get(), properties, 2));
+                group.get(), TreeScope_Subtree, nullptr, listener.get(), properties, static_cast<int>(std::size(properties))));
             auto unsubscribe =
                 wil::scope_exit([&] { client->RemovePropertyChangedEventHandler(group.get(), listener.get()); });
             SendMessageW(hwnd, WM_KEYDOWN, VK_RIGHT, 1);
@@ -615,6 +619,12 @@ int inspect(const testing::Options& options) {
                     f.wrapper->set_enabled(false);
                     f.rows->remove(*f.last);
                     f.editor->set_accessibility({.name = L"Listening notes"});
+                    auto applied = *f.button->accessibility();
+                    applied.itemStatus = L"Applied";
+                    applied.helpText = L"Settings saved";
+                    applied.acceleratorKey.clear();
+                    applied.describedBy = {f.heading};
+                    f.button->set_accessibility(std::move(applied));
                 } catch (...) { geometryError = std::current_exception(); }
             }),
                     "Mutation scheduling");
@@ -624,6 +634,16 @@ int inspect(const testing::Options& options) {
             }
             require(WaitForSingleObject(listener->editorRenamed.get(), 5000) == WAIT_OBJECT_0,
                     "Missing name change on the native text fragment");
+            require(WaitForSingleObject(listener->statusChanged.get(), 5000) == WAIT_OBJECT_0,
+                    "The Apply button did not publish its status");
+            THROW_IF_FAILED(button->get_CurrentHelpText(help.put()));
+            THROW_IF_FAILED(button->get_CurrentAcceleratorKey(accelerator.put()));
+            require(help && std::wstring_view(help.get()) == L"Settings saved" && !SysStringLen(accelerator.get()),
+                    "A retained button exposed stale instructions");
+            THROW_IF_FAILED(button->get_CurrentDescribedBy(targets.put()));
+            require(!!targets, "Missing description relation");
+            THROW_IF_FAILED(targets->GetElement(0, target.put()));
+            same(client.get(), target.get(), label.get(), "Updated description relation");
             BOOL enabled{};
             THROW_IF_FAILED(slider->get_CurrentIsEnabled(&enabled));
             require(!enabled && FAILED(range->SetValue(50)), "Disabled ancestor accepted an action");
