@@ -1,4 +1,5 @@
 #include <composia/Controls.hpp>
+#include "ListHeights.hpp"
 #include <composia/Application.hpp>
 #include <winrt/Windows.UI.Composition.Interactions.h>
 #include <composia/ElementWindow.hpp>
@@ -248,26 +249,17 @@ void List::assign(Items items, std::vector<std::size_t> selected, Index current,
         if (isSeparator(row) || (items.selectable && !items.selectable(row))) { throw std::invalid_argument("The row cannot be selected"); }
     }
     if ((current && isSeparator(*current)) || (anchor && isSeparator(*anchor))) { throw std::invalid_argument("A separator cannot take the keyboard"); }
-    std::vector<double> tops;
-    float shortest = rowHeight_;
+    std::unique_ptr<Heights> heights;
     double extent = double(items.count) * rowHeight_;
-    if (items.height || !separators.empty()) {
-        tops.reserve(items.count + 1);
-        extent = 0;
+    if (items.count && (items.height || !separators.empty())) {
+        std::vector<float> rows;
+        rows.reserve(items.count);
         for (std::size_t i = 0; i < items.count; ++i) {
-            const float height = items.height ? items.height(i) : isSeparator(i) ? separatorHeight : rowHeight_;
-            if (!std::isfinite(height) || height <= 0) { throw std::invalid_argument("Expected a positive row height"); }
-            tops.push_back(extent);
-            extent += height;
-            shortest = i ? std::min(shortest, height) : height;
+            rows.push_back(items.height ? Heights::checked(items.height(i)) : isSeparator(i) ? separatorHeight : rowHeight_);
         }
-        tops.push_back(extent);
-    }
-    // Positions are single-precision DIPs. Reject an extent at which adjacent rows coincide.
-    if (extent > std::numeric_limits<float>::max() ||
-        static_cast<float>(extent) - std::nextafter(static_cast<float>(extent), 0.f) > shortest) {
-        throw std::length_error("List exceeds the drawing coordinate range");
-    }
+        heights = std::make_unique<Heights>(std::move(rows));
+        extent = heights->top(items.count);
+    } else { Heights::validate_extent(extent, rowHeight_); }
     animation_.reset();
     while (!rows_->children().empty()) {
         auto row = rows_->children().back();
@@ -281,7 +273,7 @@ void List::assign(Items items, std::vector<std::size_t> selected, Index current,
     items_ = std::move(items);
     static std::atomic<std::uint64_t> nextGeneration{};
     generation_ = ++nextGeneration;
-    tops_ = std::move(tops);
+    heights_ = std::move(heights);
     separators_ = std::move(separators);
     peerGroups_.clear();
     peerGroup_.clear();
@@ -311,7 +303,7 @@ void List::set_separator_renderer(SeparatorRenderer renderer) { separatorRendere
 std::size_t List::realized_count() const noexcept { return rows_->children().size(); }
 
 double List::natural_top(std::size_t index) const noexcept {
-    return tops_.empty() ? double(index) * rowHeight_ : tops_[index];
+    return heights_ ? heights_->top(index) : double(index) * rowHeight_;
 }
 double List::top(std::size_t index) const noexcept {
     const auto full = natural_top(index);
@@ -319,19 +311,19 @@ double List::top(std::size_t index) const noexcept {
     return full - std::clamp(full - (animation_->top + animation_->revealed), 0.0, animation_->height - animation_->revealed);
 }
 float List::row_height(std::size_t index) const noexcept {
-    return tops_.empty() ? rowHeight_ : static_cast<float>(tops_[index + 1] - tops_[index]);
+    return heights_ ? heights_->height(index) : rowHeight_;
 }
 std::size_t List::rows_before(double y) const noexcept {
     if (y <= 0) { return 0; }
     if (animation_ && y > animation_->top + animation_->revealed) { y += animation_->height - animation_->revealed; }
-    if (tops_.empty()) { return static_cast<std::size_t>(std::min(double(items_.count), std::ceil(y / rowHeight_))); }
-    return static_cast<std::size_t>(std::lower_bound(tops_.begin(), tops_.end() - 1, y) - tops_.begin());
+    if (heights_) { return heights_->index(y, true); }
+    return static_cast<std::size_t>(std::min(double(items_.count), std::ceil(y / rowHeight_)));
 }
 List::Index List::row_at(double y) const noexcept {
     if (y < 0 || y >= top(items_.count)) { return std::nullopt; }
     if (animation_ && y >= animation_->top + animation_->revealed) { y += animation_->height - animation_->revealed; }
-    if (tops_.empty()) { return std::min(items_.count - 1, static_cast<std::size_t>(y / rowHeight_)); }
-    return static_cast<std::size_t>(std::upper_bound(tops_.begin(), tops_.end() - 1, y) - tops_.begin()) - 1;
+    if (heights_) { return heights_->index(y); }
+    return std::min(items_.count - 1, static_cast<std::size_t>(y / rowHeight_));
 }
 
 std::pair<int, int> List::place_in_set(std::size_t index) const {
@@ -642,6 +634,43 @@ void List::refresh(std::size_t index) {
         row.invalidate();
         return;
     }
+}
+bool List::refresh_heights(RowRange range) {
+    if (range.first > range.end || range.end > items_.count) { throw std::out_of_range("Invalid list range"); }
+    if (!items_.height || range.first == range.end) { return false; }
+    // A model callback can replace the list or its items. Keep the reader alive through
+    // each call and discard this batch if it no longer describes the same rows.
+    const auto alive = alive_;
+    const auto generation = generation_;
+    const auto read = items_.height;
+    std::vector<float> next;
+    for (auto i = range.first; i < range.end; ++i) {
+        const float height = read(i);
+        if (!*alive || generation != generation_) { return false; }
+        Heights::checked(height);
+        if (next.empty()) {
+            if (height == row_height(i)) { continue; }
+            range.first = i;
+            next.reserve(range.end - i);
+        }
+        next.push_back(height);
+    }
+    if (next.empty()) { return false; }
+    const auto first = row_at(scroll_offset());
+    const double inset = first ? scroll_offset() - top(*first) : 0;
+    heights_->replace(range, next);
+    animation_.reset();
+    if (first) {
+        const auto start = top(*first);
+        const auto bottom = top(*first + 1);
+        auto offset = static_cast<float>(std::min(start + inset, bottom));
+        if (offset < start) { offset = std::nextafter(offset, std::numeric_limits<float>::max()); }
+        if (offset >= bottom) { offset = std::nextafter(offset, 0.f); }
+        set_scroll_offset(offset);
+    }
+    rows_->set_preferred_size({0, static_cast<float>(top(items_.count))});
+    invalidate_measure();   // A batch can move rows without changing the total extent.
+    return true;
 }
 void List::set_overlay(std::shared_ptr<HostedVisual> overlay) {
     if (overlay_) { content_->remove(*overlay_); }

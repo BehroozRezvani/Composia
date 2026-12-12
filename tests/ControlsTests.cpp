@@ -1,6 +1,7 @@
 #include <composia/Controls.hpp>
 #include "support/TestSupport.hpp"
 #include <array>
+#include <limits>
 
 using namespace composia;
 namespace ui = composia::controls;
@@ -156,7 +157,84 @@ int context(const testing::Options&) {
     return 0;
 }
 
+void incremental_heights() {
+    using Range = ui::List::RowRange;
+    std::size_t heights{}, separators{}, labels{};
+    float preview = 20;
+    ui::Items items{1'000'000, [&](std::size_t i) { ++labels; return std::to_wstring(i); }};
+    items.separator = [&](std::size_t i) { ++separators; return i == 0; };
+    items.height = [&](std::size_t i) { ++heights; return i == 1 ? preview : 20.f; };
+    auto list = std::make_shared<ui::List>(L"Mail", items, 20, 100, ui::ListRole::list, ui::ListSelection::multiple);
+    ElementTree tree(list);
+    tree.set_viewport({200, 100});
+    list->set_scroll_offset(10'000'005);
+    list->select(42);
+    list->select(500'001, SelectionAction::add);
+    tree.update_layout();
+    require(list->request_focus(), "List focus");
+    auto* second = tree.hit_test({8, 20});
+    auto changes = list->on_selection([](ui::List::Index) { require(false, "A height change raised selection"); });
+    heights = separators = labels = 0;
+    preview = 44;
+    require(list->refresh_heights({1, 2}), "Missed row height change");
+    tree.update_layout();
+    require(heights == 1 && !separators && !labels, "One resize queried unrelated row data");
+    require(list->visible_rows() == Range{500'000, 500'006} && list->scroll_offset() == 10'000'029 &&
+        list->scroll_limit() == 19'999'924, "Resizing above the viewport moved the anchor or lost extent");
+    require(second && tree.hit_test({8, 20}) == second && list->focused() && list->current() == 500'001 &&
+        list->selection_anchor() == 500'001 && std::ranges::equal(list->selected_rows(), std::array{42u, 500'001u}),
+        "Resizing replaced a row or changed focus or selection");
+    require(!list->refresh_heights({1, 2}) && !list->refresh_heights({2, 2}) && heights == 2, "Unchanged range");
+    preview = 0.25f;
+    bool rejected{};
+    try { list->refresh_heights({1, 2}); } catch (const std::length_error&) { rejected = true; }
+    require(rejected && list->row_bounds(1).height == 44 && list->row_bounds(500'000).y == 10'000'024,
+        "An unrepresentable row left a partial update");
+}
+
+void height_batch() {
+    std::array<float, 70> sizes;
+    sizes.fill(20);
+    ui::Items items{sizes.size(), [](std::size_t i) { return std::to_wstring(i); }};
+    items.height = [&](std::size_t i) { return sizes.at(i); };
+    auto list = std::make_shared<ui::List>(L"Rows", items);
+    ElementTree tree(list);
+    tree.set_viewport({180, 100});
+    list->set_scroll_offset(635);
+    tree.update_layout();
+    list->animate_rows({33, 35}, false, std::chrono::milliseconds{0}, {});
+    sizes[31] = 10;
+    sizes[32] = std::numeric_limits<float>::quiet_NaN();
+    bool rejected{};
+    try { list->refresh_heights({31, 33}); } catch (const std::invalid_argument&) { rejected = true; }
+    require(rejected && list->row_bounds(31).height == 20 && list->row_bounds(33).height == 0,
+        "A bad batch changed geometry or cancelled disclosure");
+    sizes[32] = 30;
+    require(list->refresh_heights({31, 33}), "Missed a batch with unchanged total height");
+    tree.update_layout();
+    require(list->visible_rows().first == 31 && list->row_bounds(32).y == 630 && list->index_at({8, 1}) == 32 &&
+        list->row_bounds(33).height == 20 && list->scroll_limit() == 1300, "Shrinking the anchor or restoring disclosure");
+    for (auto range : {ui::List::RowRange{10, 9}, ui::List::RowRange{70, 71}}) {
+        rejected = false;
+        try { list->refresh_heights(range); } catch (const std::out_of_range&) { rejected = true; }
+        require(rejected, "Invalid height range");
+    }
+    list->set_items(ui::Items::strings({L"Fixed"}));
+    require(!list->refresh_heights({0, 1}), "A fixed height changed");
+    bool replace{};
+    items.height = [&](std::size_t) {
+        if (replace) { list->set_items(ui::Items::strings({L"New"})); }
+        return replace ? 44.f : 20.f;
+    };
+    list->set_items(items);
+    replace = true;
+    require(!list->refresh_heights({31, 33}) && list->items().count == 1 && list->row_bounds(0).height == 32,
+        "A height callback applied a stale batch to replacement items");
+}
+
 int heights(const testing::Options&) {
+    incremental_heights();
+    height_batch();
     // A 48 DIP heading over two 24 DIP rows, ten times: each group spans 96 DIPs.
     auto items = ui::Items{30, [](std::size_t i) { return L"Row " + std::to_wstring(i); }};
     items.height = [](std::size_t i) { return i % 3 == 0 ? 48.f : 24.f; };

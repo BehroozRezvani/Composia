@@ -312,6 +312,10 @@ public:
     // Reads a realized row's label, check state and accelerator again and repaints it, for a change that keeps
     // its height, such as a count, or a look the renderer gives it, such as a drop target.
     void refresh(std::size_t);
+    // Read Items::height again for just this range. Returns true if any height changed,
+    // cancelling row animation and keeping the first visible row and its offset where possible.
+    // Invalid heights leave the list unchanged. Use refresh for changes to labels or state.
+    bool refresh_heights(RowRange);
     // Lays Composition content over all the rows, in their coordinates: it scrolls with them and
     // spans the whole list, for decorations across rows, such as an indicator that glides from
     // row to row. Null removes it.
@@ -394,7 +398,8 @@ private:
     std::shared_ptr<Element> content_, rows_;   // The rows, under the overlay.
     std::shared_ptr<HostedVisual> overlay_;
     Items items_;
-    std::vector<double> tops_;   // With Items::height or separators: each row's top, then the extent.
+    class Heights;
+    std::unique_ptr<Heights> heights_;   // Only for variable heights or separators.
     std::uint64_t generation_{};   // Counts the times the items were set.
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);   // False once the list is gone.
     std::vector<std::size_t> separators_;   // The separator rows, in order.
