@@ -114,7 +114,10 @@ Window::Window(Application& application, std::wstring_view title, int widthDip, 
     : Window(application, title, widthDip, heightDip, with_content(content), parent) {}
 
 Window::Window(Application& application, std::wstring_view title, int widthDip, int heightDip, HWND parent, DWORD extendedStyle)
-    : Window(application, title, widthDip, heightDip, parent, with_extended_style(extendedStyle), false) {}
+    : Window(application, title, widthDip, heightDip, parent, extendedStyle, false) {}
+
+Window::Window(Application& application, std::wstring_view title, int widthDip, int heightDip, HWND parent, DWORD extendedStyle, bool doubleClicks)
+    : Window(application, title, widthDip, heightDip, parent, with_extended_style(extendedStyle), doubleClicks) {}
 
 Window::Window(Application& application, std::wstring_view title, int widthDip, int heightDip, const Options& options, HWND parent)
     : Window(application, title, widthDip, heightDip, parent, options, false) {}
