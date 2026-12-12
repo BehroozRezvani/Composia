@@ -205,6 +205,13 @@ composia_add_scenarios(composia-texture-tests texture WARP SCENARIOS surface)
 composia_test_target(composia-capture-tests CaptureTests.cpp)
 composia_add_scenarios(composia-capture-tests capture WARP TIMEOUT 40 SCENARIOS window monitor)
 
+# WARP keeps the pull-request checks independent of a particular graphics adapter.
+set_property(TEST foundation-focus-warp element-window-pixels-warp element-window-navigation-warp
+    popup-window-closing-warp APPEND PROPERTY LABELS smoke)
+if(COMPOSIA_BUILD_CONTROLS)
+    set_property(TEST controls-selection-providers-warp APPEND PROPERTY LABELS smoke)
+endif()
+
 if(COMPOSIA_ASAN)
     file(COPY "${asanDir}/clang_rt.asan_dynamic-x86_64.dll" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
     return() # Instrumented libraries are private to this build.

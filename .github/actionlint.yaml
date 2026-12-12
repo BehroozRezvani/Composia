@@ -1,0 +1,4 @@
+self-hosted-runner:
+  labels:
+    - windows-10
+    - windows-11
