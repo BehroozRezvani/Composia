@@ -654,11 +654,10 @@ HRESULT ElementProvider::scroll_value(bool vertical, bool viewSize, double* out)
     if (!element) {
         return UIA_E_ELEMENTNOTAVAILABLE;
     }
-    if (element->layout_.kind != ElementLayout::Kind::scroll) {
-        return UIA_E_NOTSUPPORTED;
-    }
     try {
         window.elements().update_layout();
+        if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
+        if (element->layout_.kind != ElementLayout::Kind::scroll) { return UIA_E_NOTSUPPORTED; }
         auto m = metrics();
         *out = viewSize ? m.view[vertical] : m.percent[vertical];
         return S_OK;
@@ -697,22 +696,16 @@ HRESULT ElementProvider::get_VerticallyScrollable(BOOL* out) noexcept {
 }
 HRESULT ElementProvider::SetScrollPercent(double h, double v) noexcept {
     RETURN_IF_FAILED(actionable());
-    if (element->layout_.kind != ElementLayout::Kind::scroll) {
-        return UIA_E_NOTSUPPORTED;
-    }
-    const bool vertical = element->layout_.axis == layout::Axis::vertical;
-    const auto p = vertical ? v : h;
-    if ((vertical ? h : v) != UIA_ScrollPatternNoScroll) {
-        return UIA_E_INVALIDOPERATION;
-    }
-    if (p == UIA_ScrollPatternNoScroll) {
-        return S_OK;
-    }
-    if (!std::isfinite(p) || p < 0 || p > 100) {
-        return E_INVALIDARG;
-    }
     try {
         window.elements().update_layout();
+        // Layout hooks can detach or disable the target, or change its scrolling axis.
+        RETURN_IF_FAILED(actionable());
+        if (element->layout_.kind != ElementLayout::Kind::scroll) { return UIA_E_NOTSUPPORTED; }
+        const bool vertical = element->layout_.axis == layout::Axis::vertical;
+        const auto p = vertical ? v : h;
+        if ((vertical ? h : v) != UIA_ScrollPatternNoScroll) { return UIA_E_INVALIDOPERATION; }
+        if (p == UIA_ScrollPatternNoScroll) { return S_OK; }
+        if (!std::isfinite(p) || p < 0 || p > 100) { return E_INVALIDARG; }
         if (!element->scrollLimit_) {
             return UIA_E_INVALIDOPERATION;
         }
@@ -724,16 +717,13 @@ HRESULT ElementProvider::SetScrollPercent(double h, double v) noexcept {
 }
 HRESULT ElementProvider::Scroll(ScrollAmount h, ScrollAmount v) noexcept {
     RETURN_IF_FAILED(actionable());
-    if (element->layout_.kind != ElementLayout::Kind::scroll) {
-        return UIA_E_NOTSUPPORTED;
-    }
-    const bool vertical = element->layout_.axis == layout::Axis::vertical;
-    if ((vertical ? h : v) != ScrollAmount_NoAmount) {
-        return UIA_E_INVALIDOPERATION;
-    }
-    float delta{};
     try {
         window.elements().update_layout();
+        RETURN_IF_FAILED(actionable());
+        if (element->layout_.kind != ElementLayout::Kind::scroll) { return UIA_E_NOTSUPPORTED; }
+        const bool vertical = element->layout_.axis == layout::Axis::vertical;
+        if ((vertical ? h : v) != ScrollAmount_NoAmount) { return UIA_E_INVALIDOPERATION; }
+        float delta{};
         const auto page = vertical ? element->bounds_.height : element->bounds_.width;
         switch (vertical ? v : h) {
         case ScrollAmount_NoAmount:

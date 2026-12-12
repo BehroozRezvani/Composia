@@ -4,6 +4,7 @@
 #include <composia/TextBox.hpp>
 #include <composia/TextLayout.hpp>
 #include "support/TestSupport.hpp"
+#include <algorithm>
 #include <thread>
 
 using namespace composia;
@@ -143,6 +144,108 @@ template <class T> wil::com_ptr<T> pattern(IUIAutomationElement* node, int id) {
     require(!!result, "Missing UIA pattern");
     return result;
 }
+
+// UIA queries can force layout. A virtualized row may be removed by the very pass
+// that was supposed to resolve its geometry.
+void removed_during_layout(Controls& f) {
+    struct Transient : Element {
+        Transient() : Element(ElementLayout{ElementLayout::Kind::scroll}) { set_accessibility({.name = L"Preview"}); }
+        void arm() { observe_layout(); invalidate_measure(); }
+        void on_layout_updated() override { parent()->remove(*this); }
+    };
+    const auto next = [&] {
+        auto row = std::make_shared<Transient>();
+        f.wrapper->add(row);
+        auto peer = automation_peer(*row);
+        require(!!peer, "Missing transient provider");
+        row->arm();
+        return peer;
+    };
+    constexpr auto gone = static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE);
+    UiaRect bounds{};
+    wil::unique_variant property;
+    double percent{};
+    require(next().query<IRawElementProviderFragment>()->get_BoundingRectangle(&bounds) == gone &&
+            next()->GetPropertyValue(UIA_IsOffscreenPropertyId, property.addressof()) == gone,
+            "A geometry query survived the removal of its element");
+    require(next().query<IScrollProvider>()->get_VerticalScrollPercent(&percent) == gone &&
+            next().query<IScrollProvider>()->SetScrollPercent(UIA_ScrollPatternNoScroll, 50) == gone &&
+            next().query<IScrollProvider>()->Scroll(ScrollAmount_NoAmount, ScrollAmount_SmallIncrement) == gone,
+            "A scroll request survived the removal of its element");
+}
+
+void provider_contracts(Controls& f) {
+    auto previous = *f.slider->accessibility();
+    auto locked = previous;
+    locked.value = ElementAccessibility::RangeValue{4, 1, 8, 0.5, 2, {}};
+    const auto range = automation_peer(*f.slider).query<IRangeValueProvider>();
+    f.slider->set_accessibility(std::move(locked));
+    BOOL readOnly{};
+    double low{}, high{}, smallStep{}, largeStep{};
+    THROW_IF_FAILED(range->get_IsReadOnly(&readOnly));
+    THROW_IF_FAILED(range->get_Minimum(&low));
+    THROW_IF_FAILED(range->get_Maximum(&high));
+    THROW_IF_FAILED(range->get_SmallChange(&smallStep));
+    THROW_IF_FAILED(range->get_LargeChange(&largeStep));
+    require(readOnly && low == 1 && high == 8 && smallStep == 0.5 && largeStep == 2 &&
+            range->SetValue(5) == static_cast<HRESULT>(UIA_E_INVALIDOPERATION), "A retained range ignored new limits");
+    f.slider->set_accessibility(std::move(previous));
+
+    const auto list = automation_peer(*f.list);
+    const auto item = automation_peer(*f.last).query<ISelectionItemProvider>();
+    BOOL selected{}, required{}, multiple{};
+    wil::com_ptr<IRawElementProviderSimple> owner;
+    THROW_IF_FAILED(item->get_SelectionContainer(owner.put()));
+    THROW_IF_FAILED(item->get_IsSelected(&selected));
+    THROW_IF_FAILED(list.query<ISelectionProvider>()->get_IsSelectionRequired(&required));
+    THROW_IF_FAILED(list.query<ISelectionProvider>()->get_CanSelectMultiple(&multiple));
+    require(owner.get() == list.get() && selected && required && !multiple, "Selection provider disagreed with its item");
+    const auto other = automation_peer(*f.rows->children().front()).query<ISelectionItemProvider>();
+    require(other->AddToSelection() == static_cast<HRESULT>(UIA_E_INVALIDOPERATION),
+        "A single-selection provider added a second item");
+
+    const auto scroll = list.query<IScrollProvider>();
+    BOOL horizontal{}, vertical{};
+    double width{}, height{};
+    THROW_IF_FAILED(scroll->get_HorizontallyScrollable(&horizontal));
+    THROW_IF_FAILED(scroll->get_VerticallyScrollable(&vertical));
+    THROW_IF_FAILED(scroll->get_HorizontalViewSize(&width));
+    THROW_IF_FAILED(scroll->get_VerticalViewSize(&height));
+    require(!horizontal && vertical && width == 100 && height > 0 && height < 100, "Wrong scroll axes or view size");
+    THROW_IF_FAILED(scroll->SetScrollPercent(UIA_ScrollPatternNoScroll, 0));
+    require(FAILED(scroll->Scroll(ScrollAmount_SmallIncrement, ScrollAmount_NoAmount)) &&
+            FAILED(scroll->SetScrollPercent(UIA_ScrollPatternNoScroll, 101)) && !f.list->scroll_offset(),
+            "An invalid scroll moved the list");
+    const auto step = [&](ScrollAmount amount, float expected) {
+        THROW_IF_FAILED(scroll->Scroll(ScrollAmount_NoAmount, amount));
+        require(f.list->scroll_offset() == expected, "Automation scrolled by the wrong amount");
+    };
+    step(ScrollAmount_SmallIncrement, 16);
+    step(ScrollAmount_SmallDecrement, 0);
+    step(ScrollAmount_LargeIncrement, std::min(f.list->bounds().height, f.list->scroll_limit()));
+    step(ScrollAmount_LargeDecrement, 0);
+
+    // A client can keep a pattern while its metadata and editability change.
+    auto field = std::make_shared<Element>();
+    field->set_accessibility({.name = L"Mode", .value = ElementAccessibility::Value{L"Stereo", {}}});
+    f.wrapper->add(field);
+    auto value = automation_peer(*field).query<IValueProvider>();
+    require(value->SetValue(L"Mono") == static_cast<HRESULT>(UIA_E_INVALIDOPERATION), "A read-only field was writable");
+    auto description = *field->accessibility();
+    std::get<ElementAccessibility::Value>(description.value).set = [&](std::wstring text) {
+        field->set_accessible_value(std::move(text));
+    };
+    field->set_accessibility(std::move(description));
+    THROW_IF_FAILED(value->SetValue(L"Mono"));
+    wil::unique_bstr text;
+    THROW_IF_FAILED(value->get_Value(text.put()));
+    require(text && std::wstring_view{text.get()} == L"Mono", "The retained pattern missed a change to editable");
+    field->clear_accessibility();
+    require(!automation_peer(*field) && value->get_Value(text.put()) == static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE),
+        "Clearing accessibility left a live pattern");
+    f.wrapper->remove(*field);
+}
+
 int inspect(const testing::Options& options) {
     Controls f(options.warp);
     const auto hwnd = f.window->hwnd();
@@ -286,6 +389,8 @@ int inspect(const testing::Options& options) {
                             "Focus loss left a stale tab stop");
                     f.window->focus();
                     require(f.editor->focused(), "Returning HWND focus lost the last retained tab stop");
+                    provider_contracts(f);
+                    removed_during_layout(f);
                     f.wrapper->set_enabled(false);
                     f.rows->remove(*f.last);
                     f.editor->set_accessibility({.name = L"Listening notes"});
@@ -341,6 +446,14 @@ int selection_model(const testing::Options&) {
                 *c->accessibility()->selected && changes == 2,
             "Selection group isolation or required selection");
     require(a->select_item(SelectionAction::select) && !*b->accessibility()->selected, "Exclusive selection");
+    b->set_focusable(true);
+    ElementTree tree(group);
+    tree.set_viewport({100, 40});
+    require(tree.focus(b.get()) && tree.key({VK_SPACE, true, false, true}) &&
+            *a->accessibility()->selected && *b->accessibility()->selected, "Ctrl+Space did not extend selection");
+    require(tree.key({VK_SPACE, true, false, true}) && !*b->accessibility()->selected &&
+            tree.key({VK_SPACE, true}) && !*a->accessibility()->selected, "Keyboard selection ignored its modifiers");
+    a->select_item(SelectionAction::select);
     group->remove(*a);
     require(*b->accessibility()->selected, "Removing the selected item left a required group empty");
     return 0;

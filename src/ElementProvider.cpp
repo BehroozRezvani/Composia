@@ -328,6 +328,8 @@ HRESULT ElementProvider::GetPropertyValue(PROPERTYID id, VARIANT* out) noexcept 
         case UIA_ScrollHorizontallyScrollablePropertyId:
         case UIA_ScrollVerticallyScrollablePropertyId: {
             window.elements().update_layout();
+            // A layout or hover callback can detach this provider.
+            if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
             auto m = metrics();
             if (id == UIA_IsOffscreenPropertyId) {
                 *out = boolean(m.offscreen);
@@ -405,6 +407,7 @@ HRESULT ElementProvider::get_BoundingRectangle(UiaRect* out) noexcept {
     }
     try {
         window.elements().update_layout();
+        if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
         *out = metrics().rect;
         return S_OK;
     }
