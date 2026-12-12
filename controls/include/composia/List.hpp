@@ -186,7 +186,11 @@ private:
     // Selects a row, or makes a row that cannot be selected current, without scrolling.
     bool move_to(std::size_t, bool extend = false, bool toggle = false);
     bool selected_row(std::size_t i) const { return std::ranges::binary_search(selection_, i); }
-    auto selection_guard() const;
+    auto selection_guard() const {
+        return [this, alive = alive_, generation = generation_, revision = selectionRevision_] {
+            return *alive && generation_ == generation && selectionRevision_ == revision;
+        };
+    }
     bool change_row(std::size_t, SelectionAction);
     void select_range(std::size_t first, std::size_t last, bool additive);
     void commit_selection(std::vector<std::size_t>, SelectionAction = SelectionAction::select);

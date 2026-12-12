@@ -798,7 +798,31 @@ int virtualization(const testing::Options&) {
 }
 // A menu or dropdown never chooses a row that cannot be selected, such as a heading, though the
 // keyboard and the pointer can rest on it.
+void changing_choices() {
+    auto picker = std::make_shared<ui::Dropdown>(L"Sort", ui::Items{});
+    int calls{};
+    auto watch = picker->on_selection([&](ui::List::Index) { ++calls; });
+    auto items = ui::Items::strings({L"Name"});
+    items.label = [&](std::size_t) {
+        // Replace the model while reading the committed value, after row construction.
+        if (picker->popup().realized_count()) { picker->set_items({}); }
+        return L"Name";
+    };
+    picker->set_items(items);
+    picker->set_selected(0);
+    require(!picker->selected() && picker->selected_text().empty() && !calls,
+        "A label callback committed an obsolete choice");
+    items.label = [&](std::size_t) {
+        if (picker->popup().realized_count()) { picker.reset(); }
+        return L"Name";
+    };
+    picker->set_items(items);
+    picker->set_selected(0);
+    require(!picker && !calls, "Released picker published a selection");
+}
+
 int choices(const testing::Options&) {
+    changing_choices();
     auto items = ui::Items::strings({L"Sort by", L"Date", L"Sender"});
     items.selectable = [](std::size_t i) { return i != 0; };
     auto content = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
@@ -1035,6 +1059,15 @@ int stays_open(const testing::Options&) {
     tree.key({VK_DOWN, true});
     tree.key({VK_RETURN, true});
     require(!menu->expanded() && chosen.back() == 2, "Choosing a command left the menu open");
+    int commands{};
+    auto command = std::make_shared<ui::Command>([&] { ++commands; });
+    items.command = [command](std::size_t) { return command; };
+    items.staysOpen = [&](std::size_t) { menu->set_items({}); return true; };
+    menu->set_items(items);
+    require(menu->open(), "Could not reopen the menu");
+    tree.key({VK_RETURN, true});
+    require(!menu->expanded() && !menu->selected() && chosen.size() == 3 && !commands,
+        "A popup callback chose a row removed by the owner");
     return 0;
 }
 

@@ -104,15 +104,16 @@ Picker::Picker(std::wstring name, Items items, bool menu, float rowHeight, float
     observe_layout();
     activation_ = list_->on_activate([this](std::size_t index) {
         // The keyboard can rest on a heading, but choosing it does nothing: the popup stays open.
-        if (!list_->selectable(index)) { return; }
+        const auto alive = alive_;
+        const auto current = list_->selection_guard();
+        if (!list_->selectable(index) || !*alive || !current()) { return; }
         // A row that toggles in place, such as a menu's option, leaves the popup open.
-        if (const auto& items = list_->items(); items.staysOpen && items.staysOpen(index)) {
-            commit(index, true);
-            return;
-        }
-        close();
-        // A menu's choice is an action, so the same row again counts; a dropdown's is a value.
-        commit(index, menu_);
+        const auto staysOpen = list_->items().staysOpen;
+        const bool stay = staysOpen && staysOpen(index);
+        if (!*alive || !current()) { return; }
+        if (!stay) { close(); }
+        // A menu's choice is an action, so the same row again counts.
+        if (*alive && current()) { commit(index, stay || menu_); }
     });
 }
 Picker::~Picker() {
@@ -140,10 +141,12 @@ ContextMenu::ContextMenu(std::wstring name, Items items, float rowHeight, float 
         throw std::invalid_argument("Expected a positive menu size");
     }
     activation_ = list_->on_activate([this](std::size_t index) {
-        if (!list_->selectable(index)) { return; }
+        const auto alive = alive_;
+        const auto current = list_->selection_guard();
+        if (!list_->selectable(index) || !*alive || !current()) { return; }
         // The menu is gone before anything the choice does, as Windows' menus are.
         close();
-        activated_.emit(index);
+        if (*alive && current()) { activated_.emit(index); }
     });
 }
 ContextMenu::~ContextMenu() {
@@ -321,22 +324,34 @@ void Picker::on_detaching() noexcept {
     } catch (...) { LOG_CAUGHT_EXCEPTION(); }
 }
 void Picker::commit(List::Index index, bool always) {
-    if (index && !list_->selectable(*index)) { return; }
     if (index == selected_ && !always) { return; }
-    auto text = index ? list_->items().label(*index) : std::wstring{};
+    const auto alive = alive_;
+    const auto current = list_->selection_guard();
+    std::wstring text;
+    if (index) {
+        if (!list_->selectable(*index) || !*alive || !current()) { return; }
+        const auto label = list_->items().label;
+        text = label(*index);
+        if (!*alive || !current()) { return; }
+    }
     selected_ = index;
     selectedText_ = std::move(text);
     if (!menu_) { set_accessible_value(selectedText_); }
+    if (!*alive || !current()) { return; }
     invalidate();
     changed_.emit(index);
 }
 void Picker::set_selected(List::Index index) {
-    if (list_->select(index) && list_->selected() == index) { commit(index); }
+    const auto alive = alive_;
+    if (list_->select(index) && *alive && list_->selected() == index) { commit(index); }
 }
 void Picker::set_items(Items items) {
+    const auto alive = alive_;
+    const auto current = list_->selection_guard();
     close();
+    if (!*alive || !current()) { return; }
     list_->set_items(std::move(items));
-    commit({});
+    if (*alive && !list_->selected()) { commit({}); }
 }
 void Picker::activate() {
     if (ignoreActivation_) { return; }

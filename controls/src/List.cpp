@@ -373,11 +373,6 @@ void List::set_current(Index index) {
     current_ = index;
     if (current_) { invalidate_row(*current_); }
 }
-auto List::selection_guard() const {
-    return [this, alive = alive_, generation = generation_, revision = selectionRevision_] {
-        return *alive && generation_ == generation && selectionRevision_ == revision;
-    };
-}
 void List::commit_selection(std::vector<std::size_t> next, SelectionAction action) {
     if (next == selection_) { return; }
     std::vector<SelectionUpdate> updates;
@@ -752,7 +747,7 @@ bool List::activate_selected() {
     const auto alive = alive_;
     const auto generation = generation_;
     activated_.emit(index);
-    if (command) { command->execute(); }
+    if (command && current() && current_ == index) { command->execute(); }
     // The choice may have checked or cleared the row: show it, unless the list or its rows went.
     if (*alive && generation == generation_ && items_.checked) { refresh(index); }
     return true;
