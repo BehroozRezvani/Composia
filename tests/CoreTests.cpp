@@ -1,5 +1,6 @@
 #include <composia/Layout.hpp>
 #include <composia/Lifetime.hpp>
+#include <composia/Log.hpp>
 #include <composia/Signal.hpp>
 #include <composia/TextLayout.hpp>
 #include "support/TestSupport.hpp"
@@ -17,6 +18,18 @@ using testing::throws;
 
 namespace {
 int signals(const testing::Options&) {
+    bool released{};
+    struct Reset {
+        bool& released;
+        ~Reset() {
+            set_log_handler(nullptr);
+            released = true;
+        }
+    };
+    set_log_handler([guard = std::make_shared<Reset>(released)](LogLevel, std::string_view) {});
+    set_log_handler(nullptr);
+    require(released, "Replacing a log handler retained its captures");
+
     Signal<int> signal;
     int observed{};
     auto listener = signal.connect([&](int value) { observed += value; });

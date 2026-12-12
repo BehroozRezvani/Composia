@@ -1,35 +1,23 @@
 #include "Logging.hpp"
-#include <mutex>
+#include <atomic>
+#include <memory>
 
 namespace composia {
 namespace {
-std::mutex& handler_mutex() {
-    static std::mutex mutex;
-    return mutex;
-}
-
-LogHandler& handler() {
-    static LogHandler current;
-    return current;
-}
+std::atomic<std::shared_ptr<const LogHandler>> handler;
 }
 
 void set_log_handler(LogHandler replacement) {
-    std::lock_guard lock{handler_mutex()};
-    handler() = std::move(replacement);
+    // The old handler's captures may log or install a new handler during destruction.
+    handler.store(replacement ? std::make_shared<const LogHandler>(std::move(replacement)) : nullptr);
 }
 
 namespace detail {
 
 void log(LogLevel level, std::string_view message) noexcept {
     try {
-        LogHandler current;
-        {
-            std::lock_guard lock{handler_mutex()};
-            current = handler();
-        }
-        if (current) {
-            current(level, message);
+        if (const auto current = handler.load()) {
+            (*current)(level, message);
             return;
         }
         std::string line{level == LogLevel::warning ? "Composia warning: " : "Composia: "};
