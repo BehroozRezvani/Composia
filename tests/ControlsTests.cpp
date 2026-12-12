@@ -972,6 +972,21 @@ int choices(const testing::Options&) {
     dropdown->set_selected(1);
     tree.text_input(L"z");
     require(dropdown->selected() == 1, "Search committed a preview cancelled by its callback");
+    for (bool openDuringSearch : {true, false}) {
+        items.findPrefix = [&, openDuringSearch](std::wstring_view, std::size_t) {
+            if (openDuringSearch) { require(dropdown->open(), "Could not open dropdown during search"); }
+            else { tree.key({VK_UP, false}); }
+            return 2u;
+        };
+        dropdown->set_items(items);
+        dropdown->set_selected(1);
+        sorted.clear();
+        if (!openDuringSearch) { require(dropdown->open(), "Could not open dropdown before search"); }
+        tree.text_input(L"s");
+        require(dropdown->popup().selected() == 2, "Nested input lost the preview");
+        tree.key({VK_ESCAPE, true});
+        require(dropdown->selected() == 1 && sorted.empty(), "Nested input committed the preview");
+    }
     // A menu that starts with a separator opens on the row after it.
     auto led = ui::Items::strings({L"", L"Undo"});
     led.separator = [](std::size_t i) { return i == 0; };

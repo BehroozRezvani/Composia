@@ -3,12 +3,19 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace composia::controls {
 namespace {
 bool light(std::uint32_t rgb) {
     const auto r = (rgb >> 16) & 0xff, g = (rgb >> 8) & 0xff, b = rgb & 0xff;
     return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5 * 255;
+}
+
+// A row lookup can dispatch more keyboard input before the outer preview finishes.
+auto preview_selection(bool& active) {
+    const bool previous = std::exchange(active, true);
+    return wil::scope_exit([&active, previous] { active = previous; });
 }
 
 class PopupLayer final : public Element {
@@ -381,15 +388,14 @@ bool Picker::on_pointer(const PointerEvent& e) {
     return Pressable::on_pointer(e);
 }
 bool Picker::on_text_input(std::wstring_view text) {
-    if (expanded()) {
-        preview_ = true;
-        const auto reset = wil::scope_exit([&] { preview_ = false; });
-        return list_->type_ahead(text);
+    if (!expanded() && menu_) { return false; }
+    {
+        const auto reset = preview_selection(preview_);
+        if (expanded()) { return list_->type_ahead(text); }
+        // The popup can still have a cancelled preview selected. Search from the committed value.
+        if (list_->prefix_.empty()) { list_->set_current(selected_); }
+        if (!list_->type_ahead(text)) { return false; }
     }
-    if (menu_) { return false; }
-    // The popup can still have a cancelled preview selected. Search from the committed value.
-    if (list_->prefix_.empty()) { list_->set_current(selected_); }
-    if (!list_->type_ahead(text)) { return false; }
     // A search callback can open and dismiss the popup, clearing the prefix.
     if (!expanded() && !list_->prefix_.empty() && list_->current() == list_->selected()) {
         commit(list_->selected());
@@ -408,8 +414,7 @@ bool Picker::on_key(const KeyEvent& e) {
             if (e.down && !(e.keyData & (1L << 30))) { list_->activate_selected(); }
             return true;
         }
-        preview_ = true;
-        const auto reset = wil::scope_exit([&] { preview_ = false; });
+        const auto reset = preview_selection(preview_);
         return list_->navigate(e);
     }
     if (e.down && !e.alt && (e.key == VK_DOWN || e.key == VK_UP)) { return open(); }
