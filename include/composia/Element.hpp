@@ -107,6 +107,10 @@ public:
     void invalidate_measure();
 
 protected:
+    struct SelectionUpdate { std::shared_ptr<Element> item; bool selected; };
+    // Project a model change onto the affected selection items before notifying automation.
+    // Omit the individual action for a batch and call notify_selection_changed afterwards.
+    void apply_selection(std::span<const SelectionUpdate>, std::optional<SelectionAction> action);
     [[nodiscard]] ElementWindow* host_window() const noexcept;
     void update_host_layout();
     // Additional enabled gate for controls bound to a command.

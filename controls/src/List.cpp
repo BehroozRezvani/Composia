@@ -40,6 +40,7 @@ struct List::RowAnimation {
     double top{}, height{}, revealed{};
     float progress{};
     bool closing{}, queued{}, reachedEnd{}, finished{};
+    bool hiding(std::size_t index) const noexcept { return closing && index >= range.first && index < range.end; }
 };
 
 Items Items::strings(std::vector<std::wstring> labels) {
@@ -61,12 +62,10 @@ public:
         auto a = *accessibility();
         if (list.selectable(i)) {
             a.selected = list.selected_row(i);
-            if (list.multiple_) {
-                a.select = [this](SelectionAction action) { return owner && owner->change_row(index, action); };
-                a.runtimeId = [this](SAFEARRAY** out) {
-                    return owner ? owner->item_runtime_id(index, out) : UIA_E_ELEMENTNOTAVAILABLE;
-                };
-            }
+            a.select = [this](SelectionAction action) { return owner && owner->change_row(index, action); };
+            a.runtimeId = [this](SAFEARRAY** out) {
+                return owner ? owner->item_runtime_id(index, out) : UIA_E_ELEMENTNOTAVAILABLE;
+            };
         }
         a.invoke = [this] { choose(true); };
         describe(list, a, false);
@@ -174,7 +173,7 @@ public:
         if (!owner->renderer_) { return; }
         auto s = state();
         // A checked row is not a selected one: selection is the highlight.
-        s.selected = accessibility()->selected.value_or(false);
+        s.selected = owner->selected_row(index);
         s.focused = owner->current_ == index && (owner->focused() || owner->popupFocus_);
         // In a picker's popup window, the trigger's window has the keyboard and its cue.
         const Window* window = owner->cueWindow_;
@@ -204,8 +203,7 @@ List::List(std::wstring name, Items items, float rowHeight, float height, ListRo
     auto a = *accessibility();
     a.controlType = menu_ ? UIA_MenuControlTypeId : UIA_ListControlTypeId;
     a.selection = ElementAccessibility::Selection{multiple_, false};
-    if (multiple_) { a.selection->providers = [this] { return selection_providers(); }; }
-    else { a.selection->changed = [this] { synchronize_selection(); }; }
+    a.selection->providers = [this] { return selection_providers(); };
     set_accessibility(std::move(a));
     content_->add(rows_);
     set_content(content_);
@@ -353,13 +351,15 @@ std::pair<int, int> List::place_in_set(std::size_t index) const {
 }
 
 bool List::available(std::size_t index) const {
-    if (animation_ && animation_->closing && index >= animation_->range.first && index < animation_->range.end) { return false; }
-    const auto command = items_.command ? items_.command(index) : nullptr;
+    if (animation_ && animation_->hiding(index)) { return false; }
+    const auto read = items_.command;
+    const auto command = read ? read(index) : nullptr;
     return !command || command->enabled.get();
 }
 
 bool List::selectable(std::size_t index) const {
-    return !separator(index) && (!items_.selectable || items_.selectable(index));
+    const auto read = items_.selectable;
+    return !separator(index) && (!read || read(index));
 }
 void List::invalidate_row(std::size_t index) {
     for (const auto& child : rows_->children()) {
@@ -372,27 +372,45 @@ void List::set_current(Index index) {
     current_ = index;
     if (current_) { invalidate_row(*current_); }
 }
-void List::commit_selection(std::vector<std::size_t> next) {
+auto List::selection_guard() const {
+    return [this, alive = alive_, generation = generation_, revision = selectionRevision_] {
+        return *alive && generation_ == generation && selectionRevision_ == revision;
+    };
+}
+void List::commit_selection(std::vector<std::size_t> next, SelectionAction action) {
     if (next == selection_) { return; }
-    selection_ = std::move(next);
-    // Only the visible rows and the keyboard row have an element to update.
+    std::vector<SelectionUpdate> updates;
     for (const auto& child : rows_->children()) {
         auto& row = static_cast<Row&>(*child);
-        const auto& state = *row.accessibility();
-        if (state.selected && *state.selected != selected_row(row.index)) {
-            auto a = state;
-            a.selected = !*a.selected;
-            row.set_accessibility(std::move(a));
-        }
+        const bool on = std::ranges::binary_search(next, row.index);
+        if (on != selected_row(row.index)) { updates.push_back({child, on}); }
     }
-    notify_selection_changed();
-    changed_.emit(selected());
+    if (!multiple_ && updates.size() == 2 && updates.front().selected) { std::swap(updates.front(), updates.back()); }
+    selection_ = std::move(next);
+    ++selectionRevision_;
+    const auto current = selection_guard();
+    // Automation callbacks can replace the items or make a newer selection.
+    apply_selection(updates, multiple_ ? std::nullopt : std::optional{action});
+    if (!current()) { return; }
+    if (multiple_) { notify_selection_changed(); }
+    else { invalidate_measure(); }   // Release a previous offscreen selection at layout.
+    if (current()) { changed_.emit(selected()); }
 }
 bool List::change_row(std::size_t index, SelectionAction action) {
-    if (!selectable(index) || !available(index) || !enabled()) { return false; }
+    const auto current = selection_guard();
+    if (!selectable(index) || !current() || !available(index) || !current() || !enabled()) { return false; }
+    if (!multiple_) {
+        if (action == SelectionAction::add && selected() && selected() != index) { return false; }
+        if (action == SelectionAction::remove) {
+            if (selected() == index) { select(std::nullopt); }
+            return true;
+        }
+        realize(index);   // Single selection retains its row even outside the viewport.
+        if (!current()) { return false; }
+    }
     set_current(index);
     anchor_ = index;
-    if (action == SelectionAction::select) { commit_selection({index}); return true; }
+    if (action == SelectionAction::select || !multiple_) { commit_selection({index}, action); return true; }
     const bool adding = action == SelectionAction::add;
     if (selected_row(index) == adding) { return true; }
     auto next = selection_;
@@ -402,12 +420,21 @@ bool List::change_row(std::size_t index, SelectionAction action) {
     return true;
 }
 void List::select_range(std::size_t first, std::size_t last, bool additive) {
+    const auto current = selection_guard();
+    // Keep the readers alive once for the whole range, including Ctrl+A.
+    const auto canSelect = items_.selectable;
+    const auto commandAt = items_.command;
     std::vector<std::size_t> next;
     const auto begin = std::ranges::lower_bound(selection_, first);
     const auto end = std::ranges::upper_bound(selection_, last);
     if (additive) { next.insert(next.end(), selection_.begin(), begin); }
     for (auto i = first; i <= last; ++i) {
-        if ((selectable(i) && available(i)) || (additive && selected_row(i))) { next.push_back(i); }
+        const bool eligible = !separator(i) && (!canSelect || canSelect(i));
+        if (!current()) { return; }
+        const bool allowed = eligible && (!animation_ || !animation_->hiding(i));
+        const auto command = allowed && commandAt ? commandAt(i) : nullptr;
+        if (!current()) { return; }
+        if ((allowed && (!command || command->enabled.get())) || (additive && selected_row(i))) { next.push_back(i); }
     }
     if (additive) { next.insert(next.end(), end, selection_.end()); }
     commit_selection(std::move(next));
@@ -418,7 +445,8 @@ Element* List::find_row(std::size_t index) const {
     return at != rows.end() && static_cast<Row&>(**at).index == index ? at->get() : nullptr;
 }
 bool List::move_to(std::size_t index, bool extend, bool toggle) {
-    if (separator(index) || !available(index)) { return false; }
+    const auto current = selection_guard();
+    if (separator(index) || !available(index) || !current()) { return false; }
     if (multiple_) {
         if (extend) {
             if (!anchor_) { anchor_ = current_.value_or(index); }
@@ -427,11 +455,15 @@ bool List::move_to(std::size_t index, bool extend, bool toggle) {
             return true;
         }
         anchor_ = index;
-        if (toggle && selectable(index)) {
+    }
+    const bool canSelect = selectable(index);
+    if (!current()) { return false; }
+    if (canSelect) {
+        if (multiple_ && toggle) {
             return change_row(index, selected_row(index) ? SelectionAction::remove : SelectionAction::add);
         }
+        return select(index);
     }
-    if (selectable(index)) { return select(index); }
     realize(index);
     set_current(index);
     return true;
@@ -572,45 +604,23 @@ bool List::on_context_menu(const ContextMenuEvent& e) {
     }
     return Control::on_context_menu(event);
 }
-void List::synchronize_selection() {
-    Index next;
-    for (const auto& child : rows_->children()) {
-        auto& row = static_cast<Row&>(*child);
-        if (row.accessibility()->selected.value_or(false)) { next = row.index; break; }
-    }
-    if (next == selected()) { return; }
-    selection_.clear();
-    if (next) { selection_.push_back(*next); }
-    if (next) { set_current(next); }
-    invalidate_measure();
-    changed_.emit(next);
-}
 bool List::select(Index index) {
-    if (index && *index >= items_.count) { throw std::out_of_range("Invalid list index"); }
-    if (index && !selectable(*index)) { return false; }
-    if (multiple_) {
-        if (index) { return change_row(*index, SelectionAction::select); }
-        anchor_.reset();
-        commit_selection({});
-        return true;
-    }
-    if (index == selected()) {
-        if (index) { set_current(index); }
-        return true;
-    }
-    if (!index) { return realize(*selected()).select_item(SelectionAction::remove); }
-    return realize(*index).select_item(SelectionAction::select);
+    if (index) { return select(*index, SelectionAction::select); }
+    anchor_.reset();
+    commit_selection({});
+    return true;
 }
 bool List::go_to(std::size_t index) {
     if (index >= items_.count) { throw std::out_of_range("Invalid list index"); }
+    const auto alive = alive_;
+    const auto generation = generation_;
     if (!move_to(index)) { return false; }
-    if (current_ == index) { reveal(index); }
+    if (*alive && generation_ == generation && current_ == index) { reveal(index); }
     return true;
 }
 bool List::select(std::size_t index, SelectionAction action) {
     if (index >= items_.count) { throw std::out_of_range("Invalid list index"); }
-    if (!selectable(index)) { return false; }
-    return multiple_ ? change_row(index, action) : realize(index).select_item(action);
+    return change_row(index, action);
 }
 List::Index List::index_at(layout::Point point) const noexcept {
     if (point.x < 0 || point.x >= row_width() || point.y < 0 || point.y >= bounds().height) { return std::nullopt; }
@@ -717,19 +727,22 @@ bool List::type_ahead(std::wstring_view text) {
     if (!cycle) { prefix_.append(text); }
     lastText_ = now;
     const auto start = current_ ? (*current_ + (fresh ? 1 : 0)) % items_.count : 0;
-    if (items_.findPrefix) {
-        auto match = items_.findPrefix(prefix_, start);
-        if (match && available(*match) && move_to(*match) && current_ == match) { reveal(*match); }
+    const auto current = selection_guard();
+    if (const auto find = items_.findPrefix) {
+        const auto match = find(prefix_, start);
+        if (current() && match && *match < items_.count) { go_to(*match); }
     } else {
+        const auto labelAt = items_.label;
         auto i = start;
         do {
-            auto label = items_.label(i);
+            auto label = labelAt(i);
+            if (!current()) { return true; }
             if (label.size() >= prefix_.size() && prefix_.size() <= INT_MAX &&
                 CompareStringOrdinal(label.data(), static_cast<int>(prefix_.size()), prefix_.data(),
-                                     static_cast<int>(prefix_.size()), TRUE) == CSTR_EQUAL && available(i) && move_to(i)) {
-                if (current_ == i) { reveal(i); }
+                                     static_cast<int>(prefix_.size()), TRUE) == CSTR_EQUAL && go_to(i)) {
                 break;
             }
+            if (!current()) { return true; }
             i = (i + 1) % items_.count;
         } while (i != start);
     }
@@ -807,12 +820,16 @@ bool List::navigate(const KeyEvent& e) {
     default: return false;
     }
     for (;;) {
-        if (available(candidate) && !separator(candidate)) {
+        const auto alive = alive_;
+        const auto generation = generation_;
+        const bool enabledRow = available(candidate);
+        if (!*alive || generation_ != generation) { return false; }
+        if (enabledRow && !separator(candidate)) {
             if (e.control && !e.shift) {
                 if (!anchor_) { anchor_ = current_.value_or(candidate); }
                 set_current(candidate);
             } else { move_to(candidate, e.shift, e.control); }
-            if (current_ == candidate) {
+            if (*alive && generation_ == generation && current_ == candidate) {
                 reveal(candidate);
                 if (e.key == VK_HOME || e.key == VK_UP || e.key == VK_PRIOR) {
                     // Keep the separator above a group with its first item when both fit.

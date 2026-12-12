@@ -254,36 +254,50 @@ bool Element::select_item(SelectionAction action) {
     }
     auto changed = group.changed;
     // Hold changed items through UIA callbacks, which can reenter and detach a subtree.
-    std::vector<std::shared_ptr<Element>> updates;
-    const auto include = [&](Element& item) { updates.push_back(item.parent_->children_[item.siblingIndex_]); };
+    std::vector<SelectionUpdate> updates;
+    const auto include = [&](Element& item, bool on) {
+        updates.push_back({item.parent_->children_[item.siblingIndex_], on});
+    };
     if (action == SelectionAction::select) {
         for (auto* other : selected) {
             if (other != this) {
-                include(*other);
+                include(*other, false);
             }
         }
     }
     if (before != (action != SelectionAction::remove)) {
-        include(*this);
+        include(*this, !before);
     }
-    for (const auto& e : updates) {
-        e->accessibility_->selected = e.get() == this && action != SelectionAction::remove;
+    if (updates.empty()) { return true; }
+    owner->apply_selection(updates, action);
+    if (changed) { changed(); }
+    return true;
+}
+void Element::apply_selection(std::span<const SelectionUpdate> updates, std::optional<SelectionAction> action) {
+    check_mutation();
+    const auto keepOwner = tree_ ? tree_->reference(this) : nullptr;
+    for (const auto& [item, on] : updates) {
+        if (!item || ElementAutomation::selection_owner(*item) != this || !item->accessibility_ ||
+            !item->accessibility_->selected || *item->accessibility_->selected == on) {
+            throw std::invalid_argument("Expected changed selection items belonging to this container");
+        }
     }
-    for (const auto& e : updates) {
-        e->invalidate();
-    }
-    if (updates.empty()) {
-        return true;
-    }
+    for (const auto& [item, on] : updates) { item->accessibility_->selected = on; }
+    for (const auto& update : updates) { update.item->invalidate(); }
     if (host_window() && UiaClientsAreListening()) {
-        for (const auto& e : updates) {
-            if (auto peer = ElementAutomation::simple(*e)) {
+        for (const auto& [item, on] : updates) {
+            const auto current = [&] {
+                return ElementAutomation::selection_owner(*item) == this && item->accessibility_ &&
+                    item->accessibility_->selected == on;
+            };
+            if (!current()) { continue; }
+            if (auto peer = ElementAutomation::simple(*item)) {
                 VARIANT old{}, now{};
                 old.vt = now.vt = VT_BOOL;
-                const bool on = e.get() == this && action != SelectionAction::remove;
                 now.boolVal = on ? VARIANT_TRUE : VARIANT_FALSE;
                 old.boolVal = on ? VARIANT_FALSE : VARIANT_TRUE;
                 UiaRaiseAutomationPropertyChangedEvent(peer.get(), UIA_SelectionItemIsSelectedPropertyId, old, now);
+                if (!action || !current()) { continue; }
                 UiaRaiseAutomationEvent(peer.get(), on ? (action == SelectionAction::select
                                                               ? UIA_SelectionItem_ElementSelectedEventId
                                                               : UIA_SelectionItem_ElementAddedToSelectionEventId)
@@ -291,10 +305,6 @@ bool Element::select_item(SelectionAction action) {
             }
         }
     }
-    if (changed) {
-        changed();
-    }
-    return true;
 }
 void ElementAutomation::properties(Element& e, const ElementAccessibility* old) {
     if (!e.host_window() || !e.host_window()->automation_ || !UiaClientsAreListening()) {

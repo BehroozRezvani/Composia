@@ -208,6 +208,8 @@ private:
     Signal<const ScrollPosition&> scrolled_;
 };
 
+// Queries that construct a row (its label, content, command and metadata) must
+// leave the list and its backing model intact until construction finishes.
 struct Items {
     std::size_t count{};
     std::function<std::wstring(std::size_t)> label;
@@ -378,16 +380,16 @@ private:
     // Selects a row, or makes a row that cannot be selected current, without scrolling.
     bool move_to(std::size_t, bool extend = false, bool toggle = false);
     bool selected_row(std::size_t i) const { return std::ranges::binary_search(selection_, i); }
+    auto selection_guard() const;
     bool change_row(std::size_t, SelectionAction);
     void select_range(std::size_t first, std::size_t last, bool additive);
-    void commit_selection(std::vector<std::size_t>);
+    void commit_selection(std::vector<std::size_t>, SelectionAction = SelectionAction::select);
     Element* find_row(std::size_t) const;
     [[nodiscard]] float row_width() const noexcept;
     std::vector<wil::com_ptr<IRawElementProviderSimple>> selection_providers();
     HRESULT item_runtime_id(std::size_t, SAFEARRAY**) const;
     void set_current(Index);
     void invalidate_row(std::size_t);
-    void synchronize_selection();
     void on_focus_changed(bool gained) override;
     void on_layout_updated() override;
     void on_detaching() noexcept override;
@@ -408,6 +410,7 @@ private:
     mutable std::vector<std::vector<std::size_t>> peerGroups_;
     mutable std::unordered_map<std::size_t, std::size_t> peerGroup_;
     std::vector<std::size_t> selection_;
+    std::uint64_t selectionRevision_{};
     Index current_, anchor_;
     RowRange visible_{};
     Signal<RowRange> visibleChanged_;

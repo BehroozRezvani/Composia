@@ -498,7 +498,78 @@ int popup(const testing::Options&) {
     return 0;
 }
 
+void selection_inputs(ui::ListSelection mode) {
+    ui::Items items{1000, [](std::size_t i) { return std::to_wstring(i); }};
+    auto list = std::make_shared<ui::List>(L"Rows", items, 20, 60, ui::ListRole::list, mode);
+    ElementTree tree(list);
+    tree.set_viewport({120, 60});
+    tree.update_layout();
+    require(list->request_focus(), "List focus");
+    int changes{};
+    auto watch = list->on_selection([&](ui::List::Index row) {
+        ++changes;
+        require(row == list->selected(), "Inconsistent selection change");
+        if (row) {
+            require(list->current() == row && list->selection_anchor() == row && list->selected_rows().size() == 1,
+                "Selection notified before keyboard position or anchor changed");
+        }
+        for (std::size_t i = 0; i < 3; ++i) {
+            auto* item = tree.hit_test({8, 10.f + 20.f * static_cast<float>(i)});
+            require(item && item->accessibility()->selected == (i == row), "Selection notified before rows updated");
+        }
+    });
+    tree.pointer({PointerEvent::Kind::down, {8, 50}, PointerEvent::Button::left});
+    tree.pointer({PointerEvent::Kind::up, {8, 50}, PointerEvent::Button::left});
+    require(list->selected() == 2 && changes == 1, "Pointer selection");
+    tree.key({VK_UP, true});
+    require(list->selected() == 1 && changes == 2, "Keyboard selection");
+    auto* third = tree.hit_test({8, 50});
+    require(third && third->select_item(SelectionAction::select) && list->selected() == 2 && changes == 3,
+        "Automation selection");
+    require(third->select_item(SelectionAction::select) && changes == 3, "Duplicate selection notified twice");
+    if (mode == ui::ListSelection::single) {
+        require(!list->select(1, SelectionAction::add) && list->selected() == 2 && list->current() == 2 && changes == 3,
+            "Single selection accepted a second item");
+    }
+    require(third->select_item(SelectionAction::remove) && !list->selected() && changes == 4,
+        "Automation failed to clear the selection");
+    require(list->select(999) && list->selected() == 999 && changes == 5, "Offscreen selection");
+    require(third->select_item(SelectionAction::select) && list->selected() == 2 && changes == 6,
+        "Automation left an offscreen row selected");
+}
+
+void selection_reentry() {
+    auto list = std::make_shared<ui::List>(L"Rows", ui::Items{});
+    auto items = ui::Items::strings({L"One", L"Two"});
+    items.selectable = [&](std::size_t) {
+        list->set_items({});
+        return true;
+    };
+    list->set_items(items);
+    require(!list->select(1) && !list->items().count && !list->selected(), "Selected a replaced row");
+    items.selectable = {};
+    items.command = [&](std::size_t) {
+        list->set_items({});
+        return std::shared_ptr<ui::Command>{};
+    };
+    list->set_items(items);
+    require(!list->go_to(1) && !list->items().count && !list->current(), "Navigated to a replaced row");
+    list->set_items(ui::Items::strings({L"One", L"Two"}));
+    auto watch = list->on_selection([&](ui::List::Index) { list.reset(); });
+    require(list->go_to(1) && !list, "A selection listener could not release its list");
+    for (bool indexed : {false, true}) {
+        auto source = ui::Items::strings({L"One", L"Two"});
+        if (indexed) { source.findPrefix = [](std::wstring_view, std::size_t) { return ui::List::Index{1}; }; }
+        list = std::make_shared<ui::List>(L"Rows", source);
+        watch = list->on_selection([&](ui::List::Index) { list.reset(); });
+        require(list->type_ahead(L"t") && !list, "Type-ahead reused a released list");
+    }
+}
+
 int multiselect(const testing::Options&) {
+    selection_reentry();
+    selection_inputs(ui::ListSelection::single);
+    selection_inputs(ui::ListSelection::multiple);
     unsigned labels{};
     ui::Items data{1000000, [&](std::size_t i) { ++labels; return std::to_wstring(i); }};
     data.selectable = [](std::size_t i) { return i != 2; };
