@@ -15,6 +15,11 @@ namespace composia::controls {
 namespace {
 namespace interactions = winrt::Windows::UI::Composition::Interactions;
 
+bool selection_required(const List& list) {
+    const auto* state = list.accessibility();
+    return state && state->selection && state->selection->required;
+}
+
 // An STA owner receives the compositor's position samples on the window thread. Queue the
 // layout work through Application so exceptions follow the normal window callback path.
 struct RowMotionOwner : winrt::implements<RowMotionOwner, interactions::IInteractionTrackerOwner, winrt::non_agile> {
@@ -399,6 +404,9 @@ void List::commit_selection(std::vector<std::size_t> next, SelectionAction actio
 bool List::change_row(std::size_t index, SelectionAction action) {
     const auto current = selection_guard();
     if (!selectable(index) || !current() || !available(index) || !current() || !enabled()) { return false; }
+    if (action == SelectionAction::remove && selection_.size() == 1 && selected() == index && selection_required(*this)) {
+        return false;
+    }
     if (!multiple_) {
         if (action == SelectionAction::add && selected() && selected() != index) { return false; }
         if (action == SelectionAction::remove) {
@@ -437,6 +445,7 @@ void List::select_range(std::size_t first, std::size_t last, bool additive) {
         if ((allowed && (!command || command->enabled.get())) || (additive && selected_row(i))) { next.push_back(i); }
     }
     if (additive) { next.insert(next.end(), end, selection_.end()); }
+    if (next.empty() && selection_required(*this)) { return; }
     commit_selection(std::move(next));
 }
 Element* List::find_row(std::size_t index) const {
@@ -447,14 +456,11 @@ Element* List::find_row(std::size_t index) const {
 bool List::move_to(std::size_t index, bool extend, bool toggle) {
     const auto current = selection_guard();
     if (separator(index) || !available(index) || !current()) { return false; }
-    if (multiple_) {
-        if (extend) {
-            if (!anchor_) { anchor_ = current_.value_or(index); }
-            set_current(index);
-            select_range(std::min(*anchor_, index), std::max(*anchor_, index), toggle);
-            return true;
-        }
-        anchor_ = index;
+    if (multiple_ && extend) {
+        if (!anchor_) { anchor_ = current_.value_or(index); }
+        set_current(index);
+        select_range(std::min(*anchor_, index), std::max(*anchor_, index), toggle);
+        return true;
     }
     const bool canSelect = selectable(index);
     if (!current()) { return false; }
@@ -464,6 +470,7 @@ bool List::move_to(std::size_t index, bool extend, bool toggle) {
         }
         return select(index);
     }
+    if (multiple_) { anchor_ = index; }
     realize(index);
     set_current(index);
     return true;
@@ -606,6 +613,7 @@ bool List::on_context_menu(const ContextMenuEvent& e) {
 }
 bool List::select(Index index) {
     if (index) { return select(*index, SelectionAction::select); }
+    if (!selection_.empty() && selection_required(*this)) { return false; }
     anchor_.reset();
     commit_selection({});
     return true;

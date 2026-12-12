@@ -538,6 +538,39 @@ void selection_inputs(ui::ListSelection mode) {
         "Automation left an offscreen row selected");
 }
 
+void required_selection(ui::ListSelection mode) {
+    auto items = ui::Items::strings({L"General", L"Reading", L"Accounts"});
+    auto list = std::make_shared<ui::List>(L"Sections", items, 20, 40, ui::ListRole::list, mode);
+    ElementTree tree(list);
+    tree.set_viewport({120, 40});
+    list->select(1);
+    auto state = *list->accessibility();
+    state.selection->required = true;
+    list->set_accessibility(std::move(state));
+    auto* reading = tree.hit_test({8, 30});
+    int changes{};
+    auto watch = list->on_selection([&](ui::List::Index) { ++changes; });
+    require(reading && !reading->select_item(SelectionAction::remove) && !list->select(1, SelectionAction::remove) &&
+        !list->select(std::nullopt), "Cleared the last required selection");
+    require(list->selected() == 1 && list->current() == 1 && list->selection_anchor() == 1 &&
+        reading->accessibility()->selected == true && changes == 0, "Rejected clear disturbed the selected section");
+    require(list->select(0) && list->selected() == 0 && changes == 1, "Could not switch required selection");
+    list->set_items(items);
+    auto* general = tree.hit_test({8, 10});
+    require(!list->selected() && !list->current() && general && general->accessibility()->selected == false &&
+        changes == 2, "A model reset invented a required selection");
+    require(list->select(0) && changes == 3, "Could not select after a model reset");
+    if (mode == ui::ListSelection::multiple) {
+        list->replace_items(items, 2, 0);
+        auto* first = tree.hit_test({8, 10});
+        require(first && first->accessibility()->selected == false && list->selected() == 2 &&
+            !list->select(2, SelectionAction::remove) && list->current() == 0 && changes == 3,
+            "An offscreen required selection was replaced by a visible row");
+        require(list->select(0, SelectionAction::add) && list->select(2, SelectionAction::remove) &&
+            list->selected() == 0 && changes == 5, "Removing one of two required selections failed");
+    }
+}
+
 void selection_reentry() {
     auto list = std::make_shared<ui::List>(L"Rows", ui::Items{});
     auto items = ui::Items::strings({L"One", L"Two"});
@@ -567,6 +600,8 @@ void selection_reentry() {
 }
 
 int multiselect(const testing::Options&) {
+    required_selection(ui::ListSelection::single);
+    required_selection(ui::ListSelection::multiple);
     selection_reentry();
     selection_inputs(ui::ListSelection::single);
     selection_inputs(ui::ListSelection::multiple);

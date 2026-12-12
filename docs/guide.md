@@ -498,6 +498,9 @@ rows that are not realized. For indexed data sources, supply `findPrefix` to sea
 scans labels when the user types. Call `set_items` when the backing collection changes, and
 `replace_items` when the rows change under a view that stays, such as a tree row opening: it
 keeps the scroll position and takes the selected and current rows from the owner.
+If selection is required, the list rejects attempts to clear the last selected row.
+`set_items` starts a new model with no selection. Select the initial row explicitly
+or supply it to `replace_items`.
 The control owns the child elements used for realization and popup placement.
 
 ## Accessibility
@@ -544,7 +547,8 @@ host window determine whether it can take focus or perform an action.
 
 Setters run on the application's UI thread. Use `set_accessible_value` for a value change
 and `set_accessibility` to replace the description. A required group selects its first
-remaining item if its selection disappears. Omitting a value setter makes
+remaining item if its selection disappears. Virtual lists manage their own selection
+because the selected row may be offscreen. Omitting a value setter makes
 the value read-only. A control's own `on_key` can handle a key before the default action.
 `labeledBy`, `describedBy` and `controllerFor` are weak relationships to accessible elements
 in any window of the application, such as a field's popup list in a `PopupWindow`. Provide a translated `localizedControlType` for a custom role.

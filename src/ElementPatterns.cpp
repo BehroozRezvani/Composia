@@ -213,7 +213,8 @@ void ElementAutomation::reconcile_selection(Element& parent, Element* added) {
             break;
         }
     }
-    if (!found && first && rules.required) {
+    // A model-backed item can have its required selection entirely outside the realized rows.
+    if (!found && first && rules.required && !(rules.providers && first->accessibility_->select)) {
         changed.push_back(first);
     }
     for (auto* item : changed) {
