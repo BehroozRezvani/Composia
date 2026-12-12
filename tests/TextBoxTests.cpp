@@ -2,6 +2,7 @@
 #include <composia/ScopedSurfaceDraw.hpp>
 #include <composia/ElementAccessibility.hpp>
 #include <composia/TextBox.hpp>
+#include <composia/Log.hpp>
 #include <vector>
 #include "support/TestSupport.hpp"
 #include <UIAutomation.h>
@@ -75,6 +76,9 @@ int cursor(const testing::Options& options) {
 }
 
 int password(const testing::Options& options) {
+    bool disclosed{};
+    set_log_handler([&](LogLevel, std::string_view event) { disclosed |= event.contains("secre"); });
+    const auto restore = wil::scope_exit([] { set_log_handler(nullptr); });
     Application app{options.warp};
     {
         auto edit = std::make_shared<TextBox>(TextBox::Options{.name = L"Password", .passwordChar = L'\x25CF', .maxLength = 5});
@@ -85,14 +89,7 @@ int password(const testing::Options& options) {
         for (const wchar_t c : std::wstring_view{L"secret!"}) { SendMessageW(window.hwnd(), WM_CHAR, c, 1); }
         require(edit->text() == L"secre", "The maximum length did not hold back typing");
         require(edit->options().passwordChar == L'\x25CF', "The password character was lost");
-        if (OpenClipboard(window.hwnd())) {
-            EmptyClipboard();
-            CloseClipboard();
-        }
         edit->select(0, -1);
-        edit->copy();
-        edit->cut();
-        require(edit->text() == L"secre" && !IsClipboardFormatAvailable(CF_UNICODETEXT), "A password was copied or cut");
         edit->set_max_length(7);
         SendMessageW(window.hwnd(), WM_CHAR, L't', 1);
         require(edit->text() == L"t", "Typing over the selection with a new limit");
@@ -100,6 +97,7 @@ int password(const testing::Options& options) {
         require(edit->text() == L"longer than the limit", "set_text was limited");
     }
     app.close();
+    require(!disclosed, "A diagnostic contained password text");
     return 0;
 }
 
@@ -201,8 +199,13 @@ int clipboard(const testing::Options&) {
     TextBox destination{{.name = L"To"}};
     source.select(0, -1);
     source.copy();
+    TextBox password{{.name = L"Password", .passwordChar = L'\x25CF'}, L"secret"};
+    password.select(0, -1);
+    password.copy();
+    password.cut();
+    require(password.text() == L"secret", "Cut removed password text");
     destination.paste();
-    require(source.text() == destination.text(), "Unicode clipboard round trip");
+    require(source.text() == destination.text(), "Password copy or cut replaced the Unicode clipboard");
     source.cut();
     require(source.text().empty() && source.undo(), "Cut did not participate in undo");
     destination.set_read_only(true);
@@ -435,8 +438,10 @@ int accessibility(const testing::Options& options) {
         auto root = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
         auto edit = std::make_shared<TextBox>(TextBox::Options{.name = L"Subject"}, L"日本語");
         auto second = std::make_shared<TextBox>(TextBox::Options{.name = L"Body", .multiline = true}, L"Second field");
+        auto password = std::make_shared<TextBox>(TextBox::Options{.name = L"Password", .passwordChar = L'\x25CF'}, L"secret");
         root->add(edit);
         root->add(second);
+        root->add(password);
         ElementWindow window{app, L"Accessible editor", 240, 160, root};
         window.show(SW_SHOWNOACTIVATE);
         flush(window);
@@ -487,6 +492,35 @@ int accessibility(const testing::Options& options) {
                 require(!!pattern, "Missing ValuePattern");
                 wil::unique_bstr replacement{SysAllocString(L"Changed by UI Automation")};
                 THROW_IF_FAILED(pattern->SetValue(replacement.get()));
+                wil::com_ptr<IUIAutomationElement> field;
+                THROW_IF_FAILED(walker->GetNextSiblingElement(sibling.get(), field.put()));
+                BOOL protectedText{};
+                require(!!field, "UIA lost the password editor");
+                THROW_IF_FAILED(field->get_CurrentIsPassword(&protectedText));
+                require(protectedText, "UIA did not mark the password as protected");
+                wil::unique_variant property;
+                THROW_IF_FAILED(field->GetCurrentPropertyValue(UIA_ValueValuePropertyId, property.addressof()));
+                const auto masked = [](BSTR value) {
+                    // Rich Edit can return password glyphs and a paragraph mark instead of an empty value.
+                    return !value || std::wstring_view{value, SysStringLen(value)}.find_first_not_of(L"\x25CF*\r\n") == std::wstring_view::npos;
+                };
+                require(property.vt != VT_BSTR || masked(property.bstrVal), "UIA exposed a password value");
+                wil::com_ptr<IUIAutomationValuePattern> secretValue;
+                THROW_IF_FAILED(field->GetCurrentPatternAs(UIA_ValuePatternId, IID_PPV_ARGS(secretValue.put())));
+                if (secretValue) {
+                    wil::unique_bstr result;
+                    const auto status = secretValue->get_CurrentValue(result.put());
+                    require(FAILED(status) || masked(result.get()), "ValuePattern exposed a password");
+                }
+                wil::com_ptr<IUIAutomationTextPattern> secretText;
+                THROW_IF_FAILED(field->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(secretText.put())));
+                if (secretText) {
+                    wil::com_ptr<IUIAutomationTextRange> document;
+                    THROW_IF_FAILED(secretText->get_DocumentRange(document.put()));
+                    wil::unique_bstr result;
+                    const auto status = document->GetText(-1, result.put());
+                    require(FAILED(status) || masked(result.get()), "TextPattern exposed a password");
+                }
             } catch (...) { error = std::current_exception(); }
             PostMessageW(hwnd, WM_CLOSE, 0, 0);
         });
