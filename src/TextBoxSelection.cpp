@@ -53,6 +53,15 @@ struct VisualLine {
         THROW_IF_FAILED(ScriptLayout(count, levels.data(), order.data(), nullptr));
     }
 
+    static float coordinate(ITextRange2& range, const wchar_t* text, LONG begin, LONG pos, LONG edge) {
+        if (pos > 0 && IS_SURROGATE_PAIR(text[pos - 1], text[pos])) { --pos; }
+        // tomEnd can belong to the next run, on the other side of the line.
+        THROW_IF_FAILED(range.SetRange(begin + pos + 1, begin + pos));
+        LONG x{}, y{};
+        THROW_IF_FAILED(range.GetPoint(tomClientCoord | tomStart | tomAllowOffClient | edge, &x, &y));
+        return float(x);
+    }
+
     template <class Emit>
     void spans(ITextRange2& range, LONG begin, LONG end, LONG first, LONG last, Emit emit) {
         // Include the following character for the direction of a space at a soft wrap.
@@ -64,14 +73,7 @@ struct VisualLine {
         const int length = static_cast<int>(SysStringLen(value.get()));
         if (!length) { return; }
         arrange(text, length, end - begin);
-        const auto point = [&](LONG pos, LONG edge) {
-            if (pos > 0 && IS_SURROGATE_PAIR(text[pos - 1], text[pos])) { --pos; }
-            // tomEnd can belong to the next run, on the other side of the line.
-            THROW_IF_FAILED(range.SetRange(begin + pos + 1, begin + pos));
-            LONG x{}, y{};
-            THROW_IF_FAILED(range.GetPoint(tomClientCoord | tomStart | tomAllowOffClient | edge, &x, &y));
-            return float(x);
-        };
+        const auto point = [&](LONG pos, LONG edge) { return coordinate(range, text, begin, pos, edge); };
         LONG left = -1, right = -1;
         const auto finish = [&] {
             if (left < 0) { return; }
@@ -101,6 +103,45 @@ struct VisualLine {
         finish();
     }
 };
+}
+
+std::vector<TextBox::Selection> TextBox::Host::visible_line(ITextRange2& range) {
+    sync();
+    const auto clip = box->viewport_bounds(true), origin = box->viewport_bounds();
+    const auto left = clip.x - origin.x, right = left + clip.width;
+    LONG l{}, t{}, r{}, b{}, hit{};
+    THROW_IF_FAILED(range.GetRect(tomClientCoord | tomStart, &l, &t, &r, &b, &hit));
+    if (b <= clip.y - origin.y || t >= clip.y - origin.y + clip.height) { return {}; }
+    wil::unique_bstr text;
+    THROW_IF_FAILED(range.GetText(text.put()));
+    const auto length = static_cast<int>(SysStringLen(text.get()));
+    if (!length) { return {}; }
+    VisualLine line{box->options(), box->host_window()->application().graphics().text_factory().get()};
+    line.arrange(text.get(), length, length);
+    std::vector<Selection> result;
+    // Horizontal clipping can split a bidirectional line into disjoint logical spans.
+    // Search each run in logical order, reversing the comparisons for RTL.
+    for (size_t i = 0; i < line.levels.size(); ++i) {
+        const LONG from = line.items[i].iCharPos, to = line.items[i + 1].iCharPos;
+        const bool rtl = (line.levels[i] & 1) != 0;
+        const auto boundary = [&](LONG edge, float x) {
+            LONG a = from, b = to;
+            while (a < b) {
+                const LONG mid = a + (b - a) / 2;
+                const float pos = VisualLine::coordinate(range, text.get(), 0, mid, edge);
+                const bool before = edge == TA_RIGHT ? pos <= x : pos < x;
+                if (before != rtl) { a = mid + 1; }
+                else { b = mid; }
+            }
+            return a;
+        };
+        LONG start = boundary(TA_RIGHT, left), end = boundary(TA_LEFT, right);
+        if (start > end) { std::swap(start, end); }
+        if (start == end) { continue; }
+        if (!result.empty() && result.back().end == start) { result.back().end = end; }
+        else { result.push_back({start, end}); }
+    }
+    return result;
 }
 
 std::vector<layout::Rect> TextBox::Host::range_rectangles(LONG first, LONG last) {

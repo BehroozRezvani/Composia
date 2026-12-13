@@ -12,6 +12,8 @@
 #include <map>
 #include <memory>
 
+struct ITextRange2;
+
 namespace composia {
 
 // SDK versions differ on INT versus LONG for the upper limit.
@@ -31,6 +33,7 @@ struct TextBox::Host final : ITextHost2,
     void deactivate() noexcept;
     void sync();
     IRawElementProviderSimple* automation_provider();
+    std::vector<Selection> visible_line(ITextRange2&);
     std::vector<layout::Rect> range_rectangles(LONG first, LONG last);
     LRESULT send(UINT, WPARAM = 0, LPARAM = 0) const;
     std::optional<LRESULT> input(UINT, WPARAM, LPARAM);

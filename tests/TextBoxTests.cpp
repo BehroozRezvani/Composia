@@ -684,6 +684,46 @@ void check_reading_view(ElementWindow& window, Element& root) {
     require(FAILED(range->AddToSelection()) && FAILED(range->RemoveFromSelection()),
             "A single-selection editor accepted a second selection");
     THROW_IF_FAILED(range->ScrollIntoView(FALSE));
+
+    const auto span = [&](LONG index) {
+        wil::com_ptr<IUnknown> item;
+        THROW_IF_FAILED(SafeArrayGetElement(visible.get(), &index, item.put()));
+        return range_text(*item.query<ITextRangeProvider>());
+    };
+    const auto line = L"start" + std::wstring(100, L'W') + L"end";
+    field->set_text(line);
+    for (const LONG at : {0L, static_cast<LONG>(line.size())}) {
+        field->select(at, at);
+        flush(window);
+        THROW_IF_FAILED(text->GetVisibleRanges(visible.put()));
+        require(visible && visible.get()->rgsabound->cElements == 1, "Expected a single visible span");
+        auto part = span(0);
+        require(!part.empty() && part.size() < line.size() && (at ? line.ends_with(part) : line.starts_with(part)),
+                "Visible text included the scrolled-out end of the line");
+    }
+    POINT scroll{100, 0};
+    field->send(EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&scroll));
+    root.set_clip(layout::Rect{0, 0, 4, 48});
+    flush(window);
+    THROW_IF_FAILED(text->GetVisibleRanges(visible.put()));
+    require(visible && visible.get()->rgsabound->cElements == 1 && !span(0).empty(),
+            "A scrolled letter in the left inset disappeared");
+    root.set_clip(std::nullopt);
+
+    // At the start, the right edge clips the logical start of the Hebrew run.
+    field->set_text(L"ABC" + std::wstring(100, L'א') + L"ב");
+    field->select(0, 0);
+    flush(window);
+    THROW_IF_FAILED(text->GetVisibleRanges(visible.put()));
+    require(visible && visible.get()->rgsabound->cElements == 2 && span(0) == L"ABC" && span(1).ends_with(L"ב"),
+            "A clipped bidirectional line lost its disjoint visible spans");
+
+    root.set_clip(layout::Rect{0, 45, 180, 24});
+    flush(window);
+    THROW_IF_FAILED(text->GetVisibleRanges(visible.put()));
+    require(!property(UIA_IsOffscreenPropertyId) && visible && visible.get()->rgsabound->cElements == 1 &&
+            span(0).empty(), "The blank area below a clipped line exposed text");
+    root.set_clip(std::nullopt);
     field->set_offset({800, 0});
     flush(window);
     THROW_IF_FAILED(text->GetVisibleRanges(visible.put()));

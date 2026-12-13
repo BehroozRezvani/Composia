@@ -212,9 +212,14 @@ HRESULT STDMETHODCALLTYPE TextBox::Host::Peer::RangeFromPoint(UiaPoint p, ITextR
     return S_OK;
 } CATCH_RETURN()
 wil::com_ptr<ITextRange2> TextBox::Host::Peer::visible() const {
+    if (!editor().options().multiline) {
+        // Scrolled letters can reach into the left inset.
+        const auto clip = host->box->viewport_bounds(true);
+        if (clip.width <= 0 || clip.height <= 0) { return {}; }
+        return at(0, length());
+    }
     auto b = bounds();
     if (b.height <= 0 || b.width <= 0) { return {}; }
-    if (!editor().options().multiline) { return at(0, length()); }
     auto first = hit({b.left, b.top});
     auto last = hit({b.left + b.width - 1, b.top + b.height - 1});
     auto r = at(std::min(first, last), std::max(first, last));
@@ -228,7 +233,23 @@ HRESULT STDMETHODCALLTYPE TextBox::Host::Peer::GetVisibleRanges(SAFEARRAY** out)
     if (!out) { return E_POINTER; }
     *out = nullptr;
     auto v = visible();
-    one(v ? make(std::move(v)).get() : nullptr, out);
+    if (!v || editor().options().multiline) {
+        one(v ? make(std::move(v)).get() : nullptr, out);
+        return S_OK;
+    }
+    const auto spans = host->visible_line(*v);
+    if (spans.empty()) {
+        one(make(at(0, 0)).get(), out);
+        return S_OK;
+    }
+    Array result{SafeArrayCreateVector(VT_UNKNOWN, 0, static_cast<ULONG>(spans.size()))};
+    THROW_IF_NULL_ALLOC(result.get());
+    LONG i{};
+    for (auto [start, end] : spans) {
+        THROW_IF_FAILED(SafeArrayPutElement(result.get(), &i, make(at(start, end)).get()));
+        ++i;
+    }
+    *out = result.release();
     return S_OK;
 } CATCH_RETURN()
 
