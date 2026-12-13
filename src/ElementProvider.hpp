@@ -7,6 +7,7 @@ struct ElementProvider : winrt::implements<ElementProvider, IRawElementProviderS
                                            IInvokeProvider, IValueProvider, IRangeValueProvider, ISelectionProvider,
                                            ISelectionItemProvider, IScrollProvider, IToggleProvider, IExpandCollapseProvider, winrt::non_agile> {
     explicit ElementProvider(Element&, ElementWindow&);
+    static auto retain(ElementWindow& owner, Element& control) { return owner.elements().reference(&control); }
     Element* element;
     ElementWindow& window; // Only accessed while element is connected.
     LONG id;

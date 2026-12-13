@@ -20,6 +20,11 @@ struct TextBox::Host final : ITextHost2,
                              IRichEditUiaInformation,
                              IRawElementProviderWindowlessSite,
                              IRicheditUiaOverrides {
+    struct Peer;
+    void create_peer();
+    void notify_edit(DWORD code) noexcept;
+    bool connecting{};
+    unsigned editRevision{};
     explicit Host(TextBox&);
     void initialize();
     void shutdown() noexcept;

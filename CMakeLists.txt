@@ -65,8 +65,12 @@ set(COMPOSIA_SOURCES
     ScreenCapture.cpp
     SwapChainSurface.cpp
     TextBox.cpp
+    TextBoxAttributes.cpp
     TextBoxAutomation.cpp
+    TextBoxComposition.cpp
     TextBoxHost.cpp
+    TextBoxPeer.cpp
+    TextBoxRange.cpp
     TextBoxSelection.cpp
     TextLayout.cpp
     TextureSurface.cpp

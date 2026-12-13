@@ -291,6 +291,12 @@ struct CompositionSession
     }
 };
 
+std::wstring range_text(ITextRangeProvider& range, int limit = -1) {
+    wil::unique_bstr text;
+    THROW_IF_FAILED(range.GetText(limit, text.put()));
+    return {text.get(), SysStringLen(text.get())};
+}
+
 int composition_input(const testing::Options& options) {
     Application app{options.warp};
     {
@@ -319,6 +325,8 @@ int composition_input(const testing::Options& options) {
         wil::com_ptr<ITfContext> context;
         THROW_IF_FAILED(document->GetTop(context.put()));
         require(!!context, "Focused editor has no TSF context");
+        SendMessageW(window.hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
+        auto peer = automation_peer(*box).query<ITextEditProvider>();
         auto session = winrt::make_self<CompositionSession>(context.get());
         const auto edit = [&] {
             HRESULT result{};
@@ -327,9 +335,16 @@ int composition_input(const testing::Options& options) {
         };
         edit();
         require(box->text() == L"にほん", "TSF preedit did not appear in the editor");
+        wil::com_ptr<ITextRangeProvider> span;
+        THROW_IF_FAILED(peer->GetActiveComposition(span.put()));
+        require(span && range_text(*span) == L"にほん", "The reader lost the composing text");
+        THROW_IF_FAILED(peer->GetConversionTarget(span.put()));
+        require(span && range_text(*span) == L"にほん", "The reader lost the conversion target");
         edit();
         require(box->text() == L"日本" && first->text() == L"Draft",
                 "TSF commit reached the wrong field or lost preedit");
+        THROW_IF_FAILED(peer->GetActiveComposition(span.put()));
+        require(!span, "A committed composition was still active");
     }
     app.close();
     return 0;
@@ -474,6 +489,115 @@ int rendering(const testing::Options& options) {
     return 0;
 }
 }
+
+int automation_ranges(const testing::Options& options) {
+    Application app{options.warp};
+    {
+        auto root = std::make_shared<Element>();
+        auto field = std::make_shared<TextBox>(TextBox::Options{.name = L"Draft", .multiline = true}, L"One two ONE");
+        root->add(field);
+        ElementWindow window{app, L"Editor ranges", 320, 120, root};
+        window.show(SW_SHOWNOACTIVATE);
+        flush(window);
+        SendMessageW(window.hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
+        auto peer = automation_peer(*field);
+        require(!!peer, "Missing editor peer");
+        auto text = peer.query<ITextProvider2>();
+        auto value = peer.query<IValueProvider>();
+        const auto focusable = [&] {
+            wil::unique_variant v;
+            THROW_IF_FAILED(peer->GetPropertyValue(UIA_IsKeyboardFocusablePropertyId, v.addressof()));
+            require(v.vt == VT_BOOL, "Missing keyboard focusability");
+            return v.boolVal == VARIANT_TRUE;
+        };
+        field->set_focusable(false);
+        require(!focusable(), "The peer ignored disabled keyboard focus");
+        field->set_focusable(true);
+        root->set_enabled(false);
+        require(!focusable() && value->SetValue(L"disabled") == static_cast<HRESULT>(UIA_E_ELEMENTNOTENABLED),
+                "An ancestor disabled the field but left it actionable");
+        root->set_enabled(true);
+        window.set_enabled(false);
+        require(!focusable(), "Disabled window reported a focusable editor");
+        window.set_enabled(true);
+        require(focusable() && window.focus_element(*field), "The editor did not regain focusability");
+
+        wil::com_ptr<ITextRangeProvider> doc, copy, hit;
+        THROW_IF_FAILED(text->get_DocumentRange(doc.put()));
+        THROW_IF_FAILED(doc->Clone(copy.put()));
+        BOOL same{};
+        THROW_IF_FAILED(doc->Compare(copy.get(), &same));
+        require(same && range_text(*doc, 3) == L"One" && range_text(*doc, 0).empty(),
+                "Reading a prefix changed the range");
+        auto search = wil::make_bstr(L"one");
+        THROW_IF_FAILED(doc->FindText(search.get(), TRUE, TRUE, hit.put()));
+        require(hit && range_text(*hit) == L"ONE", "Backward search missed the final word");
+        THROW_IF_FAILED(hit->Select());
+        require(field->selection().start == 8 && field->selection().end == 11, "Search result selected the wrong text");
+        BOOL active{};
+        THROW_IF_FAILED(text->GetCaretRange(&active, copy.put()));
+        require(active && range_text(*copy).empty(), "The active caret is not a point");
+        THROW_IF_FAILED(copy->ExpandToEnclosingUnit(TextUnit_Word));
+        require(range_text(*copy) == L"ONE", "Expanding the end caret lost the last word");
+        int distance{};
+        THROW_IF_FAILED(hit->CompareEndpoints(TextPatternRangeEndpoint_Start, doc.get(), TextPatternRangeEndpoint_Start, &distance));
+        require(distance == 8, "Range offset disagrees with the selection");
+
+        wil::unique_variant font;
+        THROW_IF_FAILED(doc->GetAttributeValue(UIA_FontNameAttributeId, font.addressof()));
+        require(font.vt == VT_BSTR && SysStringLen(font.bstrVal), "No text font");
+        THROW_IF_FAILED(doc->FindAttribute(UIA_FontNameAttributeId, font, FALSE, copy.put()));
+        require(copy && range_text(*copy) == field->text(), "Font search missed a matching run");
+        field->select(0, 0);
+        field->replace_selection(L"New ");
+        require(range_text(*hit) == L"ONE", "An insertion before the range invalidated its text");
+        THROW_IF_FAILED(hit->Select());
+        require(field->selection().start == 12, "The range did not move with its text");
+
+        root->remove(*field);
+        root->add(field);
+        flush(window);
+        wil::unique_bstr old;
+        require(hit->GetText(-1, old.put()) == static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE) && !old &&
+                value->SetValue(L"stale") == static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE), "A detached reader reached the new attachment");
+        auto fresh = automation_peer(*field);
+        THROW_IF_FAILED(fresh.query<IValueProvider>()->SetValue(L"Replacement"));
+        require(field->text() == L"Replacement", "A new peer could not edit the reattached field");
+    }
+    app.close();
+    return 0;
+}
+
+void range_movement(IUIAutomationElement& node) {
+    wil::com_ptr<IUIAutomationTextPattern> pattern;
+    THROW_IF_FAILED(node.GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(pattern.put())));
+    require(!!pattern, "No text pattern on the editor");
+    wil::com_ptr<IUIAutomationTextRange> range;
+    THROW_IF_FAILED(pattern->get_DocumentRange(range.put()));
+    int moved{};
+    const auto check = [&](int count, std::wstring_view expected) {
+        wil::unique_bstr text;
+        THROW_IF_FAILED(range->GetText(-1, text.put()));
+        require(text && std::wstring_view(text.get()) == expected, "Wrong text after moving across a joined emoji");
+        require(moved == count, "Wrong number of units moved");
+    };
+    THROW_IF_FAILED(range->Move(TextUnit_Character, 1, &moved));
+    check(1, L"👩‍💻");
+    THROW_IF_FAILED(range->Move(TextUnit_Character, 2, &moved));
+    check(2, L"B");
+    THROW_IF_FAILED(range->Move(TextUnit_Character, -2, &moved));
+    check(-2, L"👩‍💻");
+    // A large forward move lands on the final visible character, even from a nonzero offset.
+    THROW_IF_FAILED(range->Move(TextUnit_Character, INT_MAX, &moved));
+    check(6, L"C");
+
+    THROW_IF_FAILED(pattern->get_DocumentRange(range.put()));
+    constexpr auto start = TextPatternRangeEndpoint_Start;
+    THROW_IF_FAILED(range->MoveEndpointByUnit(start, TextUnit_Character, 1, &moved));
+    THROW_IF_FAILED(range->MoveEndpointByUnit(start, TextUnit_Format, 2, &moved));
+    check(2, L"BC");
+}
+
 // A text box moved from one container to another, as a page built again moves its fields: UI
 // Automation still finds it, and its value.
 int accessibility_moved(const testing::Options& options) {
@@ -482,7 +606,7 @@ int accessibility_moved(const testing::Options& options) {
         auto root = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
         auto first = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
         auto second = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
-        auto edit = std::make_shared<TextBox>(TextBox::Options{.name = L"Moved"}, L"kept");
+        auto edit = std::make_shared<TextBox>(TextBox::Options{.name = L"Moved"}, L"A👩‍💻BC");
         // Named by its own description, as a labelled field is.
         edit->set_accessibility({.name = L"Moved", .controlType = UIA_EditControlTypeId});
         first->add(edit);
@@ -521,7 +645,8 @@ int accessibility_moved(const testing::Options& options) {
                 require(!!pattern, "The moved editor has no ValuePattern");
                 wil::unique_bstr value;
                 THROW_IF_FAILED(pattern->get_CurrentValue(value.put()));
-                require(value && std::wstring_view(value.get()) == L"kept", "The moved editor's value");
+                require(value && std::wstring_view(value.get()) == L"A👩‍💻BC", "The moved editor's value");
+                range_movement(*node);
             } catch (...) { error = std::current_exception(); }
             PostMessageW(hwnd, WM_CLOSE, 0, 0);
         });
@@ -638,6 +763,7 @@ int main(int argc, char** argv) {
                         {{"editing", editing},
                          {"password", password},
                          {"accessibility-moved", accessibility_moved},
+                         {"automation-ranges", automation_ranges},
                          {"cursor", cursor},
                          {"rendering", rendering},
                          {"clipboard", clipboard},

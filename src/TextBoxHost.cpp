@@ -164,9 +164,12 @@ void TextBox::Host::focus(bool value) {
     invalidate();
 }
 void TextBox::Host::deactivate() noexcept {
-    // Clients let go of the provider, which stays: Rich Edit makes one per text services, and
-    // refuses another for an editor that leaves a tree and joins one again.
-    if (provider) { UiaDisconnectProvider(provider.get()); }
+    auto restore = wil::scope_exit([&, previous = std::exchange(connecting, true)] { connecting = previous; });
+    if (provider) {
+        UiaDisconnectProvider(provider.get());
+        // Only the native Rich Edit provider must survive a move to another tree.
+        if (box && !box->options().passwordChar) { provider.reset(); }
+    }
     try {
         focus(false);
     } catch (...) { LOG_CAUGHT_EXCEPTION(); }
@@ -346,10 +349,11 @@ HRESULT TextBox::Host::TxGetPropertyBits(DWORD mask, DWORD* bits) {
     return S_OK;
 }
 HRESULT TextBox::Host::TxNotify(DWORD code, void*) {
+    wil::com_ptr<Host> self = this;
     if (code == EN_CHANGE || code == EN_SELCHANGE || code == EN_VSCROLL || code == EN_HSCROLL) { invalidate(); }
+    if (code == EN_CHANGE || code == EN_SELCHANGE) { notify_edit(code); }
     if (code == EN_CHANGE && box && !changePending && box->host_window()) {
         try {
-            wil::com_ptr<Host> self = this;
             changePending = box->host_window()->application().post([self] {
                 self->changePending = false;
                 if (self->box && self->box->host_window()) { self->box->changed_.emit(); }

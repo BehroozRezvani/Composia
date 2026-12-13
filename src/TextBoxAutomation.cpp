@@ -5,15 +5,41 @@
 namespace composia {
 IRawElementProviderSimple* TextBox::Host::automation_provider() {
     THROW_HR_IF(static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE), !hwnd());
+    THROW_HR_IF(static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE), connecting);
+    wil::com_ptr<Host> self = this;
+    connecting = true;
+    auto finish = wil::scope_exit([&] { connecting = false; });
     sync();
     if (!provider) {
         static std::atomic<LONG> nextSite{};
         siteId = ++nextSite;
+        if (!box->options().passwordChar) {
+            create_peer();
+            return provider.get();
+        }
         const auto factory = engine.query<IRicheditWindowlessAccessibility>();
         THROW_IF_FAILED(factory->CreateProvider(this, provider.put()));
     }
     return provider.get();
 }
+
+void TextBox::Host::notify_edit(DWORD code) noexcept try {
+    if (connecting || !box || box->options().passwordChar || !UiaClientsAreListening()) { return; }
+    // A listener on the window can precede the first request for this child.
+    auto current = provider ? provider : ElementAutomation::simple(*box);
+    if (!current) { return; }
+    if (code == EN_SELCHANGE) {
+        UiaRaiseAutomationEvent(current.get(), UIA_Text_TextSelectionChangedEventId);
+        return;
+    }
+    // Publishing may detach the field or synchronously change it again.
+    const auto revision = ++editRevision;
+    UiaRaiseAutomationEvent(current.get(), UIA_Text_TextChangedEventId);
+    if (revision == editRevision && current == provider) {
+        ElementProvider::notify_property(*current, UIA_ValueValuePropertyId);
+    }
+} catch (...) { LOG_CAUGHT_EXCEPTION(); }
+
 HRESULT TextBox::Host::GetAdjacentFragment(NavigateDirection dir, IRawElementProviderFragment** out) noexcept {
     if (!out) { return E_POINTER; }
     *out = nullptr;
