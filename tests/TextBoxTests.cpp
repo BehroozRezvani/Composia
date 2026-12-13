@@ -569,6 +569,64 @@ int rendering(const testing::Options& options) {
 }
 }
 
+void check_reading_view(ElementWindow& window, Element& root) {
+    auto field = std::make_shared<TextBox>(TextBox::Options{.name = L"Preview", .readOnly = true}, L"Read only");
+    root.add(field);
+    flush(window);
+    auto peer = automation_peer(*field);
+    require(!!peer, "Missing preview");
+    auto value = peer.query<IValueProvider>();
+    BOOL readOnly{};
+    THROW_IF_FAILED(value->get_IsReadOnly(&readOnly));
+    require(readOnly && FAILED(value->SetValue(L"changed")), "The preview allowed editing");
+    auto fragment = peer.query<IRawElementProviderFragment>();
+    THROW_IF_FAILED(fragment->SetFocus());
+    UiaRect bounds{};
+    THROW_IF_FAILED(fragment->get_BoundingRectangle(&bounds));
+    require(field->focused() && bounds.width > 0 && bounds.height > 0, "The preview was not exposed");
+    auto text = peer.query<ITextProvider2>();
+    SupportedTextSelection selection{};
+    THROW_IF_FAILED(text->get_SupportedTextSelection(&selection));
+    require(selection == SupportedTextSelection_Single, "Unexpected selection model");
+    wil::com_ptr<ITextRangeProvider> range;
+    THROW_IF_FAILED(text->RangeFromPoint({bounds.left, bounds.top}, range.put()));
+    require(range && range_text(*range).empty(), "The point did not return a caret");
+    THROW_IF_FAILED(range->ExpandToEnclosingUnit(TextUnit_Line));
+    require(range_text(*range) == field->text(), "Line expansion lost visible text");
+    THROW_IF_FAILED(range->ScrollIntoView(TRUE));
+    wil::com_ptr<IRawElementProviderSimple> enclosing;
+    THROW_IF_FAILED(range->GetEnclosingElement(enclosing.put()));
+    require(enclosing == peer, "A range lost its owner");
+    using Array = wil::unique_any<SAFEARRAY*, decltype(&SafeArrayDestroy), SafeArrayDestroy>;
+    Array children, visible;
+    THROW_IF_FAILED(range->GetChildren(children.put()));
+    THROW_IF_FAILED(text->GetVisibleRanges(visible.put()));
+    require(children && !children.get()->rgsabound->cElements && visible && visible.get()->rgsabound->cElements == 1,
+            "A plain text line should expose a single visible range and no embedded objects");
+
+    auto start = TextPatternRangeEndpoint_Start, end = TextPatternRangeEndpoint_End;
+    wil::com_ptr<ITextRangeProvider> doc;
+    THROW_IF_FAILED(text->get_DocumentRange(doc.put()));
+    THROW_IF_FAILED(range->MoveEndpointByRange(start, doc.get(), end));
+    require(range_text(*range).empty(), "Moving to the end left a nonempty range");
+    THROW_IF_FAILED(range->MoveEndpointByRange(start, doc.get(), start));
+    THROW_IF_FAILED(range->MoveEndpointByRange(end, doc.get(), start));
+    int moved{};
+    THROW_IF_FAILED(range->MoveEndpointByUnit(end, TextUnit_Character, 4, &moved));
+    require(moved == 4 && range_text(*range) == L"Read", "The endpoint missed the first word");
+    auto only = wil::make_bstr(L"only");
+    wil::com_ptr<ITextRangeProvider> match;
+    THROW_IF_FAILED(range->FindText(only.get(), FALSE, FALSE, match.put()));
+    require(!match, "Search escaped its range");
+    THROW_IF_FAILED(doc->FindText(only.get(), FALSE, FALSE, match.put()));
+    require(match && range_text(*match) == L"only", "Search missed the final word");
+    field->set_offset({800, 0});
+    flush(window);
+    THROW_IF_FAILED(text->GetVisibleRanges(visible.put()));
+    require(visible && !visible.get()->rgsabound->cElements, "An offscreen field reported visible text");
+    root.remove(*field);
+}
+
 int automation_ranges(const testing::Options& options) {
     Application app{options.warp};
     {
@@ -616,6 +674,14 @@ int automation_ranges(const testing::Options& options) {
         BOOL active{};
         THROW_IF_FAILED(text->GetCaretRange(&active, copy.put()));
         require(active && range_text(*copy).empty(), "The active caret is not a point");
+        using Array = wil::unique_any<SAFEARRAY*, decltype(&SafeArrayDestroy), SafeArrayDestroy>;
+        Array caret;
+        THROW_IF_FAILED(copy->GetBoundingRectangles(caret.put()));
+        require(caret && caret.get()->rgsabound->cElements == 4, "The visible caret has no screen rectangle");
+        int moved{};
+        THROW_IF_FAILED(copy->Move(TextUnit_Character, 0, &moved));
+        require(!moved && range_text(*copy).empty(), "A zero move changed the caret");
+
         THROW_IF_FAILED(copy->ExpandToEnclosingUnit(TextUnit_Word));
         require(range_text(*copy) == L"ONE", "Expanding the end caret lost the last word");
         int distance{};
@@ -627,12 +693,49 @@ int automation_ranges(const testing::Options& options) {
         require(font.vt == VT_BSTR && SysStringLen(font.bstrVal), "No text font");
         THROW_IF_FAILED(doc->FindAttribute(UIA_FontNameAttributeId, font, FALSE, copy.put()));
         require(copy && range_text(*copy) == field->text(), "Font search missed a matching run");
+        // Uniform attributes round-trip through a backwards search, including the array of tab stops.
+        for (const auto id : {UIA_AnimationStyleAttributeId, UIA_BackgroundColorAttributeId, UIA_BulletStyleAttributeId,
+                              UIA_CapStyleAttributeId, UIA_CultureAttributeId, UIA_FontSizeAttributeId,
+                              UIA_FontWeightAttributeId, UIA_ForegroundColorAttributeId, UIA_HorizontalTextAlignmentAttributeId,
+                              UIA_IndentationFirstLineAttributeId, UIA_IndentationLeadingAttributeId,
+                              UIA_IndentationTrailingAttributeId, UIA_IsHiddenAttributeId, UIA_IsItalicAttributeId,
+                              UIA_IsReadOnlyAttributeId, UIA_IsSubscriptAttributeId, UIA_IsSuperscriptAttributeId,
+                              UIA_OutlineStylesAttributeId, UIA_StrikethroughStyleAttributeId, UIA_TabsAttributeId,
+                              UIA_TextFlowDirectionsAttributeId, UIA_UnderlineStyleAttributeId}) {
+            wil::unique_variant attribute;
+            THROW_IF_FAILED(doc->GetAttributeValue(id, attribute.addressof()));
+            require(attribute.vt != VT_EMPTY && attribute.vt != VT_UNKNOWN, "Missing uniform text attribute");
+            THROW_IF_FAILED(doc->FindAttribute(id, attribute, TRUE, copy.put()));
+            require(copy && range_text(*copy) == field->text(), "Backward attribute search lost part of the document");
+        }
+        wil::unique_variant missing;
+        THROW_IF_FAILED(doc->GetAttributeValue(UIA_AnnotationTypesAttributeId, missing.addressof()));
+        wil::com_ptr<IUnknown> unsupported;
+        THROW_IF_FAILED(UiaGetReservedNotSupportedValue(unsupported.put()));
+        require(missing.vt == VT_UNKNOWN && missing.punkVal == unsupported.get(), "Unsupported attribute lost its marker");
         field->select(0, 0);
         field->replace_selection(L"New ");
         require(range_text(*hit) == L"ONE", "An insertion before the range invalidated its text");
         THROW_IF_FAILED(hit->Select());
         require(field->selection().start == 12, "The range did not move with its text");
 
+        field->set_text(L"abc אבג xyz אבג");
+        THROW_IF_FAILED(text->get_DocumentRange(doc.put()));
+        wil::unique_variant flow;
+        THROW_IF_FAILED(doc->GetAttributeValue(UIA_TextFlowDirectionsAttributeId, flow.addressof()));
+        wil::com_ptr<IUnknown> mixed;
+        THROW_IF_FAILED(UiaGetReservedMixedAttributeValue(mixed.put()));
+        require(flow.vt == VT_UNKNOWN && flow.punkVal == mixed.get(), "A mixed direction was reported as uniform");
+        VARIANT rtl{};
+        rtl.vt = VT_I4;
+        rtl.lVal = FlowDirections_RightToLeft;
+        for (const bool back : {false, true}) {
+            THROW_IF_FAILED(doc->FindAttribute(UIA_TextFlowDirectionsAttributeId, rtl, back, copy.put()));
+            require(copy && range_text(*copy).starts_with(L"אבג"), "Search missed the Hebrew text");
+            THROW_IF_FAILED(copy->CompareEndpoints(TextPatternRangeEndpoint_Start, doc.get(),
+                                                   TextPatternRangeEndpoint_Start, &distance));
+            require(distance == (back ? 12 : 4), "Search returned the wrong occurrence");
+        }
         root->remove(*field);
         root->add(field);
         flush(window);
@@ -642,6 +745,8 @@ int automation_ranges(const testing::Options& options) {
         auto fresh = automation_peer(*field);
         THROW_IF_FAILED(fresh.query<IValueProvider>()->SetValue(L"Replacement"));
         require(field->text() == L"Replacement", "A new peer could not edit the reattached field");
+        root->remove(*field);
+        check_reading_view(window, *root);
     }
     app.close();
     return 0;
