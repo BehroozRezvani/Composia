@@ -678,6 +678,19 @@ int scrollbar(const testing::Options& options) {
     view->set_scroll_offset(300);
     flush(window);
     require(drawn->thumb.y == 74 && testing::matches(pixel(195, 86), 0xc03020), "The thumb did not follow the scroll offset");
+
+    auto& tree = window.elements();
+    tree.pointer({PointerEvent::Kind::down, {195, 86}, PointerEvent::Button::left});
+    tree.pointer({PointerEvent::Kind::move, {40, 86}});
+    flush(window);
+    require(drawn->dragging, "The thumb did not capture the drag");
+    content->set_preferred_size({200, 80});
+    flush(window);
+    tree.pointer({PointerEvent::Kind::up, {40, 86}, PointerEvent::Button::left});
+    drawn.reset();
+    content->set_preferred_size({200, 400});
+    flush(window);
+    require(drawn && !drawn->hovered && !drawn->dragging, "The returning thumb still looked hovered over the content");
     return 0;
 }
 int overlay(const testing::Options& options) {
