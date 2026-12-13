@@ -328,9 +328,21 @@ int hosted(const testing::Options& options) {
         flush(window);
         require(shown() && placed().top == px(50) && !visible_part(), "Revealing a hosted window kept its old place or region");
 
+        const auto width = host->bounds().width;
+        for (const auto clip : {layout::Rect{8, 0, width - 8, 40}, layout::Rect{0, 0, 96, 40}, layout::Rect{0, 0, width, 32}}) {
+            host->set_clip(clip);
+            flush(window);
+            const auto clipped = visible_part();
+            require(clipped && clipped->left == px(clip.x) && !clipped->top && clipped->right == px(clip.x + clip.width) &&
+                    clipped->bottom == px(50 + clip.height) - px(50), "The hosted child ignored its partial clip");
+        }
+        host->set_clip(std::nullopt);
+        flush(window);
+        require(!visible_part() && window.focus_element(*host) && GetFocus() == edit.hwnd(), "Focus the unclipped child");
+
         scroll->set_enabled(false);
         flush(window);
-        require(!IsWindowEnabled(edit.hwnd()), "A disabled ancestor left the hosted window enabled");
+        require(!IsWindowEnabled(edit.hwnd()) && GetFocus() != edit.hwnd(), "The disabled child kept focus or input");
         scroll->set_enabled(true);
         flush(window);
         require(IsWindowEnabled(edit.hwnd()), "Enabling the ancestor left the hosted window disabled");
@@ -363,6 +375,16 @@ int hosted(const testing::Options& options) {
         tab(edit.hwnd(), true);
         require(window.focused() && before->focused(), "Shift+Tab from the hosted window skipped the previous element");
         require(window.focus_element(*host) && GetFocus() == edit.hwnd(), "focus_element did not focus the hosted window");
+
+        after->set_focusable(false);
+        tab(edit.hwnd());
+        require(before->focused(), "Tab from the last hosted child did not wrap");
+        NativeControl outside{window, L"EDIT", WS_TABSTOP | WS_VISIBLE};
+        outside.set_bounds({0, 130, 100, 20});
+        require(window.focus_element(*host), "Return to the hosted child");
+        tab(edit.hwnd());
+        require(GetFocus() == outside.hwnd(), "Tab wrapped despite an outside native tab stop");
+        require(window.focus_element(*host), "Refocus before removal");
 
         content->remove(*host);
         flush(window);
