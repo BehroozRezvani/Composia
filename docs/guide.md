@@ -628,8 +628,15 @@ body->set_painter([](ScopedSurfaceDraw& draw, TextBox& box) {
 });
 ```
 
-An `ElementWindow` exposes its editors as UI Automation fragments. Clients can read,
-select and navigate native text ranges or edit the Value. Applications that install
+An `ElementWindow` exposes its editors as UI Automation fragments. In ordinary text
+fields, Composia uses live Rich Edit ranges for the Text and Text2 patterns. Edits
+before a range move its endpoints. If the field leaves the tree, discard its old
+peer and ranges and find the field again after it rejoins. TextEdit exposes the
+active composition in the focused field.
+
+Clients can read or replace the entire document through Value. A Value change
+subscription copies the full document on each change. For large documents,
+subscribe to text changes and read the ranges you need. Applications that install
 their own provider on the window take ownership of its automation tree.
 
 For interfaces built from child windows, `NativeControl` can host a standard EDIT:
