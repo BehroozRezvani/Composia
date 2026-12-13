@@ -470,7 +470,7 @@ marker.Offset({120, 32, 0});
 
 The helper assigns an implicit animation collection to the visual. If you already manage implicit animations on that visual, account for this replacement.
 
-[Try changing the duration and destination in the interactive guide](/guide/#animation).`
+[Try changing the duration and destination in the interactive guide](/guide/animation/).`
 
 export function reference(read: (path: string) => string, version: string): DocPage[] {
   function headers(catalog: Header[], optional: boolean) {

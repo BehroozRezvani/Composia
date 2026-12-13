@@ -86,6 +86,10 @@ test('search opens on shortcut, navigates to API and copies code', async ({ page
     await box.fill(query)
     await expect(page.locator('.results a').first()).toHaveAttribute('href', sitePath(href))
   }
+  for (const query of ['forceWarp', 'highContrast', 'COMPOSIA_BUILD_CONTROLS', 'x64-windows-static']) {
+    await box.fill(query)
+    await expect(page.locator('.results')).toContainText(new RegExp(query, 'i'))
+  }
   await box.fill('implicit_offset')
   await expect(page.locator('.results a').first()).toContainText('AnimationHelpers.hpp')
   await box.press('ArrowDown')
@@ -131,10 +135,12 @@ test('mobile menus and deep links', async ({ page }) => {
 test('guide validates edits and exports the edited C++ for each lesson', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.goto(sitePath('/guide/'))
-  const drawing = page.locator('[data-lesson="paint"]')
+  const drawing = page.locator('[data-ready="paint"]')
+  const initialCircle = await drawing.locator('circle').first().elementHandle()
   await drawing.locator('[data-slider="0"]').press('ArrowRight')
   await expect(drawing.locator('[data-value="0"]')).toHaveValue('73')
   await expect(drawing.locator('circle').first()).toHaveAttribute('r', '73')
+  expect(await initialCircle!.evaluate((node) => node.isConnected)).toBe(true)
   await drawing.locator('[data-copy-lesson]').click()
   await expect(drawing.locator('[data-copy-lesson]')).toHaveText('Copied')
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('const float radius = 73;')
@@ -260,45 +266,46 @@ test('documentation redirects, editor image and static resources', async ({ page
   await expect(page.locator('h1')).toHaveText('Page not found')
 })
 
-test('static pages have titles, descriptions, one H1 and valid local destinations', async ({ page }) => {
+test('static pages have titles, descriptions, one H1 and valid local destinations', async ({ context }) => {
   test.setTimeout(90000)
-  const routes = [
-    '/',
-    '/guide/',
-    '/cheatsheet/',
-    ...readdirSync('dist/docs', { withFileTypes: true })
+  const children = (dir: string) =>
+    readdirSync('dist/' + dir, { withFileTypes: true })
       .filter((f) => f.isDirectory())
-      .map((f) => '/docs/' + f.name + '/'),
-  ]
+      .map((f) => '/' + dir + '/' + f.name + '/')
+  const groups = [['/', '/cheatsheet/'], ['/guide/', ...children('guide')], children('docs')]
   const licenses = readFileSync('dist/licenses.txt', 'utf8')
-  expect(licenses).toContain('Inter Project Authors')
-  expect(licenses).toContain('JetBrains Mono Project Authors')
+  expect(licenses).toBe(readFileSync('../LICENSE', 'utf8'))
   const targets = new Set<string>([sitePath('/licenses.txt')])
   const hrefs = new Set<string>()
   const titles = new Set<string>()
   const errors: string[] = []
-  page.on('pageerror', (e) => errors.push(e.message))
-  await page.setViewportSize({ width: 320, height: 720 })
-  for (const route of routes) {
-    await page.goto(sitePath(route))
-    await page.evaluate(() => document.fonts.ready)
-    const result = await page.evaluate(() => ({
-      links: Array.from(document.links, (a) => a.href)
-        .filter((url) => url.startsWith(location.origin))
-        .map((url) => url.slice(location.origin.length)),
-      ids: Array.from(document.querySelectorAll('[id]'), (el) => el.id),
-      h1: document.querySelectorAll('h1').length,
-      title: document.title,
-      meta: document.querySelector('meta[name=description]')?.getAttribute('content'),
-      overflow: document.body.scrollWidth - innerWidth,
-    }))
-    expect(result.overflow, route).toBeLessThanOrEqual(0)
-    expect(result.h1, route).toBe(1)
-    expect(result.meta, route).toBeTruthy()
-    titles.add(result.title)
-    targets.add(sitePath(route))
-    result.ids.forEach((id) => targets.add(sitePath(route) + '#' + id))
-    result.links.forEach((link) => hrefs.add(decodeURI(link)))
+  // Chromium throttles a single tab after 100 rapid navigations.
+  for (const routes of groups) {
+    const page = await context.newPage()
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page.setViewportSize({ width: 320, height: 720 })
+    for (const route of routes) {
+      await page.goto(sitePath(route))
+      await page.evaluate(() => document.fonts.ready)
+      const result = await page.evaluate(() => ({
+        links: Array.from(document.links, (a) => a.href)
+          .filter((url) => url.startsWith(location.origin))
+          .map((url) => url.slice(location.origin.length)),
+        ids: Array.from(document.querySelectorAll('[id]'), (el) => el.id),
+        h1: document.querySelectorAll('h1').length,
+        title: document.title,
+        meta: document.querySelector('meta[name=description]')?.getAttribute('content'),
+        overflow: document.body.scrollWidth - innerWidth,
+      }))
+      expect(result.overflow, route).toBeLessThanOrEqual(0)
+      expect(result.h1, route).toBe(1)
+      expect(result.meta, route).toBeTruthy()
+      titles.add(result.title)
+      targets.add(sitePath(route))
+      result.ids.forEach((id) => targets.add(sitePath(route) + '#' + id))
+      result.links.forEach((link) => hrefs.add(decodeURI(link)))
+    }
+    await page.close()
   }
   const index = JSON.parse(readFileSync('dist/search.json', 'utf8'))
   expect(
@@ -310,7 +317,7 @@ test('static pages have titles, descriptions, one H1 and valid local destination
   for (const section of index) hrefs.add(section.url)
   expect([...hrefs].filter((href) => !targets.has(href))).toEqual([])
   expect(errors).toEqual([])
-  expect(titles.size).toBe(routes.length)
+  expect(titles.size).toBe(groups.flat().length)
 })
 
 test('canonical metadata, sitemap and robots match the production origin', async ({ page }) => {
@@ -337,5 +344,27 @@ test('canonical metadata, sitemap and robots match the production origin', async
     await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href', url(path))
     await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', url(path))
     expect(sitemap).toContain('<loc>' + url(path) + '</loc>')
+    if (path === '/guide/') {
+      await page.locator('[data-ready=paint]').waitFor()
+      await page.locator('.lesson-next').click()
+      await expect(page.locator('[data-ready=layout]')).toBeVisible()
+      await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href', url('/guide/layout/'))
+      await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', url('/guide/layout/'))
+      expect(sitemap).toContain('<loc>' + url('/guide/layout/') + '</loc>')
+    }
+  }
+})
+
+test('documentation tracks the reading position across large scroll jumps', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 820 })
+  await page.goto(sitePath('/docs/element/'))
+  const sections = page.locator('.prose h2')
+  for (const index of [0, 4, 1]) {
+    const heading = sections.nth(index)
+    await heading.evaluate((node) => window.scrollBy(0, node.getBoundingClientRect().top - 115))
+    await expect(page.locator('.contents .reading')).toHaveAttribute(
+      'href',
+      '#' + (await heading.getAttribute('id')),
+    )
   }
 })

@@ -328,23 +328,36 @@ const leaders = [
   const labels = figure.querySelector<SVGGElement>('.annotations')!
   const top = drawing.querySelector<SVGGElement>('.top')!
   const bottom = drawing.querySelector<SVGGElement>('.base')!
+  const output = figure.querySelector('output')!
+  const guides = Array.from(drawing.querySelectorAll('.guides path'), (path) => ({
+    path,
+    origin: path.getAttribute('d')!.split('v')[0],
+  }))
   const distance = () => {
     const gap = 12 + input.valueAsNumber * 1.125
     input.style.setProperty('--pct', input.value + '%')
     input.setAttribute('aria-valuetext', input.value + '%')
-    figure.querySelector('output')!.value = input.value + '%'
+    output.value = input.value + '%'
     top.style.transform = 'translateY(' + (102 - gap) + 'px)'
     bottom.style.transform = 'translateY(' + (102 + gap) + 'px)'
     labels.style.opacity = gap < 38 ? '0' : '1'
     labels.firstElementChild!.setAttribute('transform', 'translate(0 ' + (102 - gap) + ')')
     labels.lastElementChild!.setAttribute('transform', 'translate(0 ' + (102 + gap) + ')')
-    drawing.querySelectorAll('.guides path').forEach((path) => {
-      const origin = path.getAttribute('d')!.split('v')[0]
+    guides.forEach(({ path, origin }) => {
       path.setAttribute('transform', 'translate(0 ' + (102 - gap) + ')')
       path.setAttribute('d', origin + 'v' + 2 * gap)
     })
   }
-  input.oninput = distance
+  let pending = false
+  function schedule() {
+    if (pending) return
+    pending = true
+    requestAnimationFrame(() => {
+      pending = false
+      distance()
+    })
+  }
+  input.oninput = schedule
   window.addEventListener('pageshow', distance)
   drawing.onpointerdown = (e) => {
     if (e.button !== 0 || e.pointerType === 'touch') return
@@ -353,8 +366,9 @@ const leaders = [
     const bounds = drawing.getBoundingClientRect()
     const sign = e.clientY < bounds.top + bounds.height / 2 ? -1 : 1
     drawing.onpointermove = (move) => {
+      const previous = input.value
       input.value = String(start + (sign * (move.clientY - e.clientY) * 435) / bounds.height)
-      distance()
+      if (input.value !== previous) schedule()
     }
   }
   drawing.onlostpointercapture = () => (drawing.onpointermove = null)

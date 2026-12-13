@@ -3,7 +3,6 @@ import { sitePath } from '../lib/site-path'
 import '../styles/global.css'
 import Icon from '../components/Icon.astro'
 import Search from '../components/Search.astro'
-import font from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url'
 import pkg from '../../../vcpkg.json'
 interface Props {
   title: string
@@ -37,7 +36,6 @@ const nav = [
     <meta property="og:description" content={description} />
     {canonical && <meta property="og:url" content={canonical} />}
     <link rel="icon" type="image/svg+xml" href={sitePath('/composia.svg')} />
-    <link rel="preload" as="font" href={font} type="font/woff2" crossorigin />
     <script is:inline>
       let theme
       try {
@@ -64,9 +62,11 @@ const nav = [
               aria-current={
                 path === sitePath(href)
                   ? 'page'
-                  : i === 0 && path.startsWith(sitePath('/docs/')) && path !== sitePath(nav[2][1])
+                  : i === 1 && path.startsWith(sitePath('/guide/'))
                     ? 'location'
-                    : undefined
+                    : i === 0 && path.startsWith(sitePath('/docs/')) && path !== sitePath(nav[2][1])
+                      ? 'location'
+                      : undefined
               }
             >
               {name}

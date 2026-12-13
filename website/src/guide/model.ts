@@ -51,7 +51,33 @@ export type Lesson = {
   action?: string // button to advance preview step; resets to zero on field change
   preview: (values: string[], step: number) => Scene
 }
-export type Scene = { svg: string; readout: string; duration?: number; dx?: number; fade?: number }
+export type Shape =
+  | ['rect', { x: number; y: number; width: number; height: number; fill: string }]
+  | ['circle', { cx: number; cy: number; r: number; fill: string; opacity: number }]
+
+// Use the same geometry for static SVG and live edits. Only serialize for the static page.
+export function geometry(shapes: Shape[], readout: string): Scene {
+  return {
+    shapes,
+    readout,
+    get svg() {
+      return shapes
+        .map(([tag, attrs]) => {
+          const attributes = Object.entries(attrs).map(([k, v]) => `${k}="${escapeHtml(String(v))}"`)
+          return `<${tag} ${attributes.join(' ')}/>`
+        })
+        .join('')
+    },
+  }
+}
+export type Scene = {
+  svg: string
+  shapes?: Shape[]
+  readout: string
+  duration?: number
+  dx?: number
+  fade?: number
+}
 export const rect = (x: number, y: number, w: number, h: number, fill: string, r = 0) =>
   `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" rx="${r}"/>`
 export const circle = (x: number, y: number, r: number, fill: string, opacity = 1) =>

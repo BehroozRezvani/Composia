@@ -2,6 +2,23 @@
 
 This Astro site builds static HTML from the surrounding Composia checkout. It runs on Linux, macOS and Windows with Node.js 22.23.4 or newer and npm. Node 24 was used for development. No Windows SDK or initialized vcpkg submodule is required for the website.
 
+## Engineering principle
+
+> Every byte, dependency, abstraction and redraw should justify its existence.
+
+Use the browser’s layout, controls, SVG, Canvas and animation APIs directly. Astro generates static pages and Shiki highlights code during the build. Keep the initial page useful before scripts arrive. Load optional tools on demand and update only the parts that changed. Document the measurable benefit of a new dependency or a larger budget in the change that introduces it.
+
+[Performance tests](tests/performance.spec.ts) run in the existing Pages workflow. Each test opens a clean Chromium context, measures the responses actually requested through network idle, and gzips each text body separately. The limits include the document, CSS, scripts, images, icons and the first lesson’s active module. HTTP headers and user-triggered downloads are excluded.
+
+| Cold visit | Limit |
+| --- | ---: |
+| Home | 20 KiB |
+| Documentation introduction and Element reference | 25 KiB each |
+| Guide entry, ScrollView and texture lessons | 30 KiB each |
+| API cheat sheet | 35 KiB |
+
+Keep initial layout shift at or below 0.05. No web fonts, third-party requests, hydrated UI frameworks or idle JavaScript rendering loops. Target mobile Lighthouse scores of at least 98 for performance and 100 for accessibility. Check these scores on a production preview when changing rendering or loading behavior. Timing scores depend on the test machine. The automated checks enforce transfer limits and layout stability and run Axe on interactive states.
+
 ## Run locally
 
 From the repository root, run
@@ -26,7 +43,7 @@ npm test
 npm run preview
 ```
 
-The tests launch a separate preview on port 4391. They exercise both demos, reduced-motion playback, keyboard search, theme persistence, mobile navigation, all 45 lesson solutions, full-source editing, C++ downloads and the API cheat sheet. The suite also checks internal links and anchors, headings, metadata, redirects, static assets and narrow-screen overflow. Axe scans desktop and phone views in both themes, including search results, navigation drawers, multi-table documentation invalid lesson inputs, the lesson picker, full source and the cheat sheet.
+The tests launch a separate preview on port 4391. They exercise both demos, reduced-motion playback, keyboard search, theme persistence, mobile navigation, all 45 lesson solutions, full-source editing, C++ downloads and the API cheat sheet. The suite also checks internal links and anchors, headings, metadata, redirects, static assets and narrow-screen overflow. Axe scans desktop and phone views in both themes, including search results, navigation drawers, multi-table documentation, invalid lesson inputs, the lesson picker, full source and the cheat sheet.
 
 ## Publish with GitHub Pages
 
@@ -55,6 +72,7 @@ The URL determines the base path for internal links and assets, canonical links,
 - [API excerpts](src/lib/docs/api.ts) are grouped using declarations from the public headers. When a declaration changes, check the corresponding markers and rebuild. Review the excerpts when adding new members. The source links show the original headers.
 - [Section indexing](src/lib/sections.ts) and [Markdown rendering](src/lib/markdown.ts) share the same heading IDs. Only trusted repository content is rendered. Shiki runs at build time.
 - The [API cheat sheet](src/lib/cheatsheet.ts) resolves short signature lists against the same public declarations used by the reference and links each header to a lesson. A missing signature fails the build.
+- Each [guide page](src/pages/guide/[...lesson].astro) includes the initial preview, editable excerpt, explanatory text and the complete C++ source for browsers with JavaScript disabled. The browser imports only the active topic. Lesson navigation reuses the workspace and preserves drafts in memory. The original `/guide/#layout` style of link remains supported. The catalog loads its own keyword index on first open.
 - [Guide lessons](src/guide/lessons.ts) share editable values between the snippets and the complete downloadable programs. [Preview logic](src/guide/workspace.ts) models the relevant C++ operations. The GPU demonstration uses Canvas and CSS, with the animation code extracted from the native GPU example.
 - To run the native programs, follow the website’s first-window walkthrough on Windows and substitute the downloaded `main.cpp`. Link `Composia::Controls` for optional controls lessons. The browser simulations do not compile C++ or use Windows Composition.
 - The **Full code** editor starts with the generated program, including the current controls. Free-form edits stay in memory per lesson until reload and take precedence for full downloads. Use **Restore generated code** to switch back to the live parameters.

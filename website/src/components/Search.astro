@@ -32,70 +32,22 @@ import Icon from './Icon.astro'
   const status = dialog.querySelector('p')!
   const trigger = document.querySelector<HTMLButtonElement>('.search-btn')!
   const results = dialog.querySelector<HTMLElement>('.results')!
-  const recommended = ['Installation', 'Your first window', 'Architecture', 'API reference', 'Examples']
-  // Keep offsets aligned with the original text when slicing a result hint.
-  const normalize = (s: string) => s.toLowerCase().replace(/[:_-]/g, ' ')
-  let entries: SearchEntry[] = []
+  let find: ReturnType<typeof import('../lib/search').createSearch> | undefined
   function search() {
-    const query = input.value.trim().toLowerCase().replace(/^::/, '').replace(/\(\)$/, '')
-    const symbol = query.replace(/^composia::/, '')
-    const scope = symbol.match(/^(controls|layout|animations)::(?=\w)/)?.[1]
-    const name = scope ? symbol.slice(scope.length + 2) : symbol
-    const parts = name.split('::')
-    const member = parts.at(-1)!
-    const term = normalize(name).trim().replace(/\s+/g, ' ')
-    const words = term.split(' ').filter(Boolean)
-    // Prefer a declared API over incidental matches such as "activation" + "painter" for on_paint.
-    const signature = /^[a-z_]\w*$/.test(member) ? new RegExp('\\b' + member + '\\s*\\(') : null
-    const matches = entries
-      .map((entry) => {
-        if (!term) return { entry, score: !entry.heading ? 1 + recommended.indexOf(entry.title) : 0 }
-        const title = normalize(entry.title)
-        const heading = normalize(entry.heading)
-        const text = normalize(entry.text)
-        let score = 0
-        if (scope && entry.namespace === 'composia::' + scope) score += 150
-        if (parts.length > 1 && title === parts[0] + '.hpp') score += 50
-        for (const word of words) {
-          if (heading.includes(word)) score += 15
-          else if (title.includes(word)) score += entry.heading ? 3 : 12
-          else if (text.includes(word)) score += 2
-          else return { entry, score: 0 }
-        }
-        const raw = entry.text.toLowerCase()
-        // A constructor can also be the heading of a different type's section.
-        // Count only the best match so Button.hpp wins over controls::Button.
-        if (!entry.heading && title.replace('.hpp', '') === term) score += 120
-        else if (heading === term) score += 100
-        else if (entry.namespace && signature?.test(raw)) score += 65
-        if (raw.includes(name)) score += 35
-        else if (text.includes(term)) score += 3
-        return { entry, score }
-      })
-      .filter(({ score }) => score > 0)
-      .sort((a, b) => (term ? b.score - a.score : a.score - b.score))
-    results.replaceChildren()
-    status.textContent = !term
-      ? 'Suggested pages'
-      : !matches.length
-        ? 'No results. Try a header, function or topic.'
-        : matches.length > 16
-          ? 'Top 16 of ' + matches.length + ' results'
-          : matches.length === 1
-            ? '1 result'
-            : matches.length + ' results'
-    for (const { entry } of matches.slice(0, 16)) {
-      const a = document.createElement('a')
-      a.href = entry.url
-      a.textContent = entry.title + (entry.heading ? '  /  ' + entry.heading : '')
-      const hint = document.createElement('small')
-      const exact = entry.text.toLowerCase().indexOf(member)
-      const offset = exact >= 0 ? exact : normalize(entry.text).indexOf(words[0])
-      const start = term ? Math.max(0, offset - 38) : 0
-      hint.textContent = (start ? '…' : '') + entry.text.slice(start, start + 160)
-      a.append(hint)
-      results.append(a)
-    }
+    if (!find) return
+    const matches = find(input.value)
+    status.textContent = matches.status
+    results.replaceChildren(
+      ...matches.results.map(({ entry, hint }) => {
+        const a = document.createElement('a')
+        a.href = entry.url
+        a.textContent = entry.title + (entry.heading ? '  /  ' + entry.heading : '')
+        const small = document.createElement('small')
+        small.textContent = hint
+        a.append(small)
+        return a
+      }),
+    )
     results.scrollTop = 0
   }
   async function open() {
@@ -103,12 +55,15 @@ import Icon from './Icon.astro'
     dialog.showModal()
     input.focus()
     input.select()
-    if (entries.length) return
+    if (find) return search()
     status.textContent = 'Loading documentation…'
     try {
-      const res = await fetch(sitePath('/search.json'))
+      const [{ createSearch }, res] = await Promise.all([
+        import('../lib/search'),
+        fetch(sitePath('/search.json')),
+      ])
       if (!res.ok) throw new Error()
-      entries = await res.json()
+      find = createSearch((await res.json()) as SearchEntry[])
       search()
     } catch {
       status.textContent = 'Unable to load search. Reopen to retry.'
@@ -116,9 +71,7 @@ import Icon from './Icon.astro'
   }
   if (/Mac|iPhone|iPad/.test(navigator.userAgent)) trigger.querySelector('kbd')!.textContent = '⌘ K'
   trigger.onclick = open
-  input.oninput = () => {
-    if (entries.length) search()
-  }
+  input.oninput = search
   dialog.querySelector('button')!.onclick = () => dialog.close()
   dialog.onclick = (e) => {
     if (e.target === dialog || (e.target as Element).closest('a')) dialog.close()

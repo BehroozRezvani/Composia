@@ -13,8 +13,11 @@ test('every guide binds each field, solves its exercise and exports the matching
   page.on('pageerror', (e) => errors.push(e.message))
   await page.setViewportSize({ width: 320, height: 820 })
   await page.goto(sitePath('/guide/'))
+  await page.locator('[data-ready=paint]').waitFor()
   expect(new Set(lessons.map((l) => l.id)).size).toBe(lessons.length)
-  await expect(page.locator('[data-step]')).toHaveCount(lessons.length)
+  expect(
+    await page.locator('[data-step]').evaluateAll((links) => links.map((a) => a.getAttribute('data-step'))),
+  ).toEqual(lessons.map((l) => l.id))
   for (const lesson of lessons) {
     const original = defaults(lesson)
     const solution = original.map((v, i) => String(lesson.solution[i] ?? v))
@@ -37,9 +40,10 @@ test('every guide binds each field, solves its exercise and exports the matching
       const { svg } = lesson.preview(variant, 1)
       expect(svg, lesson.id).not.toMatch(/NaN|Infinity|undefined|<g id="unsafe"/)
     }
+    await page.locator('[data-step="' + lesson.id + '"]').evaluate((a: HTMLAnchorElement) => a.click())
+    await page.locator('[data-ready="' + lesson.id + '"]').waitFor()
     const result = await page.evaluate(
       ({ id, solution }) => {
-        document.querySelector<HTMLAnchorElement>('[data-step="' + id + '"]')!.click()
         const panel = document.querySelector<HTMLElement>('[data-lesson="' + id + '"]')!
         const update = (el: HTMLInputElement, value: string) => {
           el.value = value
@@ -87,6 +91,7 @@ test('filter lessons, edit Unicode and color values, copy and restore a complete
   await expect(page.locator('#catalog [role=status]')).toBeVisible()
   await filter.fill('TextLayout')
   await page.locator('[data-step=typography]').click()
+  await page.locator('[data-ready=typography]').waitFor()
   await page.locator('[data-slider="0"]').fill('Hi "λ" \\ <script>')
   await page.locator('[data-value="3"]').fill('bada55')
   await expect(page.locator('[data-slider="3"]')).toHaveValue('#bada55')
@@ -147,4 +152,19 @@ test('cheat sheet covers all public headers, copies includes and finds qualified
   await expect(page.locator('details[open]')).toHaveCount(0)
   await page.locator('#timer .reference>a').click()
   await expect(page.locator('[data-lesson=timer]')).toBeVisible()
+})
+
+test.describe('without JavaScript', () => {
+  test.use({ javaScriptEnabled: false })
+  test('static guides expose complete source, preview and working pagination', async ({ page }) => {
+    await page.goto(sitePath('/guide/layout/'))
+    for (const lesson of lessons.slice(1, 3)) {
+      await expect(page.locator('#lesson-title')).toHaveText(lesson.title)
+      await expect(page.locator('.lesson-editor pre')).toBeVisible()
+      await expect(page.locator('.lesson-editor pre')).toHaveText(program(lesson))
+      await expect(page.locator('[data-scene] rect').first()).toBeVisible()
+      await expect(page.locator('[data-context]')).toHaveText(lesson.context)
+      await page.locator('.lesson-next').click()
+    }
+  })
 })

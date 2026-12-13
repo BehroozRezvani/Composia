@@ -1,4 +1,5 @@
 ---
+import { guidePath } from '../../guide/routes'
 import { sitePath } from '../../lib/site-path'
 import Base from '../../layouts/Base.astro'
 import { lessons } from '../../guide/lessons'
@@ -60,7 +61,7 @@ const link = (slug: string) => sitePath('/docs/' + slug + '/')
         <nav aria-label="Interactive lessons" class="related">
           <strong>Try it in the interactive guide</strong>
           {related.map((l) => (
-            <a href={sitePath('/guide/#' + l.id)}>
+            <a href={sitePath(guidePath(l.id))}>
               <Icon name="play" size={13} />
               {l.title}
             </a>
@@ -93,7 +94,7 @@ const link = (slug: string) => sitePath('/docs/' + slug + '/')
             ))}
         </nav>
       )}
-      <a class="link" href={sitePath(related.length ? '/guide/#' + related[0].id : '/guide/')}>
+      <a class="link" href={sitePath(related.length ? guidePath(related[0].id) : '/guide/')}>
         <Icon name="play" size={14} /> Interactive guide
       </a>
       <a class="link" href={sitePath('/docs/api/')}>
@@ -139,13 +140,32 @@ const link = (slug: string) => sitePath('/docs/' + slug + '/')
   })
   const links = document.querySelectorAll<HTMLAnchorElement>('.contents nav a')
   const headings = document.querySelectorAll('.prose h2')
-  function markSection() {
-    let active = -1
-    headings.forEach((h, i) => {
-      if (h.getBoundingClientRect().top <= 144) active = i
-    })
-    links.forEach((link, i) => link.classList.toggle('reading', i === active))
+  // Observe the whole area above the reading line, including scrolled-off headings.
+  if (links.length) {
+    let observer: IntersectionObserver
+    const passed = new Set<Element>()
+    let currentLink: HTMLAnchorElement | undefined
+    function observeSections() {
+      observer?.disconnect()
+      passed.clear()
+      observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) passed.add(entry.target)
+            else passed.delete(entry.target)
+          }
+          const next = links[passed.size - 1]
+          if (next === currentLink) return
+          currentLink?.classList.remove('reading')
+          next?.classList.add('reading')
+          currentLink = next
+        },
+        { rootMargin: `${document.documentElement.scrollHeight}px 0px ${144 - innerHeight}px 0px` },
+      )
+      headings.forEach((heading) => observer.observe(heading))
+    }
+    const resize = new ResizeObserver(observeSections)
+    resize.observe(document.body)
+    window.addEventListener('resize', observeSections)
   }
-  markSection()
-  document.addEventListener('scroll', markSection, { passive: true })
 </script>

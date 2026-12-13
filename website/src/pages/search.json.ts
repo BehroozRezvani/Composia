@@ -1,3 +1,4 @@
+import { guidePath } from '../guide/routes'
 import { sitePath } from '../lib/site-path'
 import { lessons } from '../guide/lessons'
 import { pages } from '../lib/docs'
@@ -15,7 +16,7 @@ export function GET() {
     ...lessons.map((l) => ({
       title: 'Interactive guide',
       heading: l.title,
-      url: '/guide/#' + l.id,
+      url: guidePath(l.id),
       text: l.intro + ' ' + l.headers.join(' '),
     })),
   ]

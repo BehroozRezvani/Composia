@@ -8,6 +8,8 @@ export default defineConfig({
   base: base || '/',
   trailingSlash: 'ignore',
   redirects: { '/docs': base + '/docs/introduction/' },
+  // Share small scripts between static pages. Only the pre-paint theme guard stays inline.
+  vite: { build: { assetsInlineLimit: 0 } },
   devToolbar: { enabled: false },
   integrations: url ? [sitemap()] : [],
 })

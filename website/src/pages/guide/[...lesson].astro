@@ -1,0 +1,18 @@
+---
+import Base from '../../layouts/Base.astro'
+import Guide from '../../components/Guide.astro'
+import { lessons } from '../../guide/lessons'
+
+export function getStaticPaths() {
+  return lessons.map(({ id }, index) => ({
+    params: { lesson: index === 0 ? undefined : id },
+    props: { index },
+  }))
+}
+const { index } = Astro.props
+const lesson = lessons[index]
+---
+
+<Base title={lesson.title + ' · Interactive C++ guide · Composia'} description={lesson.intro}>
+  <Guide index={index} />
+</Base>

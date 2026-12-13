@@ -110,7 +110,10 @@ const features = [
   <Gpu />
   <section class="start">
     <div class="wrap">
-      <h2>Build your first window.</h2>
+      <div>
+        <h2>Build your first window.</h2>
+        <p>Every byte, dependency, abstraction and redraw should justify its existence.</p>
+      </div>
       <a href={sitePath('/docs/quickstart/')} class="btn primary">
         Read the quickstart <Icon name="arrow" size={18} />
       </a>
@@ -128,6 +131,11 @@ const features = [
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 24px;
+  }
+  .start p {
+    color: var(--muted);
+    margin-top: 6px;
+    max-width: 55ch;
   }
   .start h2 {
     font-size: clamp(32px, 3vw, 46px);

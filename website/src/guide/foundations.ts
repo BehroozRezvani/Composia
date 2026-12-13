@@ -1,4 +1,4 @@
-import { num, color, choice, str, label, circle, rect, type Lesson } from './model.ts'
+import { num, color, choice, str, label, geometry, rect, type Lesson, type Shape } from './model.ts'
 
 const group = 'Foundations'
 const helpers = `winrt::Windows::UI::Color rgb(unsigned value) {
@@ -43,18 +43,19 @@ for (int i = 0; i < count; ++i) {
     preview(v) {
       const [r, s, n, , opacity, x, y] = v.map(Number)
       const gap = s - 2 * r
-      return {
-        svg:
-          rect(0, 0, 420, 220, v[7]) +
-          Array.from({ length: n }, (_, i) =>
-            circle(x + (i - (n - 1) / 2) * s, y, r, v[3], opacity / 100),
-          ).join(''),
-        readout:
-          (gap === 0 ? 'Edges touching' : Math.abs(gap) + ' DIP ' + (gap < 0 ? 'overlap' : 'gap')) +
+      return geometry(
+        [
+          ['rect', { x: 0, y: 0, width: 420, height: 220, fill: v[7] }],
+          ...Array.from({ length: n }, (_, i): Shape => [
+            'circle',
+            { cx: x + (i - (n - 1) / 2) * s, cy: y, r, fill: v[3], opacity: opacity / 100 },
+          ]),
+        ],
+        (gap === 0 ? 'Edges touching' : Math.abs(gap) + ' DIP ' + (gap < 0 ? 'overlap' : 'gap')) +
           (r + ((n - 1) / 2) * s > Math.min(x, 420 - x) || r > Math.min(y, 220 - y)
             ? ' · edges clipped'
             : ''),
-      }
+      )
     },
   },
   {
@@ -98,15 +99,21 @@ for (std::size_t i = 0; i < boxes.size(); ++i) {
       const [length, gap, w, h] = v.map(Number)
       const row = v[4] === 'horizontal',
         end = row ? w : h
-      let at = 0,
-        svg = ''
-      const lengths = v.slice(5).map((fill) => {
+      let at = 0
+      const lengths: number[] = []
+      const boxes = v.slice(5).map((fill) => {
         const n = Math.min(length, end - at)
-        svg += row ? rect(20 + at, 20, n, h, fill) : rect(20, 20 + at, w, n, fill)
+        lengths.push(n)
+        const box = row
+          ? { x: 20 + at, y: 20, width: n, height: h, fill }
+          : { x: 20, y: 20 + at, width: w, height: n, fill }
         at = Math.min(end, at + n + gap)
-        return n
+        return box
       })
-      return { svg, readout: (row ? 'Widths' : 'Heights') + ' · ' + lengths.join(' / ') + ' DIP' }
+      return geometry(
+        boxes.map((box) => ['rect', box]),
+        (row ? 'Widths' : 'Heights') + ' · ' + lengths.join(' / ') + ' DIP',
+      )
     },
   },
   {
@@ -146,10 +153,13 @@ animations::center_in_parent(tile, box);`,
       const [w, h, x, y, , s] = v.map(Number),
         dx = (w - s) / 2,
         dy = (h - s) / 2
-      return {
-        svg: rect(x, y, w, h, v[4]) + rect(x + dx, y + dy, s, s, v[6]),
-        readout: `Child offset · (${dx}, ${dy}) DIP`,
-      }
+      return geometry(
+        [
+          ['rect', { x, y, width: w, height: h, fill: v[4] }],
+          ['rect', { x: x + dx, y: y + dy, width: s, height: s, fill: v[6] }],
+        ],
+        `Child offset · (${dx}, ${dy}) DIP`,
+      )
     },
   },
   {

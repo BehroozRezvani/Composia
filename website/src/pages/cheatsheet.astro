@@ -1,4 +1,5 @@
 ---
+import { guidePath } from '../guide/routes'
 import { sitePath } from '../lib/site-path'
 import Base from '../layouts/Base.astro'
 import Icon from '../components/Icon.astro'
@@ -76,7 +77,7 @@ const total = sheet.reduce((n, g) => n + g.entries.length, 0)
                 </div>
                 <div class="reference">
                   {lesson && (
-                    <a href={sitePath('/guide/#' + lesson.id)}>
+                    <a href={sitePath(guidePath(lesson.id))}>
                       <Icon name="play" size={14} /> Try lesson
                     </a>
                   )}
@@ -157,12 +158,11 @@ const total = sheet.reduce((n, g) => n + g.entries.length, 0)
     updateButton()
   }
   search.oninput = () => {
-    apply()
-    if (
+    const pinned =
       document.querySelector('.filter')!.getBoundingClientRect().top <=
       parseInt(getComputedStyle(document.documentElement).getPropertyValue('--header')) + 1
-    )
-      document.querySelector('.sheet-grid')!.scrollIntoView()
+    apply()
+    if (pinned) document.querySelector('.sheet-grid')!.scrollIntoView()
   }
   empty.querySelector('button')!.onclick = () => {
     search.value = ''
@@ -178,39 +178,39 @@ const total = sheet.reduce((n, g) => n + g.entries.length, 0)
   }
   entries.forEach((e) => (e.details.ontoggle = updateButton))
 </script>
-<style>
+<style is:global>
   .sheet {
     padding-block: 54px 100px;
   }
-  h1 {
+  .sheet h1 {
     font-size: clamp(36px, 4.6vw, 68px);
     line-height: 1.1;
     letter-spacing: -0.065em;
     font-weight: 610;
     margin: 10px 0 12px;
   }
-  .intro {
+  .sheet .intro {
     font-size: clamp(16px, 1.3vw, 18px);
     color: var(--muted);
   }
   .sheet [hidden] {
     display: none;
   }
-  .filter,
-  label,
-  .header-name,
-  .include,
-  .include button,
-  nav a,
-  h3 a,
-  summary,
-  .reference > a,
-  .block a {
+  .sheet .filter,
+  .sheet label,
+  .sheet .header-name,
+  .sheet .include,
+  .sheet .include button,
+  .sheet nav a,
+  .sheet h3 a,
+  .sheet summary,
+  .sheet .reference > a,
+  .sheet .block a {
     display: flex;
     align-items: center;
     gap: 9px;
   }
-  .filter {
+  .sheet .filter {
     margin: 16px 0 32px;
     background: var(--bg);
     border-bottom: 1px solid var(--line);
@@ -222,7 +222,7 @@ const total = sheet.reduce((n, g) => n + g.entries.length, 0)
     gap: 24px;
     font-weight: 540;
   }
-  label {
+  .sheet label {
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 8px;
@@ -230,10 +230,10 @@ const total = sheet.reduce((n, g) => n + g.entries.length, 0)
     padding: 10px 15px;
     color: var(--muted);
   }
-  label:focus-within {
+  .sheet label:focus-within {
     outline: 2px solid var(--accent);
   }
-  input {
+  .sheet input {
     background: none;
     width: 100%;
     border: 0;
@@ -243,17 +243,17 @@ const total = sheet.reduce((n, g) => n + g.entries.length, 0)
     color: var(--ink);
     font-weight: 440;
   }
-  #match-count,
-  .header-name span,
-  nav span {
+  .sheet #match-count,
+  .sheet .header-name span,
+  .sheet nav span {
     font: 12px var(--mono);
     color: var(--muted);
   }
-  button,
-  summary,
-  .reference a,
-  h3 a:hover,
-  nav a:hover {
+  .sheet button,
+  .sheet summary,
+  .sheet .reference a,
+  .sheet h3 a:hover,
+  .sheet nav a:hover {
     color: var(--accent);
   }
   .sheet-grid {
@@ -262,77 +262,77 @@ const total = sheet.reduce((n, g) => n + g.entries.length, 0)
     gap: clamp(30px, 6vw, 96px);
   }
   .sheet-grid,
-  section,
-  article {
+  .sheet section,
+  .sheet article {
     scroll-margin-top: 88px;
   }
-  nav {
+  .sheet nav {
     position: sticky;
     align-self: start;
     top: calc(var(--header) + 110px);
   }
-  nav a {
+  .sheet nav a {
     justify-content: space-between;
     padding: 8px 0;
     font-size: 14px;
     font-weight: 520;
   }
-  nav .link {
+  .sheet nav .link {
     margin-top: 18px;
     border-top: 1px solid var(--line);
     padding-top: 18px;
     justify-content: start;
   }
-  h2 {
+  .sheet h2 {
     letter-spacing: -0.045em;
     font-weight: 590;
     font-size: clamp(26px, 2.4vw, 34px);
     line-height: 1.25;
   }
-  section + section {
+  .sheet section + section {
     margin-top: 52px;
   }
-  article {
+  .sheet article {
     position: relative;
     padding: 26px 0;
     border-bottom: 1px solid var(--line);
     font-size: 15px;
   }
-  .header-name {
+  .sheet .header-name {
     justify-content: space-between;
     flex-wrap: wrap;
   }
-  h3 {
+  .sheet h3 {
     font: 600 clamp(17px, 1.5vw, 22px) var(--mono);
     letter-spacing: -0.045em;
     overflow-wrap: anywhere;
     min-width: 0;
   }
-  h3 a :global(svg) {
+  .sheet h3 a svg {
     color: var(--muted);
     flex-shrink: 0;
   }
-  article p {
+  .sheet article p {
     margin: 7px 0 9px;
     color: var(--muted);
   }
-  .include {
+  .sheet .include {
     color: var(--accent);
     font-size: 13px;
     overflow-wrap: anywhere;
     min-height: 30px;
   }
-  .include button {
+  .sheet .include button {
     padding: 7px;
   }
-  .include button:hover {
+  .sheet .include button:hover {
     background: var(--soft);
   }
-  .include span {
+  .sheet .include span {
     font-size: 12px;
   }
-  .quick,
-  pre {
+  .sheet .quick,
+  .sheet pre {
     background: var(--panel);
     border-radius: 8px;
     padding: 14px 18px;
@@ -342,56 +342,56 @@ const total = sheet.reduce((n, g) => n + g.entries.length, 0)
     letter-spacing: 0;
     font: 13px/1.85 var(--mono);
   }
-  .quick code {
+  .sheet .quick code {
     display: block;
   }
-  .filtering:has(details[open]) .quick {
+  .sheet .filtering:has(details[open]) .quick {
     display: none;
   }
-  .quick b {
+  .sheet .quick b {
     color: var(--accent);
     font-weight: 550;
   }
-  .reference {
+  .sheet .reference {
     font-size: 14px;
     font-weight: 540;
   }
-  .reference > a {
+  .sheet .reference > a {
     float: right;
   }
-  summary {
+  .sheet summary {
     list-style: none;
     cursor: pointer;
     width: fit-content;
   }
-  details[open] summary :global(svg) {
+  .sheet details[open] summary svg {
     transform: rotate(180deg);
   }
-  details[open] small {
+  .sheet details[open] small {
     display: block;
     margin-top: 14px;
     color: var(--muted);
   }
-  .block {
+  .sheet .block {
     margin-top: 17px;
   }
-  .block a {
+  .sheet .block a {
     width: fit-content;
     max-width: 100%;
   }
-  .reference a:hover,
-  summary:hover,
-  button:hover {
+  .sheet .reference a:hover,
+  .sheet summary:hover,
+  .sheet button:hover {
     text-decoration: underline;
   }
   @media (max-width: 900px) {
     .sheet-grid {
       display: block;
     }
-    nav {
+    .sheet nav {
       display: none;
     }
-    .filter {
+    .sheet .filter {
       margin-bottom: 20px;
     }
   }
@@ -399,38 +399,44 @@ const total = sheet.reduce((n, g) => n + g.entries.length, 0)
     .sheet {
       padding-block: 32px 64px;
     }
-    .filter {
+    .sheet .filter {
       flex-wrap: wrap;
       gap: 10px;
       padding: 12px 0;
       justify-content: space-between;
     }
-    label {
+    .sheet label {
       flex-basis: 100%;
       padding: 8px 10px;
     }
-    .quick,
-    pre {
+    .sheet .quick,
+    .sheet pre {
       padding: 12px;
       font-size: 12px;
     }
-    .include {
+    .sheet .include {
       font-size: 12px;
       gap: 3px;
     }
     .sheet-grid,
-    article,
-    section {
+    .sheet article,
+    .sheet section {
       scroll-margin-top: 114px;
     }
   }
+  @media screen {
+    .sheet article:not(:target):not(.filtering) {
+      content-visibility: auto;
+      contain-intrinsic-block-size: auto 240px;
+    }
+  }
   @media print {
-    .filter,
-    nav,
-    .reference > a,
-    .include button,
-    :global(.site-header),
-    :global(.site-footer) {
+    .sheet .filter,
+    .sheet nav,
+    .sheet .reference > a,
+    .sheet .include button,
+    .site-header,
+    .site-footer {
       display: none;
     }
     .sheet-grid {
@@ -439,7 +445,7 @@ const total = sheet.reduce((n, g) => n + g.entries.length, 0)
     .sheet {
       padding: 0;
     }
-    article:not(:has(details[open])) {
+    .sheet article:not(:has(details[open])) {
       break-inside: avoid;
     }
   }

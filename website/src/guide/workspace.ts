@@ -1,7 +1,8 @@
 import { sitePath } from '../lib/site-path'
-import { lessons } from './lessons'
+import { editorMarkup } from './editor'
+import { normalize } from './routes'
 import { defaults, library, program, snippet } from './program'
-import { escapeHtml, type Field } from './model'
+import type { Lesson, Shape } from './model'
 
 const get = <T extends HTMLElement = HTMLElement>(selector: string) =>
   document.querySelector<T>('.lessons ' + selector)!
@@ -11,6 +12,7 @@ const modal = get<HTMLDialogElement>('#program')
 const editor = get<HTMLTextAreaElement>('#program textarea')
 const filter = get<HTMLInputElement>('#catalog input')
 const links = Array.from(catalog.querySelectorAll('a'))
+const topics = import.meta.glob<Record<string, Lesson[]>>('./{foundations,windows,controls,graphics,tree}.ts')
 const references = get('.lesson-notes nav')
 const titles: Record<string, string> = JSON.parse(references.dataset.titles!)
 const panel = get('[data-lesson]')
@@ -23,103 +25,83 @@ const full = button('[data-full]')
 const download = button('[data-download]')
 const copy = button('[data-copy-lesson]')
 const drafts = new Map<string, string>()
-const states = lessons.map(defaults)
-let index = 0,
-  step = 0,
-  lesson = lessons[0],
-  values = states[0]
+const states = new Map<string, string[]>()
+let index = links.findIndex((a) => a.hasAttribute('aria-current'))
+let step = 0
+let lesson: Lesson
+let values: string[]
 type Control = HTMLInputElement | HTMLSelectElement
 let inputs: Control[] = []
 
-function control(field: Field, i: number, inline: boolean) {
-  const value = escapeHtml(values[i])
-  const name = escapeHtml(
-    field.label + (inline ? ' in code' : '') + (field.unit ? ' (' + field.unit + ')' : ''),
-  )
-  const attrs = `aria-label="${name}" data-${inline ? 'value' : 'slider'}="${i}"`
-  if (field.choices)
-    return `<select ${attrs}>${field.choices.map((s) => `<option ${s === values[i] ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}</select>`
-  if (field.type === 'color')
-    return inline
-      ? `0x<input type="text" ${attrs} maxlength="6" required pattern="[0-9a-fA-F]{6}" value="${value.slice(1).toUpperCase()}" style="--digits:6ch">`
-      : `<input type="color" ${attrs} value="${value}">`
-  if (field.type === 'text') {
-    const input = `<input type="text" ${attrs} value="${value}" maxlength="64" spellcheck="false" style="--digits:${Math.min(22, Math.max(5, value.length))}ch">`
-    return inline ? 'L"' + input + '"' : input
+function renderCode(reuse = false) {
+  if (!reuse) {
+    const markup = editorMarkup(lesson, values)
+    source.innerHTML = markup.source
+    controls.innerHTML = markup.controls
   }
-  return `<input type="${inline ? 'number' : 'range'}" ${attrs} min="${field.min}" max="${field.max}" required value="${value}" step="1" style="--digits:${Math.max(String(field.min).length, String(field.max).length)}ch">`
-}
-
-function renderCode() {
-  source.innerHTML = lesson.code
-    .split('\n')
-    .map((line) => {
-      const tokens = line.split(
-        /(\$\d+|\/\/.*|\b(?:const|constexpr|auto|for|if|return|int|unsigned|float|bool|void|true|false)\b|\b(?:0x[\dA-F]+|\d+(?:\.\d+f)?)\b|\b\w+(?=\())/g,
-      )
-      return (
-        '<div class="lesson-line">' +
-        tokens
-          .map((s, k) => {
-            if (k % 2 === 0) return escapeHtml(s)
-            if (s.startsWith('$')) {
-              const i = Number(s.slice(1))
-              return control(lesson.fields[i], i, true)
-            }
-            const kind = s.startsWith('//')
-              ? 'comment'
-              : /^\d/.test(s)
-                ? 'literal'
-                : tokens[k + 1]?.startsWith('(')
-                  ? 'call'
-                  : 'keyword'
-            return `<span class="${kind}">${escapeHtml(s)}</span>`
-          })
-          .join('') +
-        '</div>'
-      )
-    })
-    .join('')
-  controls.innerHTML = lesson.fields
-    .map(
-      (field, i) =>
-        `<label class="field-${field.type}">${escapeHtml(field.label)}${control(field, i, false)}<span></span></label>`,
-    )
-    .join('')
   inputs = Array.from(panel.querySelectorAll<Control>('[data-value],[data-slider]'))
   source.scrollTo(0, 0)
 }
 
+function updateGeometry(shapes: Shape[]) {
+  shapes.forEach(([tag, attrs], i) => {
+    let node = scene.children[i]
+    if (node?.localName !== tag) {
+      const next = document.createElementNS('http://www.w3.org/2000/svg', tag)
+      if (node) node.replaceWith(next)
+      else scene.append(next)
+      node = next
+    }
+    for (const [key, value] of Object.entries(attrs)) {
+      if (node.getAttribute(key) !== String(value)) node.setAttribute(key, String(value))
+    }
+  })
+  while (scene.childElementCount > shapes.length) scene.lastElementChild!.remove()
+}
+
+let frame = 0
+let animation: Animation | undefined
 function draw(animate = false) {
+  cancelAnimationFrame(frame)
+  frame = 0
+  animation?.cancel()
   const preview = lesson.preview(values, step)
-  scene.innerHTML = preview.svg
-  scene.setAttribute('aria-label', lesson.title + '. ' + preview.readout)
-  get('[data-readout]').textContent = preview.readout
+  if (preview.shapes) updateGeometry(preview.shapes)
+  else scene.innerHTML = preview.svg
+  const label = lesson.title + '. ' + preview.readout
+  if (scene.getAttribute('aria-label') !== label) {
+    scene.setAttribute('aria-label', label)
+    get('[data-readout]').textContent = preview.readout
+  }
   if (animate && preview.duration) {
     const tile = scene.querySelector('[data-tile]')!
     const frames =
       preview.fade !== undefined
         ? [{ opacity: preview.fade }, { opacity: Number(tile.getAttribute('opacity')) }]
         : [{ transform: `translateX(${preview.dx}px)` }, { transform: 'translateX(0)' }]
-    tile.animate(frames, { duration: preview.duration, easing: 'ease-in-out' })
+    animation = tile.animate(frames, { duration: preview.duration, easing: 'ease-in-out' })
   }
 }
+let lastSolved: boolean | undefined
 function progress() {
   const solved =
     error.hidden && lesson.solution.every((goal, i) => goal === null || String(goal) === values[i])
+  if (lastSolved === solved) return
+  lastSolved = solved
   links[index].classList.toggle('solved', solved)
   get('.lesson-task').classList.toggle('solved', solved)
   get('.lesson-task strong').textContent = solved ? 'Solved' : 'Try it'
   const message = solved ? lesson.result : lesson.task
   if (get('.lesson-task p').textContent !== message) get('.lesson-task p').textContent = message
   get('[data-progress]').textContent =
-    catalog.querySelectorAll('.solved').length + ' / ' + lessons.length + ' solved'
+    catalog.querySelectorAll('.solved').length + ' / ' + links.length + ' solved'
 }
 
-function sync(changed?: Control) {
+function sync(changed?: Control, reuse = false) {
   step = 0
+  const changedIndex = changed && Number(changed.dataset.value ?? changed.dataset.slider)
   if (changed) {
-    const i = Number(changed.dataset.value ?? changed.dataset.slider)
+    const i = changedIndex!
     const field = lesson.fields[i]
     let value = changed.value
     if (field.type === 'color' && changed.dataset.value !== undefined) value = '#' + value.toLowerCase()
@@ -137,11 +119,13 @@ function sync(changed?: Control) {
   let issue = ''
   for (const input of inputs) {
     const i = Number(input.dataset.value ?? input.dataset.slider)
+    if (changed && error.hidden && changedIndex !== i) continue
     const field = lesson.fields[i]
     if (input.dataset.value !== undefined) {
       if (field.type === 'text')
         input.style.setProperty('--digits', Math.min(22, Math.max(5, input.value.length)) + 'ch')
-      input.setAttribute('aria-invalid', String(!input.validity.valid))
+      if (input.validity.valid) input.removeAttribute('aria-invalid')
+      else input.setAttribute('aria-invalid', 'true')
       if (!input.validity.valid && !issue)
         issue =
           field.label +
@@ -156,31 +140,87 @@ function sync(changed?: Control) {
       if (input.type === 'range') input.setAttribute('aria-valuetext', measurement)
     }
   }
+  if (changed && !issue && error.hidden) {
+    progress()
+    if (!frame) frame = requestAnimationFrame(() => draw())
+    return
+  }
+  cancelAnimationFrame(frame)
+  frame = 0
   error.hidden = !issue
   error.textContent = issue
   full.disabled = copy.disabled = play.disabled = !!issue
   updateDownload()
   progress()
-  if (!issue) draw()
+  if (!issue && !reuse) draw()
 }
 
-function openLesson(moveFocus: boolean) {
-  let next = location.hash ? lessons.findIndex((l) => '#' + l.id === location.hash) : 0
-  if (next < 0 && moveFocus) return
-  if (next < 0) next = 0
+let navigation = 0
+async function openLesson(next: number, moveFocus: boolean, push = false) {
+  const link = links[next]
+  const topic = link.dataset.topic!
+  const request = ++navigation
+  const failure = get('[data-load-error]')
+  failure.hidden = true
   catalog.close()
   modal.close()
-  links[index].removeAttribute('aria-current')
+  if (lesson && next === index) {
+    if (moveFocus) get('#lesson-title').focus()
+    return
+  }
+  let selected: Lesson | undefined
+  try {
+    const module = await topics['./' + topic + '.ts']()
+    selected = module[topic].find((item) => item.id === link.dataset.step)
+  } catch {
+    // A stale cached page can reference a chunk removed by a new deployment.
+  }
+  if (request !== navigation) return
+  if (!selected) {
+    failure.hidden = false
+    failure.textContent = 'Unable to load this playground. Reload the page to try again.'
+    return
+  }
+  if (push && location.href !== link.href) history.pushState(null, '', link.href)
+  const reuse = !lesson && panel.dataset.lesson === selected.id
+  if (!reuse) {
+    scene.replaceChildren()
+    links[index].removeAttribute('aria-current')
+  }
+  lastSolved = undefined
   index = next
-  lesson = lessons[index]
-  values = states[index]
+  lesson = selected
+  values = states.get(lesson.id) ?? defaults(lesson)
+  states.set(lesson.id, values)
+  if (!reuse) updatePage(link)
+  document.querySelectorAll('[data-library]').forEach((el) => (el.textContent = library(lesson)))
+  source.inert = controls.inert = false
+  button('[data-reset]').disabled = button('#choose').disabled = false
+  renderCode(reuse)
+  sync(undefined, reuse)
+  panel.dataset.ready = lesson.id
+  if (moveFocus) {
+    get('#lesson-title').focus({ preventScroll: true })
+    get('.lesson-nav').scrollIntoView({ block: 'start' })
+  }
+}
+
+function updatePage(link: HTMLAnchorElement) {
+  document.title = lesson.title + ' · Interactive C++ guide · Composia'
+  document.querySelector('meta[name=description]')?.setAttribute('content', lesson.intro)
+  const canonical = document.querySelector<HTMLLinkElement>('link[rel=canonical]')
+  if (canonical) {
+    canonical.href = new URL(link.pathname, canonical.href).href
+    document.querySelector('meta[property="og:url"]')?.setAttribute('content', canonical.href)
+  }
+  document.querySelector('meta[property="og:description"]')?.setAttribute('content', lesson.intro)
+  document.querySelector('meta[property="og:title"]')?.setAttribute('content', document.title)
   links[index].setAttribute('aria-current', 'step')
   panel.dataset.lesson = lesson.id
   get('#lesson-title').textContent = lesson.title
   get('.lesson-intro').textContent = lesson.intro
   get('[data-context]').textContent = lesson.context
   get('[data-optional]').hidden = !lesson.controls
-  document.querySelectorAll('[data-library]').forEach((el) => (el.textContent = library(lesson)))
   get('.lesson-dimensions').textContent = lesson.id === 'window' ? 'Scaled diagram' : '420 × 220 DIP'
   references.replaceChildren(
     ...lesson.docs.map((slug) => {
@@ -191,23 +231,17 @@ function openLesson(moveFocus: boolean) {
     }),
   )
   get('[data-group]').textContent = lesson.group
-  get('[data-position]').textContent = String(index + 1).padStart(2, '0') + ' / ' + lessons.length
+  get('[data-position]').textContent = String(index + 1).padStart(2, '0') + ' / ' + links.length
   button('[data-prev]').disabled = index === 0
-  button('[data-next]').disabled = index === lessons.length - 1
+  button('[data-next]').disabled = index === links.length - 1
   const prev = get<HTMLAnchorElement>('[data-previous]')
   prev.hidden = index === 0
-  prev.href = '#' + (lessons[index - 1]?.id ?? lesson.id)
-  const forward = lessons[index + 1]
-  get<HTMLAnchorElement>('.lesson-next').href = forward ? '#' + forward.id : sitePath('/docs/examples/')
+  prev.href = links[index - 1]?.href ?? link.href
+  const forward = links[index + 1]
+  get<HTMLAnchorElement>('.lesson-next').href = forward?.href ?? sitePath('/docs/examples/')
   get('.lesson-next span').textContent = forward ? 'Next lesson' : 'Explore examples'
   play.hidden = !lesson.action
   get('[data-replay] span').textContent = lesson.action ?? ''
-  renderCode()
-  sync()
-  if (moveFocus) {
-    get('#lesson-title').focus({ preventScroll: true })
-    get('.lesson-nav').scrollIntoView({ block: 'start' })
-  }
 }
 
 panel.oninput = (e) => sync(e.target as Control)
@@ -220,38 +254,41 @@ play.onclick = () => {
   draw(true)
 }
 button('[data-reset]').onclick = () => {
-  states[index] = values = defaults(lesson)
+  values = defaults(lesson)
+  states.set(lesson.id, values)
   renderCode()
   sync()
 }
-button('[data-prev]').onclick = () => (location.hash = lessons[index - 1].id)
-button('[data-next]').onclick = () => (location.hash = lessons[index + 1].id)
+button('[data-prev]').onclick = () => openLesson(index - 1, true, true)
+button('[data-next]').onclick = () => openLesson(index + 1, true, true)
 
-const normalize = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/^composia::/, '')
-    .replace(/::|[-_]/g, ' ')
-    .replace(/\(\)$/, '')
-const topics = lessons.map((l) =>
-  normalize(
-    [l.title, l.group, l.intro, ...l.headers, ...l.docs, l.code, l.members ?? '', l.helpers ?? ''].join(' '),
-  ),
-)
+let keywords: string[] | undefined
 function search() {
   const terms = normalize(filter.value).trim().split(/\s+/)
-  links.forEach((a, i) => (a.hidden = !terms.every((t) => topics[i].includes(t))))
+  links.forEach(
+    (a, i) => (a.hidden = !terms.every((t) => (keywords?.[i] ?? normalize(a.textContent!)).includes(t))),
+  )
   catalog
     .querySelectorAll<HTMLElement>('nav div')
     .forEach((el) => (el.hidden = !el.querySelector('a:not([hidden])')))
   get('#catalog [role=status]').hidden = links.some((a) => !a.hidden)
 }
-button('#choose').onclick = () => {
+button('#choose').onclick = async () => {
   filter.value = ''
   search()
   catalog.showModal()
   filter.focus()
   get('.lesson-steps').scrollTop = 0
+  if (!keywords) {
+    try {
+      const response = await fetch(sitePath('/guide-index.json'))
+      if (!response.ok) throw new Error()
+      keywords = await response.json()
+      search()
+    } catch {
+      filter.placeholder = 'Search by lesson title…'
+    }
+  }
 }
 filter.oninput = search
 filter.onkeydown = (e) => {
@@ -262,15 +299,19 @@ filter.onkeydown = (e) => {
     first?.focus()
   }
 }
-links.forEach(
-  (a) =>
-    (a.onclick = (e) => {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-      e.preventDefault()
-      if (a.hash !== location.hash) history.pushState(null, '', a.hash)
-      openLesson(true)
-    }),
-)
+for (const a of [
+  ...links,
+  get<HTMLAnchorElement>('[data-previous]'),
+  get<HTMLAnchorElement>('.lesson-next'),
+]) {
+  a.onclick = (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    const next = links.findIndex((link) => link.href === a.href)
+    if (next < 0) return
+    e.preventDefault()
+    openLesson(next, true, true)
+  }
+}
 for (const dialog of [catalog, modal]) {
   dialog.querySelector<HTMLButtonElement>('[data-close]')!.onclick = () => dialog.close()
 }
@@ -330,5 +371,13 @@ full.onclick = () => {
 }
 copyFull.onclick = () => clipboard(copyFull, editor.value, 'Copy full code')
 button('[data-save]').onclick = () => save(editor.value)
-openLesson(false)
-window.addEventListener('hashchange', () => openLesson(true))
+function restoreLocation(moveFocus: boolean) {
+  // Original bookmarks used /guide/#lesson. Keep them working alongside static lesson URLs.
+  const hash = links.findIndex((link) => '#' + link.dataset.step === location.hash)
+  const path = links.findIndex((link) => link.pathname === location.pathname)
+  const next = hash >= 0 ? hash : Math.max(0, path)
+  if (!moveFocus || next !== index || !lesson) openLesson(next, moveFocus)
+  else navigation++
+}
+restoreLocation(false)
+window.addEventListener('popstate', () => restoreLocation(true))

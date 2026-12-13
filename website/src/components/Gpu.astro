@@ -163,9 +163,17 @@ const pulse = source.match(/void pulse\([\s\S]*?\n\}/)![0]
     if (event.button !== 0 || !event.isPrimary) return
     canvas.setPointerCapture(event.pointerId)
     let x = event.clientX
+    let latest = x
+    let pending = false
     canvas.onpointermove = (e) => {
-      if (e.clientX !== x) present(angle + (e.clientX - x) * 0.01)
-      x = e.clientX
+      latest = e.clientX
+      if (pending || latest === x) return
+      pending = true
+      requestAnimationFrame(() => {
+        pending = false
+        if (latest !== x) present(angle + (latest - x) * 0.01)
+        x = latest
+      })
     }
   }
   canvas.onlostpointercapture = () => (canvas.onpointermove = null)

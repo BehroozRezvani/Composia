@@ -1,12 +1,26 @@
 ---
 import { sitePath } from '../lib/site-path'
 import Icon from './Icon.astro'
-import { lessons } from '../guide/lessons'
+import { lessons, topicById } from '../guide/lessons'
 import '../guide/guide.css'
 import { pages } from '../lib/docs'
-const titles = Object.fromEntries(pages.map((p) => [p.slug, p.title]))
+import { guidePath } from '../guide/routes'
+import { editorMarkup } from '../guide/editor'
+import { defaults, library, program } from '../guide/program'
+
+interface Props {
+  index: number
+}
+const references = new Set(lessons.flatMap((l) => l.docs))
+const titles = Object.fromEntries(pages.filter((p) => references.has(p.slug)).map((p) => [p.slug, p.title]))
 const groups = [...new Set(lessons.map((l) => l.group))]
-const first = lessons[0]
+const { index } = Astro.props
+const first = lessons[index]
+const values = defaults(first)
+const editor = editorMarkup(first, values)
+const preview = first.preview(values, 0)
+const path = (i: number) => sitePath(guidePath(lessons[i].id))
+const forward = lessons[index + 1]
 ---
 
 <div class="lessons wrap">
@@ -18,19 +32,34 @@ const first = lessons[0]
     </p>
   </div>
   <noscript>
-    Enable JavaScript for the playground, or{' '}
+    <style is:inline>
+      .lessons .lesson-nav,
+      .lessons .lesson-controls,
+      .lessons button,
+      .lessons .lesson-source {
+        display: none;
+      }
+      .lessons pre {
+        padding: 16px;
+        overflow: auto;
+        font: 13px/1.6 var(--mono);
+      }
+    </style>
+    Enable JavaScript to edit the preview, or{' '}
     <a href={sitePath('/docs/examples/')}>read the example walkthroughs</a>.
   </noscript>
   <nav class="lesson-nav" aria-label="Lessons">
-    <button id="choose" aria-haspopup="dialog">
+    <button id="choose" disabled aria-haspopup="dialog">
       <Icon name="layers" size={18} /> All {lessons.length} lessons <Icon name="chevron" size={16} />
     </button>
     <span data-group>{first.group}</span>
-    <span data-position>01 / {lessons.length}</span>
-    <button data-prev aria-label="Previous lesson">
+    <span data-position>
+      {String(index + 1).padStart(2, '0')} / {lessons.length}
+    </span>
+    <button data-prev disabled={index === 0} aria-label="Previous lesson">
       <Icon name="back" size={18} />
     </button>
-    <button data-next aria-label="Next lesson">
+    <button data-next disabled={!forward} aria-label="Next lesson">
       <Icon name="arrow" size={18} />
     </button>
   </nav>
@@ -58,7 +87,12 @@ const first = lessons[0]
           {lessons.map(
             (l, i) =>
               l.group === group && (
-                <a id={l.id} href={'#' + l.id} data-step={l.id}>
+                <a
+                  href={path(i)}
+                  data-step={l.id}
+                  data-topic={topicById.get(l.id)}
+                  aria-current={index === i ? 'step' : undefined}
+                >
                   <span>{String(i + 1).padStart(2, '0')}</span>
                   {l.title}
                   <span aria-label="Exercise solved" role="img">
@@ -79,25 +113,38 @@ const first = lessons[0]
       {first.title}
     </h2>
     <p class="lesson-intro">{first.intro}</p>
+    <p role="alert" data-load-error hidden></p>
     <div class="lesson-workspace">
       <div class="lesson-editor">
         <div class="lesson-toolbar">
           <span>C++23</span>
-          <button data-reset>Reset</button>
-          <button data-copy-lesson aria-label="Copy excerpt">
+          <button disabled data-reset>
+            Reset
+          </button>
+          <button disabled data-copy-lesson aria-label="Copy excerpt">
             <Icon name="copy" size={15} />
             <span aria-live="polite">Copy</span>
           </button>
-          <button data-full aria-haspopup="dialog">
+          <button disabled data-full aria-haspopup="dialog">
             <Icon name="code" size={16} />
             Full code
           </button>
         </div>
-        <div class="lesson-source" tabindex="0" role="region" aria-label="Editable C++ excerpt"></div>
+        <noscript>
+          <pre tabindex="0"><code>{program(first)}</code></pre>
+        </noscript>
+        <div
+          set:html={editor.source}
+          inert
+          class="lesson-source"
+          tabindex="0"
+          role="region"
+          aria-label="Editable C++ excerpt"
+        />
         <p class="lesson-error" role="alert" hidden></p>
         <div class="lesson-task">
           <strong>Try it</strong>
-          <p role="status"></p>
+          <p role="status">{first.task}</p>
         </div>
       </div>
       <div class="lesson-preview">
@@ -105,11 +152,11 @@ const first = lessons[0]
           <span>
             <Icon name="pane" size={16} /> Preview
           </span>
-          <button data-replay>
+          <button disabled data-replay hidden={!first.action}>
             <Icon name="play" size={15} />
-            <span></span>
+            <span>{first.action}</span>
           </button>
-          <span class="lesson-dimensions">420 × 220 DIP</span>
+          <span class="lesson-dimensions">{first.id === 'window' ? 'Scaled diagram' : '420 × 220 DIP'}</span>
         </div>
         <div class="lesson-stage">
           <div class="lesson-window">
@@ -119,34 +166,47 @@ const first = lessons[0]
                 <path d="M1 6h10M34 2h8v8h-8ZM66 2l8 8M66 10l8-8" />
               </svg>
             </div>
-            <svg viewBox="0 0 420 220" role="img" aria-label={first.intro} data-scene></svg>
+            <svg
+              viewBox="0 0 420 220"
+              role="img"
+              aria-label={first.title + '. ' + preview.readout}
+              data-scene
+              set:html={preview.svg}
+            />
           </div>
-          <p data-readout aria-live="polite"></p>
+          <p data-readout aria-live="polite">
+            {preview.readout}
+          </p>
         </div>
-        <div class="lesson-controls"></div>
+        <div inert class="lesson-controls" set:html={editor.controls} />
       </div>
     </div>
     <div class="lesson-pagination">
-      <a data-previous>
+      <a data-previous hidden={!index} href={path(Math.max(0, index - 1))}>
         <Icon name="back" size={17} /> Previous
       </a>
-      <a class="lesson-next btn primary">
-        <span>Next lesson</span>
+      <a class="lesson-next btn primary" href={forward ? path(index + 1) : sitePath('/docs/examples/')}>
+        <span>{forward ? 'Next lesson' : 'Explore examples'}</span>
         <Icon name="arrow" size={17} />
       </a>
     </div>
     <div class="lesson-notes">
       <div>
         <h3>How it works</h3>
-        <p data-context></p>
-        <nav aria-label="Related documentation" data-titles={JSON.stringify(titles)}></nav>
+        <p data-context>{first.context}</p>
+        <nav aria-label="Related documentation" data-titles={JSON.stringify(titles)}>
+          {first.docs.map((slug) => (
+            <a href={sitePath('/docs/' + slug + '/')}>{titles[slug]} ↗</a>
+          ))}
+        </nav>
       </div>
       <div>
         <h3>Run on Windows</h3>
         <p>
           Follow the <a href={sitePath('/docs/quickstart/')}>first window walkthrough</a> with a development
-          checkout. Replace <code>main.cpp</code> in step 2 and link <code data-library></code>.
-          <span data-optional>
+          checkout. Replace <code>main.cpp</code> in step 2 and link{' '}
+          <code data-library>{library(first)}</code>.
+          <span data-optional hidden={!first.controls}>
             {' '}
             Keep <code>COMPOSIA_BUILD_CONTROLS</code> enabled.
           </span>
@@ -155,7 +215,7 @@ const first = lessons[0]
           Downloads use your custom source. Use <b>Restore generated code</b> in Full code to apply live
           values again.
         </p>
-        <button data-download>
+        <button data-download disabled>
           <Icon name="code" size={16} />
           <span>Download main.cpp</span>
         </button>
