@@ -1015,21 +1015,24 @@ void changing_choices() {
 }
 
 void detached_choices() {
-    enum class Change { remove, release, move };
-    for (auto change : {Change::remove, Change::release, Change::move}) {
-        auto content = std::make_shared<Element>();
-        auto other = std::make_shared<Element>();
+    enum class Change { remove, release, move, blur };
+    for (auto change : {Change::remove, Change::release, Change::move, Change::blur}) {
+        auto content = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        content->set_focusable(true);
+        auto other = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        other->set_focusable(true);
         auto second = std::make_shared<ui::PopupHost>(other);
         ElementTree destination(second);
         destination.set_viewport({180, 200});
         auto picker = std::make_shared<ui::Dropdown>(L"Sort", ui::Items{});
-        bool detach{};
+        bool changeOnRead{};
         auto items = ui::Items::strings({L"Date"});
         items.command = [&](std::size_t) {
             require(picker != nullptr, "Command queried after picker release");
-            if (detach) {
-                detach = false;
-                content->remove(*picker);
+            if (changeOnRead) {
+                changeOnRead = false;
+                if (change == Change::blur) { require(content->request_focus(), "Could not move focus off the picker"); }
+                else { content->remove(*picker); }
                 if (change == Change::release) { picker.reset(); }
                 if (change == Change::move) {
                     other->add(picker);
@@ -1043,10 +1046,22 @@ void detached_choices() {
         auto host = std::make_shared<ui::PopupHost>(content);
         ElementTree tree(host);
         tree.set_viewport({180, 200});
-        detach = true;
-        require(!picker->open() && !detach && host->children().size() == 1 &&
+        tree.update_layout();
+        changeOnRead = true;
+        require(!picker->open() && !changeOnRead && host->children().size() == 1 &&
             second->children().size() == 1 && (!picker || !picker->expanded()),
-            "A detached picker opened during command lookup");
+            "A picker opened after losing its host or focus during command lookup");
+        if (change == Change::blur) {
+            require(content->focused() && picker->open(), "The picker stole focus or could not reopen after a blur");
+            picker->close();
+        }
+        if (change == Change::move) {
+            destination.update_layout();
+            require(picker->open() && host->children().size() == 1 && second->children().size() == 2,
+                "The moved picker did not open in its new host");
+            require(other->request_focus() && !picker->expanded() && second->children().size() == 1,
+                "Losing focus left the moved picker open");
+        }
     }
 }
 
