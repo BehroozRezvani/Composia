@@ -527,6 +527,29 @@ int owner(const testing::Options& options) {
         show();
         SendMessageW(owner, WM_CANCELMODE, 0, 0);
         require(pump_until([&] { return !popup.is_open(); }) && reasons.back() == Reason::owner_changed, "WM_CANCELMODE to the owner did not close the popup");
+
+        const auto deactivate = [&] { SendMessageW(owner, WM_ACTIVATE, WA_INACTIVE, 0); };
+        for (bool deactivateFirst : {false, true}) {
+            show();
+            const auto count = reasons.size();
+            if (deactivateFirst) { deactivate(); }
+            SendMessageW(owner, WM_CANCELMODE, 0, 0);
+            if (!deactivateFirst) { deactivate(); }
+            require(popup.is_open() && pump_until([&] { return !popup.is_open(); }) &&
+                reasons.size() == count + 1 && reasons.back() == Reason::owner_changed,
+                "Competing dismissals lost the owner change or closed more than once");
+        }
+
+        // The old callback runs before the marker. Only the new callback may close this showing.
+        show();
+        SendMessageW(owner, WM_CANCELMODE, 0, 0);
+        popup.close();
+        show();
+        bool stillOpen{};
+        app.post([&] { stillOpen = popup.is_open(); });
+        deactivate();
+        require(pump_until([&] { return !popup.is_open(); }) && stillOpen && reasons.back() == Reason::deactivated,
+            "A posted dismissal closed a later showing");
     }
     app.close();
     return 0;
