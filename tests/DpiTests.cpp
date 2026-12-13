@@ -1,5 +1,6 @@
 #include <composia/Application.hpp>
 #include <composia/Button.hpp>
+#include <composia/ScopedSurfaceDraw.hpp>
 #include "support/TestSupport.hpp"
 #include <algorithm>
 #include <cmath>
@@ -27,8 +28,8 @@ private:
     void on_resize() override { ++resizes; }
 };
 
-int monitors(const testing::Options&) {
-    Application app{true};
+int monitors(const testing::Options& options) {
+    Application app{options.warp};
     {
         Window window{app, L"Monitor transition test", 420, 260};
         Button button{window, L"DPI layout"};
@@ -69,11 +70,44 @@ int monitors(const testing::Options&) {
     return 0;
 }
 
+// Hold the pixel size fixed to exercise scale changes even on a single monitor.
+int surfaces(const testing::Options& options) {
+    Application app{options.warp};
+    {
+        Window window{app, L"Surface DPI", 128, 96};
+        CompositionWindowTarget target{app.compositor(), app.graphics(), window.hwnd()};
+        wil::com_ptr<IDXGIAdapter> adapter;
+        THROW_IF_FAILED(app.graphics().d3d_device().query<IDXGIDevice>()->GetAdapter(adapter.put()));
+        DXGI_ADAPTER_DESC1 desc{};
+        THROW_IF_FAILED(adapter.query<IDXGIAdapter1>()->GetDesc1(&desc));
+        std::cout << "driver=" << (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE ? "software" : "hardware") << '\n';
+        for (UINT dpi : {96u, 120u, 144u, 168u, 192u, 216u, 240u, 288u, 96u}) {
+            target.resize({128, 96}, dpi);
+            const auto scale = static_cast<float>(dpi) / 96;
+            const auto logical = target.logical_size();
+            require(std::abs(logical.x * scale - 128) < 0.01f && std::abs(logical.y * scale - 96) < 0.01f &&
+                target.root().Scale().x == scale && target.root().Scale().y == scale, "Visual scale or DIP size did not follow DPI");
+            {
+                ScopedSurfaceDraw draw{target.surface(), app.graphics(), dpi};
+                draw.clear_opaque(0x112233);
+                draw.context()->FillRectangle({0, 0, 32, 16}, draw.solid_brush(0x66CCFF));
+                draw.finish();
+            }
+            const auto edge = static_cast<LONG>(32 * scale);
+            require(testing::matches(testing::surface_pixel(app, target.surface(), edge - 1, 4), 0x66CCFF) &&
+                testing::matches(testing::surface_pixel(app, target.surface(), edge, 4), 0x112233), "Scale moved the painted edge");
+            std::cout << "surface_dpi=" << dpi << " edge_px=" << edge << '\n';
+        }
+    }
+    app.close();
+    return 0;
+}
+
 // Windows sends WM_DPICHANGED to a top-level window with the rectangle it suggests at the new
 // scale, and WM_DPICHANGED_AFTERPARENT to each child. These are sent here directly, since moving
 // to a monitor with another scale needs a second monitor; the DPI itself does not change.
-int messages(const testing::Options&) {
-    Application app{true};
+int messages(const testing::Options& options) {
+    Application app{options.warp};
     {
         Counter top{app};
         Counter child{app, top.hwnd()};
@@ -98,5 +132,6 @@ int main(int argc, char** argv) {
     return testing::run(argc, argv, {
         {"monitors", monitors},
         {"messages", messages},
+        {"surfaces", surfaces},
     });
 }

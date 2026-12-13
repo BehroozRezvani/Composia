@@ -130,7 +130,7 @@ composia_add_scenarios(composia-interaction-tests interaction SCENARIOS input ac
 
 # Per-monitor DPI.
 composia_test_target(composia-dpi-tests DpiTests.cpp)
-composia_add_scenarios(composia-dpi-tests dpi SCENARIOS monitors messages)
+composia_add_scenarios(composia-dpi-tests dpi WARP SCENARIOS monitors messages surfaces)
 
 # Drawing into a window's composition surface.
 composia_test_target(composia-surface-tests SurfaceTests.cpp)
