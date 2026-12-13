@@ -1,0 +1,197 @@
+---
+import { sitePath } from '../lib/site-path'
+import Icon from './Icon.astro'
+import { lessons } from '../guide/lessons'
+import '../guide/guide.css'
+import { pages } from '../lib/docs'
+const titles = Object.fromEntries(pages.map((p) => [p.slug, p.title]))
+const groups = [...new Set(lessons.map((l) => l.group))]
+const first = lessons[0]
+---
+
+<div class="lessons wrap">
+  <div class="lessons-title">
+    <h1>Interactive guide</h1>
+    <p>
+      Edit the highlighted C++ values to update the browser simulation. Open the full code to run it on
+      Windows.
+    </p>
+  </div>
+  <noscript>
+    Enable JavaScript for the playground, or{' '}
+    <a href={sitePath('/docs/examples/')}>read the example walkthroughs</a>.
+  </noscript>
+  <nav class="lesson-nav" aria-label="Lessons">
+    <button id="choose" aria-haspopup="dialog">
+      <Icon name="layers" size={18} /> All {lessons.length} lessons <Icon name="chevron" size={16} />
+    </button>
+    <span data-group>{first.group}</span>
+    <span data-position>01 / {lessons.length}</span>
+    <button data-prev aria-label="Previous lesson">
+      <Icon name="back" size={18} />
+    </button>
+    <button data-next aria-label="Next lesson">
+      <Icon name="arrow" size={18} />
+    </button>
+  </nav>
+  <dialog id="catalog" aria-labelledby="catalog-heading">
+    <header>
+      <h2 id="catalog-heading">All lessons</h2>
+      <span data-progress></span>
+      <button class="icon-btn" aria-label="Close lessons" data-close>
+        <Icon name="close" />
+      </button>
+    </header>
+    <label class="lesson-find">
+      <Icon name="search" size={18} />
+      <input
+        type="search"
+        aria-label="Filter lessons"
+        placeholder="Find a topic, header or function…"
+        autofocus
+      />
+    </label>
+    <nav aria-label="Guide steps" class="lesson-steps">
+      {groups.map((group) => (
+        <div>
+          <h3 class="eyebrow">{group}</h3>
+          {lessons.map(
+            (l, i) =>
+              l.group === group && (
+                <a id={l.id} href={'#' + l.id} data-step={l.id}>
+                  <span>{String(i + 1).padStart(2, '0')}</span>
+                  {l.title}
+                  <span aria-label="Exercise solved" role="img">
+                    ✓
+                  </span>
+                </a>
+              ),
+          )}
+        </div>
+      ))}
+      <p role="status" hidden>
+        No lessons match this search.
+      </p>
+    </nav>
+  </dialog>
+  <section data-lesson={first.id} aria-labelledby="lesson-title">
+    <h2 id="lesson-title" tabindex="-1">
+      {first.title}
+    </h2>
+    <p class="lesson-intro">{first.intro}</p>
+    <div class="lesson-workspace">
+      <div class="lesson-editor">
+        <div class="lesson-toolbar">
+          <span>C++23</span>
+          <button data-reset>Reset</button>
+          <button data-copy-lesson aria-label="Copy excerpt">
+            <Icon name="copy" size={15} />
+            <span aria-live="polite">Copy</span>
+          </button>
+          <button data-full aria-haspopup="dialog">
+            <Icon name="code" size={16} />
+            Full code
+          </button>
+        </div>
+        <div class="lesson-source" tabindex="0" role="region" aria-label="Editable C++ excerpt"></div>
+        <p class="lesson-error" role="alert" hidden></p>
+        <div class="lesson-task">
+          <strong>Try it</strong>
+          <p role="status"></p>
+        </div>
+      </div>
+      <div class="lesson-preview">
+        <div class="lesson-toolbar">
+          <span>
+            <Icon name="pane" size={16} /> Preview
+          </span>
+          <button data-replay>
+            <Icon name="play" size={15} />
+            <span></span>
+          </button>
+          <span class="lesson-dimensions">420 × 220 DIP</span>
+        </div>
+        <div class="lesson-stage">
+          <div class="lesson-window">
+            <div aria-hidden="true">
+              <i></i> Composia
+              <svg width="77" height="12" viewBox="0 0 77 12" fill="none" stroke="currentColor">
+                <path d="M1 6h10M34 2h8v8h-8ZM66 2l8 8M66 10l8-8" />
+              </svg>
+            </div>
+            <svg viewBox="0 0 420 220" role="img" aria-label={first.intro} data-scene></svg>
+          </div>
+          <p data-readout aria-live="polite"></p>
+        </div>
+        <div class="lesson-controls"></div>
+      </div>
+    </div>
+    <div class="lesson-pagination">
+      <a data-previous>
+        <Icon name="back" size={17} /> Previous
+      </a>
+      <a class="lesson-next btn primary">
+        <span>Next lesson</span>
+        <Icon name="arrow" size={17} />
+      </a>
+    </div>
+    <div class="lesson-notes">
+      <div>
+        <h3>How it works</h3>
+        <p data-context></p>
+        <nav aria-label="Related documentation" data-titles={JSON.stringify(titles)}></nav>
+      </div>
+      <div>
+        <h3>Run on Windows</h3>
+        <p>
+          Follow the <a href={sitePath('/docs/quickstart/')}>first window walkthrough</a> with a development
+          checkout. Replace <code>main.cpp</code> in step 2 and link <code data-library></code>.
+          <span data-optional>
+            {' '}
+            Keep <code>COMPOSIA_BUILD_CONTROLS</code> enabled.
+          </span>
+        </p>
+        <p data-draft hidden>
+          Downloads use your custom source. Use <b>Restore generated code</b> in Full code to apply live
+          values again.
+        </p>
+        <button data-download>
+          <Icon name="code" size={16} />
+          <span>Download main.cpp</span>
+        </button>
+      </div>
+    </div>
+  </section>
+  <dialog id="program" aria-labelledby="program-title">
+    <header>
+      <h2 id="program-title">main.cpp</h2>
+      <span data-library></span>
+      <button class="icon-btn" aria-label="Close full code" data-close>
+        <Icon name="close" />
+      </button>
+    </header>
+    <p id="program-info">
+      Edit any line here. Custom edits stay separate from the live preview and are kept for this lesson until
+      you reload.
+    </p>
+    <textarea
+      aria-label="Full C++ program"
+      aria-describedby="program-info"
+      wrap="off"
+      spellcheck="false"
+      autocapitalize="off"
+      autocomplete="off"
+    ></textarea>
+    <footer>
+      <button data-restore>Restore generated code</button>
+      <button data-save>Download main.cpp</button>
+      <button data-copy-full class="btn primary">
+        <Icon name="copy" size={16} />
+        <span aria-live="polite">Copy full code</span>
+      </button>
+    </footer>
+  </dialog>
+</div>
+<script>
+  import '../guide/workspace'
+</script>

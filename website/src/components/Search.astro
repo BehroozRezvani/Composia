@@ -1,0 +1,235 @@
+---
+import Icon from './Icon.astro'
+---
+
+<dialog aria-label="Search documentation" id="search">
+  <div class="query">
+    <Icon name="search" size={21} />
+    <input
+      aria-label="Search docs and API"
+      type="search"
+      placeholder="Search docs and API…"
+      autocomplete="off"
+      spellcheck="false"
+    />
+    <button type="button" aria-label="Close search">
+      <Icon name="close" size={18} />
+    </button>
+  </div>
+  <p aria-live="polite" role="status"></p>
+  <div class="results"></div>
+  <div class="tips">
+    <span>↑ ↓ &nbsp; Navigate</span>
+    <span>↵ &nbsp; Open</span>
+    <span>Esc &nbsp; Close</span>
+  </div>
+</dialog>
+<script>
+  import { sitePath } from '../lib/site-path'
+  import type { SearchEntry } from '../lib/sections'
+  const dialog = document.querySelector<HTMLDialogElement>('#search')!
+  const input = dialog.querySelector('input')!
+  const status = dialog.querySelector('p')!
+  const trigger = document.querySelector<HTMLButtonElement>('.search-btn')!
+  const results = dialog.querySelector<HTMLElement>('.results')!
+  const recommended = ['Installation', 'Your first window', 'Architecture', 'API reference', 'Examples']
+  // Keep offsets aligned with the original text when slicing a result hint.
+  const normalize = (s: string) => s.toLowerCase().replace(/[:_-]/g, ' ')
+  let entries: SearchEntry[] = []
+  function search() {
+    const query = input.value.trim().toLowerCase().replace(/^::/, '').replace(/\(\)$/, '')
+    const symbol = query.replace(/^composia::/, '')
+    const scope = symbol.match(/^(controls|layout|animations)::(?=\w)/)?.[1]
+    const name = scope ? symbol.slice(scope.length + 2) : symbol
+    const parts = name.split('::')
+    const member = parts.at(-1)!
+    const term = normalize(name).trim().replace(/\s+/g, ' ')
+    const words = term.split(' ').filter(Boolean)
+    // Prefer a declared API over incidental matches such as "activation" + "painter" for on_paint.
+    const signature = /^[a-z_]\w*$/.test(member) ? new RegExp('\\b' + member + '\\s*\\(') : null
+    const matches = entries
+      .map((entry) => {
+        if (!term) return { entry, score: !entry.heading ? 1 + recommended.indexOf(entry.title) : 0 }
+        const title = normalize(entry.title)
+        const heading = normalize(entry.heading)
+        const text = normalize(entry.text)
+        let score = 0
+        if (scope && entry.namespace === 'composia::' + scope) score += 150
+        if (parts.length > 1 && title === parts[0] + '.hpp') score += 50
+        for (const word of words) {
+          if (heading.includes(word)) score += 15
+          else if (title.includes(word)) score += entry.heading ? 3 : 12
+          else if (text.includes(word)) score += 2
+          else return { entry, score: 0 }
+        }
+        const raw = entry.text.toLowerCase()
+        // A constructor can also be the heading of a different type's section.
+        // Count only the best match so Button.hpp wins over controls::Button.
+        if (!entry.heading && title.replace('.hpp', '') === term) score += 120
+        else if (heading === term) score += 100
+        else if (entry.namespace && signature?.test(raw)) score += 65
+        if (raw.includes(name)) score += 35
+        else if (text.includes(term)) score += 3
+        return { entry, score }
+      })
+      .filter(({ score }) => score > 0)
+      .sort((a, b) => (term ? b.score - a.score : a.score - b.score))
+    results.replaceChildren()
+    status.textContent = !term
+      ? 'Suggested pages'
+      : !matches.length
+        ? 'No results. Try a header, function or topic.'
+        : matches.length > 16
+          ? 'Top 16 of ' + matches.length + ' results'
+          : matches.length === 1
+            ? '1 result'
+            : matches.length + ' results'
+    for (const { entry } of matches.slice(0, 16)) {
+      const a = document.createElement('a')
+      a.href = entry.url
+      a.textContent = entry.title + (entry.heading ? '  /  ' + entry.heading : '')
+      const hint = document.createElement('small')
+      const exact = entry.text.toLowerCase().indexOf(member)
+      const offset = exact >= 0 ? exact : normalize(entry.text).indexOf(words[0])
+      const start = term ? Math.max(0, offset - 38) : 0
+      hint.textContent = (start ? '…' : '') + entry.text.slice(start, start + 160)
+      a.append(hint)
+      results.append(a)
+    }
+    results.scrollTop = 0
+  }
+  async function open() {
+    if (document.querySelector('dialog[open]')) return
+    dialog.showModal()
+    input.focus()
+    input.select()
+    if (entries.length) return
+    status.textContent = 'Loading documentation…'
+    try {
+      const res = await fetch(sitePath('/search.json'))
+      if (!res.ok) throw new Error()
+      entries = await res.json()
+      search()
+    } catch {
+      status.textContent = 'Unable to load search. Reopen to retry.'
+    }
+  }
+  if (/Mac|iPhone|iPad/.test(navigator.userAgent)) trigger.querySelector('kbd')!.textContent = '⌘ K'
+  trigger.onclick = open
+  input.oninput = () => {
+    if (entries.length) search()
+  }
+  dialog.querySelector('button')!.onclick = () => dialog.close()
+  dialog.onclick = (e) => {
+    if (e.target === dialog || (e.target as Element).closest('a')) dialog.close()
+  }
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault()
+      open()
+    }
+    if (!dialog.open) return
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      dialog.close()
+      return
+    }
+    const links = Array.from(results.querySelectorAll('a'))
+    if (e.key === 'Enter' && document.activeElement === input) {
+      e.preventDefault()
+      links[0]?.click()
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      const index = links.indexOf(document.activeElement as HTMLAnchorElement)
+      const next = e.key === 'ArrowDown' ? index + 1 : index === -1 ? links.length - 1 : index - 1
+      ;(links[next] || input).focus()
+    }
+  })
+</script>
+<style>
+  dialog {
+    background: var(--bg);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    padding: 0;
+    border-radius: 14px;
+    width: min(610px, 93vw);
+    margin: 12vh auto auto;
+    box-shadow: 0 30px 80px #0003;
+  }
+  dialog::backdrop {
+    background: #08163266;
+    backdrop-filter: blur(4px);
+  }
+  .query {
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--line);
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  input {
+    flex: 1;
+    min-width: 0;
+    outline: none;
+    border: 0;
+    background: none;
+    color: var(--ink);
+  }
+  .query:focus-within {
+    border-color: var(--accent);
+  }
+  button {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 5px;
+    background: var(--panel);
+  }
+  p,
+  .tips {
+    padding: 14px 22px 6px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .tips {
+    display: flex;
+    justify-content: flex-end;
+    gap: 18px;
+    padding-block: 11px;
+    border-top: 1px solid var(--line);
+    font-size: 12px;
+  }
+  .results {
+    max-height: 50dvh;
+    overflow: auto;
+    padding: 6px 10px 12px;
+  }
+  .results :global(a) {
+    display: block;
+    padding: 10px 12px;
+    border-radius: 7px;
+    font-weight: 550;
+    font-size: 15px;
+    overflow-wrap: anywhere;
+  }
+  .results :global(a:hover),
+  .results :global(a:focus-visible),
+  dialog:has(input:focus) .results:not(:hover) :global(a:first-child) {
+    color: var(--accent);
+    background: var(--soft);
+    outline-offset: -2px;
+  }
+  .results :global(small) {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--muted);
+    font-weight: 400;
+    font-size: 13px;
+  }
+</style>

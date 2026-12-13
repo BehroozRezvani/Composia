@@ -1,0 +1,151 @@
+---
+import { sitePath } from '../../lib/site-path'
+import Base from '../../layouts/Base.astro'
+import { lessons } from '../../guide/lessons'
+import { pages } from '../../lib/docs'
+import { article } from '../../lib/markdown'
+import Icon from '../../components/Icon.astro'
+import pkg from '../../../../vcpkg.json'
+import '../../styles/docs.css'
+
+export function getStaticPaths() {
+  return pages.map((page, i) => ({ params: { slug: page.slug }, props: { i } }))
+}
+const { i } = Astro.props
+const page = pages[i]
+const { html, headings } = article(page)
+const related = lessons.filter((l) => l.docs.includes(page.slug))
+const groups = [...new Set(pages.map((p) => p.group))]
+const prev = pages[i - 1]
+const next = pages[i + 1]
+const link = (slug: string) => sitePath('/docs/' + slug + '/')
+---
+
+<Base title={page.title + ' · Composia documentation'} description={page.description}>
+  <div class="wrap documentation">
+    <div class="mobile-docs">
+      <button id="browse" aria-expanded="false" aria-controls="chapter-nav">
+        <Icon name="pane" size={17} /> Browse docs
+      </button>
+      <a href="#main">Back to top ↑</a>
+    </div>
+    <nav id="chapter-nav" aria-label="Documentation">
+      {groups.map((group) => (
+        <details open={!group.endsWith('headers') || group === page.group}>
+          <summary>
+            {group}
+            <Icon name="chevron" size={15} />
+          </summary>
+          {pages
+            .filter((p) => p.group === group)
+            .map((p) => (
+              <a href={link(p.slug)} aria-current={page === p ? 'page' : undefined}>
+                {p.title}
+              </a>
+            ))}
+        </details>
+      ))}
+    </nav>
+    <article class="doc">
+      <p class="eyebrow">{page.group}</p>
+      <h1 id="doc-title">{page.title}</h1>
+      <p class="lead">{page.description}</p>
+      <div class="prose" set:html={html} />
+      {page.source && (
+        <a class="source" href={pkg.homepage + '/blob/main/' + page.source}>
+          <Icon name="github" size={16} /> View source on GitHub <Icon name="upRight" size={14} />
+        </a>
+      )}
+      {related.length > 0 && (
+        <nav aria-label="Interactive lessons" class="related">
+          <strong>Try it in the interactive guide</strong>
+          {related.map((l) => (
+            <a href={sitePath('/guide/#' + l.id)}>
+              <Icon name="play" size={13} />
+              {l.title}
+            </a>
+          ))}
+        </nav>
+      )}
+      <nav class="adjacent" aria-label="Adjacent pages">
+        {prev && (
+          <a href={link(prev.slug)}>
+            <small>← Previous</small>
+            {prev.title}
+          </a>
+        )}
+        {next && (
+          <a class="next" href={link(next.slug)}>
+            <small>Next →</small>
+            {next.title}
+          </a>
+        )}
+      </nav>
+    </article>
+    <aside class="contents">
+      {headings.length > 0 && (
+        <nav aria-label="On this page">
+          <strong>On this page</strong>
+          {headings
+            .filter((h) => h.depth === 2)
+            .map((h) => (
+              <a href={'#' + h.id}>{h.title}</a>
+            ))}
+        </nav>
+      )}
+      <a class="link" href={sitePath(related.length ? '/guide/#' + related[0].id : '/guide/')}>
+        <Icon name="play" size={14} /> Interactive guide
+      </a>
+      <a class="link" href={sitePath('/docs/api/')}>
+        <Icon name="code" size={16} /> API reference
+      </a>
+      <a class="link" href={sitePath(page.namespace ? '/cheatsheet/#' + page.slug : '/cheatsheet/')}>
+        <Icon name="book" size={16} /> Cheat sheet
+      </a>
+    </aside>
+  </div>
+</Base>
+<script>
+  const sidebar = document.querySelector<HTMLElement>('#chapter-nav')!
+  const browse = document.querySelector<HTMLButtonElement>('#browse')!
+  const current = sidebar.querySelector<HTMLElement>('[aria-current]')!
+  function revealCurrent() {
+    if (current.offsetTop > sidebar.clientHeight - 60) sidebar.scrollTop = current.offsetTop - 110
+  }
+  revealCurrent()
+  function setOpen(open: boolean) {
+    sidebar.classList.toggle('show', open)
+    browse.setAttribute('aria-expanded', String(open))
+    if (open) {
+      current.closest('details')!.open = true
+      revealCurrent()
+      current.focus({ preventScroll: true })
+    }
+  }
+  browse.onclick = () => setOpen(!sidebar.classList.contains('show'))
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && sidebar.classList.contains('show')) {
+      setOpen(false)
+      browse.focus()
+    }
+  })
+  document.addEventListener('click', (e) => {
+    if (!(e.target as Element).closest('#browse,#chapter-nav')) setOpen(false)
+  })
+  document.addEventListener('focusin', (e) => {
+    if (sidebar.classList.contains('show') && !(e.target as Element).closest('.mobile-docs,#chapter-nav')) {
+      setOpen(false)
+    }
+  })
+  const links = document.querySelectorAll<HTMLAnchorElement>('.contents nav a')
+  const headings = document.querySelectorAll('.prose h2')
+  function markSection() {
+    let active = -1
+    headings.forEach((h, i) => {
+      if (h.getBoundingClientRect().top <= 144) active = i
+    })
+    links.forEach((link, i) => link.classList.toggle('reading', i === active))
+  }
+  markSection()
+  document.addEventListener('scroll', markSection, { passive: true })
+</script>

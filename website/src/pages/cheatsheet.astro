@@ -1,0 +1,446 @@
+---
+import { sitePath } from '../lib/site-path'
+import Base from '../layouts/Base.astro'
+import Icon from '../components/Icon.astro'
+import { sheet } from '../lib/cheatsheet'
+import pkg from '../../../vcpkg.json'
+const total = sheet.reduce((n, g) => n + g.entries.length, 0)
+---
+
+<Base
+  title="API cheat sheet · Composia"
+  description="Find Composia C++ signatures, include directives, namespaces and CMake targets for Windows UI, controls, input, layout and graphics."
+>
+  <div class="wrap sheet">
+    <p class="eyebrow">C++23 &nbsp; / &nbsp; {pkg['version-semver']}</p>
+    <h1>API cheat sheet</h1>
+    <p class="intro">
+      Find a call, copy its include, or expand a header for overloads, types and protected hooks.
+    </p>
+    <div class="filter">
+      <label>
+        <Icon name="search" size={19} />
+        <input
+          type="search"
+          placeholder="Filter by type, function or header…"
+          aria-label="Filter API declarations"
+        />
+      </label>
+      <span role="status" id="match-count">
+        {total} headers
+      </span>
+      <button id="expand">Expand all</button>
+    </div>
+    <div class="sheet-grid">
+      <nav aria-label="API categories">
+        {sheet.map(({ name, entries }, i) => (
+          <a href={'#group-' + i}>
+            {name}
+            <span>{entries.length}</span>
+          </a>
+        ))}
+        <a class="link" href={sitePath('/docs/api/')}>
+          API reference <Icon name="arrow" size={16} />
+        </a>
+      </nav>
+      <div>
+        <p id="empty" hidden>
+          No matching declarations. Try a shorter name or <button>clear the filter</button>.
+        </p>
+        {sheet.map(({ name, entries }, i) => (
+          <section id={'group-' + i}>
+            <h2>{name}</h2>
+            {entries.map(({ page, header, summary, blocks, lesson }) => (
+              <article id={page.slug}>
+                <div class="header-name">
+                  <h3>
+                    <a href={sitePath('/docs/' + page.slug + '/')}>
+                      {header}
+                      <Icon name="upRight" size={16} />
+                    </a>
+                  </h3>
+                  <span>Composia::{page.group.split(' ')[0]}</span>
+                </div>
+                <p>{page.description}</p>
+                <div class="include">
+                  <code>{'#include <composia/' + page.title + '>'}</code>
+                  <button data-copy aria-label={'Copy include for ' + header}>
+                    <Icon name="copy" size={15} />
+                  </button>
+                  <span role="status"></span>
+                </div>
+                <div class="quick">
+                  {summary.split('\n').map((line) => (
+                    <code>{line.split(/(\w+)(?=\()/).map((s, k) => (k === 1 ? <b>{s}</b> : s))}</code>
+                  ))}
+                </div>
+                <div class="reference">
+                  {lesson && (
+                    <a href={sitePath('/guide/#' + lesson.id)}>
+                      <Icon name="play" size={14} /> Try lesson
+                    </a>
+                  )}
+                  <details>
+                    <summary>
+                      <Icon name="chevron" size={15} />
+                      Declarations
+                    </summary>
+                    {!['Native', 'Platform', 'Version', 'Controls'].includes(header) && (
+                      <small>
+                        Namespace <code>{page.namespace}</code>
+                      </small>
+                    )}
+                    {blocks.map((block) => (
+                      <div class="block">
+                        <a href={sitePath('/docs/' + page.slug + '/#' + block.id)}>
+                          {block.title} <Icon name="upRight" size={13} />
+                        </a>
+                        <pre>{block.text}</pre>
+                      </div>
+                    ))}
+                  </details>
+                </div>
+              </article>
+            ))}
+          </section>
+        ))}
+      </div>
+    </div>
+  </div>
+</Base>
+<script>
+  const search = document.querySelector<HTMLInputElement>('.sheet input')!
+  const expand = document.querySelector<HTMLButtonElement>('#expand')!
+  const empty = document.querySelector<HTMLElement>('#empty')!
+  const groups = [...document.querySelectorAll<HTMLElement>('.sheet section')]
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('.sheet nav a')]
+  const norm = (s: string) => s.toLowerCase().replace(/::|-/g, ' ').trim()
+  const entries = [...document.querySelectorAll<HTMLElement>('.sheet article')].map((article) => ({
+    article,
+    details: article.querySelector('details')!,
+    name: norm(article.querySelector('h3')!.textContent!),
+    text: norm(article.textContent!),
+    blocks: [...article.querySelectorAll<HTMLElement>('.block')].map((block) => ({
+      block,
+      text: norm(block.textContent!),
+    })),
+  }))
+  function updateButton() {
+    expand.textContent = entries.every((e) => e.article.hidden || e.details.open)
+      ? 'Collapse all'
+      : 'Expand all'
+  }
+  function apply() {
+    const query = norm(search.value.replace(/\(\)$/, '')).replace(/^composia /, '')
+    const scope = query.split(' ')[0]
+    const exactHeader = entries.some((e) => e.name === scope) && query.includes(' ') && scope !== 'controls'
+    const terms = query.split(/\s+/)
+    let count = 0
+    for (const { article, name, text, details, blocks } of entries) {
+      article.hidden = (exactHeader && name !== scope) || !terms.every((word) => text.includes(word))
+      if (article.hidden) continue
+      count++
+      details.open = !!query
+      article.classList.toggle('filtering', !!query)
+      const matches = blocks.filter((b) =>
+        terms.every((word) => b.text.includes(word) || name.includes(word) || word === 'controls'),
+      )
+      for (const b of blocks) b.block.hidden = matches.length > 0 && !matches.includes(b)
+    }
+    groups.forEach((g, i) => {
+      links[i].hidden = g.hidden = !g.querySelector('article:not([hidden])')
+      links[i].querySelector('span')!.textContent = String(g.querySelectorAll('article:not([hidden])').length)
+    })
+    document.getElementById('match-count')!.textContent = count + (count === 1 ? ' header' : ' headers')
+    expand.hidden = !count
+    empty.hidden = !!count
+    updateButton()
+  }
+  search.oninput = () => {
+    apply()
+    if (
+      document.querySelector('.filter')!.getBoundingClientRect().top <=
+      parseInt(getComputedStyle(document.documentElement).getPropertyValue('--header')) + 1
+    )
+      document.querySelector('.sheet-grid')!.scrollIntoView()
+  }
+  empty.querySelector('button')!.onclick = () => {
+    search.value = ''
+    apply()
+    search.focus()
+  }
+  expand.onclick = () => {
+    const open = expand.textContent === 'Expand all'
+    entries.forEach((e) => {
+      if (!e.article.hidden) e.details.open = open
+    })
+    updateButton()
+  }
+  entries.forEach((e) => (e.details.ontoggle = updateButton))
+</script>
+<style>
+  .sheet {
+    padding-block: 54px 100px;
+  }
+  h1 {
+    font-size: clamp(36px, 4.6vw, 68px);
+    line-height: 1.1;
+    letter-spacing: -0.065em;
+    font-weight: 610;
+    margin: 10px 0 12px;
+  }
+  .intro {
+    font-size: clamp(16px, 1.3vw, 18px);
+    color: var(--muted);
+  }
+  .sheet [hidden] {
+    display: none;
+  }
+  .filter,
+  label,
+  .header-name,
+  .include,
+  .include button,
+  nav a,
+  h3 a,
+  summary,
+  .reference > a,
+  .block a {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .filter {
+    margin: 16px 0 32px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--line);
+    position: sticky;
+    top: var(--header);
+    z-index: 3;
+    padding-block: 16px;
+    font-size: 14px;
+    gap: 24px;
+    font-weight: 540;
+  }
+  label {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    flex: 1;
+    padding: 10px 15px;
+    color: var(--muted);
+  }
+  label:focus-within {
+    outline: 2px solid var(--accent);
+  }
+  input {
+    background: none;
+    width: 100%;
+    border: 0;
+    outline: none;
+    min-width: 0;
+    font-size: 16px;
+    color: var(--ink);
+    font-weight: 440;
+  }
+  #match-count,
+  .header-name span,
+  nav span {
+    font: 12px var(--mono);
+    color: var(--muted);
+  }
+  button,
+  summary,
+  .reference a,
+  h3 a:hover,
+  nav a:hover {
+    color: var(--accent);
+  }
+  .sheet-grid {
+    display: grid;
+    grid-template-columns: 210px minmax(0, 1fr);
+    gap: clamp(30px, 6vw, 96px);
+  }
+  .sheet-grid,
+  section,
+  article {
+    scroll-margin-top: 88px;
+  }
+  nav {
+    position: sticky;
+    align-self: start;
+    top: calc(var(--header) + 110px);
+  }
+  nav a {
+    justify-content: space-between;
+    padding: 8px 0;
+    font-size: 14px;
+    font-weight: 520;
+  }
+  nav .link {
+    margin-top: 18px;
+    border-top: 1px solid var(--line);
+    padding-top: 18px;
+    justify-content: start;
+  }
+  h2 {
+    letter-spacing: -0.045em;
+    font-weight: 590;
+    font-size: clamp(26px, 2.4vw, 34px);
+    line-height: 1.25;
+  }
+  section + section {
+    margin-top: 52px;
+  }
+  article {
+    position: relative;
+    padding: 26px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 15px;
+  }
+  .header-name {
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  h3 {
+    font: 600 clamp(17px, 1.5vw, 22px) var(--mono);
+    letter-spacing: -0.045em;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  h3 a :global(svg) {
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  article p {
+    margin: 7px 0 9px;
+    color: var(--muted);
+  }
+  .include {
+    color: var(--accent);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    min-height: 30px;
+  }
+  .include button {
+    padding: 7px;
+  }
+  .include button:hover {
+    background: var(--soft);
+  }
+  .include span {
+    font-size: 12px;
+  }
+  .quick,
+  pre {
+    background: var(--panel);
+    border-radius: 8px;
+    padding: 14px 18px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin: 10px 0 14px;
+    letter-spacing: 0;
+    font: 13px/1.85 var(--mono);
+  }
+  .quick code {
+    display: block;
+  }
+  .filtering:has(details[open]) .quick {
+    display: none;
+  }
+  .quick b {
+    color: var(--accent);
+    font-weight: 550;
+  }
+  .reference {
+    font-size: 14px;
+    font-weight: 540;
+  }
+  .reference > a {
+    float: right;
+  }
+  summary {
+    list-style: none;
+    cursor: pointer;
+    width: fit-content;
+  }
+  details[open] summary :global(svg) {
+    transform: rotate(180deg);
+  }
+  details[open] small {
+    display: block;
+    margin-top: 14px;
+    color: var(--muted);
+  }
+  .block {
+    margin-top: 17px;
+  }
+  .block a {
+    width: fit-content;
+    max-width: 100%;
+  }
+  .reference a:hover,
+  summary:hover,
+  button:hover {
+    text-decoration: underline;
+  }
+  @media (max-width: 900px) {
+    .sheet-grid {
+      display: block;
+    }
+    nav {
+      display: none;
+    }
+    .filter {
+      margin-bottom: 20px;
+    }
+  }
+  @media (max-width: 600px) {
+    .sheet {
+      padding-block: 32px 64px;
+    }
+    .filter {
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 12px 0;
+      justify-content: space-between;
+    }
+    label {
+      flex-basis: 100%;
+      padding: 8px 10px;
+    }
+    .quick,
+    pre {
+      padding: 12px;
+      font-size: 12px;
+    }
+    .include {
+      font-size: 12px;
+      gap: 3px;
+    }
+    .sheet-grid,
+    article,
+    section {
+      scroll-margin-top: 114px;
+    }
+  }
+  @media print {
+    .filter,
+    nav,
+    .reference > a,
+    .include button,
+    :global(.site-header),
+    :global(.site-footer) {
+      display: none;
+    }
+    .sheet-grid {
+      display: block;
+    }
+    .sheet {
+      padding: 0;
+    }
+    article:not(:has(details[open])) {
+      break-inside: avoid;
+    }
+  }
+</style>

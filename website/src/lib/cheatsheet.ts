@@ -1,0 +1,103 @@
+import type { Tokens } from 'marked'
+import { pages } from './docs.ts'
+import { sections } from './sections.ts'
+import { lessons } from '../guide/lessons.ts'
+
+// Pick a few common operations for each collapsed entry. Resolve their actual
+// signatures from the reference and fail the build if one disappears.
+const groups: Record<string, Record<string, string>> = {
+  'Windows & lifecycle': {
+    Application: 'run update post close',
+    Window: 'show set_bounds invalidate on_key_preview',
+    Appearance: 'current',
+    Timer: 'start stop running',
+    Signal: 'connect emit disconnect',
+    Lifetime: 'watch guard end',
+    Log: 'set_log_handler',
+  },
+  'Drawing & motion': {
+    CompositionWindowTarget: 'render root',
+    ScopedSurfaceDraw: 'clear_opaque context solid_brush',
+    AnimationHelpers: 'sprite implicit_offset center_in_parent',
+    TextLayout: 'resize metrics layout',
+    Composition: '',
+  },
+  'Elements & input': {
+    Layout: 'stack contains',
+    Element: 'add set_layout set_preferred_size set_flex_grow',
+    ElementWindow: 'focus_element request_frame snapshot',
+    Input: '',
+    HostedWindow: 'HostedWindow',
+    HostedVisual: 'HostedVisual',
+    PopupWindow: 'show_at show_below close',
+  },
+  'Text & accessibility': {
+    TextBox: 'select replace_selection on_text_changed',
+    Button: 'set_label on_click invoke',
+    NativeControl: 'set_bounds set_font send',
+    Accessible: 'set_name set_value raise_invoked',
+    ElementAccessibility: 'automation_peer',
+  },
+  Controls: {
+    Controls: '',
+    Command: 'set on_change execute',
+    Control: 'set_renderer set_tokens',
+    List: 'set_items set_row_renderer selected',
+    Picker: 'open close set_selected on_selection',
+  },
+  'Graphics & capture': {
+    GraphicsDevice: 'generation recreate on_recreated',
+    SwapChainSurface: 'resize present',
+    TextureSurface: 'TextureSurface',
+    VirtualSurface: 'update invalidate resize',
+    ScreenCapture: 'supported start next_frame close',
+  },
+  'Platform & build': { Native: '', Platform: '', Version: '' },
+}
+export const sheet = Object.entries(groups).map(([name, headers]) => ({
+  name,
+  entries: Object.entries(headers).map(([header, methods]) => {
+    const page = pages.find((p) => p.title === header + '.hpp')!
+    const { headings, tokens } = sections(page)
+    const blocks = tokens
+      .filter((t): t is Tokens.Code => t.type === 'code')
+      .slice(1, header === 'AnimationHelpers' ? -1 : undefined)
+      .map((block, i) => ({
+        ...headings[i],
+        text: block.text
+          .replace(/\/\/.*$/gm, '')
+          .replace(/\[\[nodiscard\]\] /g, '')
+          .replace(/[ \t]+$/gm, '')
+          .replace(/\n\s*\n/g, '\n')
+          .trim(),
+      }))
+    const lines = blocks
+      .map((b) => b.text)
+      .join('\n')
+      .split('\n')
+    // Some headers declare multiple owners. Qualify methods that would otherwise be ambiguous.
+    const owners: Record<string, Record<string, string>> = {
+      Signal: { connect: 'Signal<Args...>', emit: 'Signal<Args...>', disconnect: 'Connection' },
+      Command: { set: 'Observable<T>', on_change: 'Observable<T>', execute: 'Command' },
+      Layout: { contains: 'Rect' },
+      Picker: { open: 'Picker', close: 'Picker', set_selected: 'Picker', on_selection: 'Picker' },
+    }
+    const summary = methods
+      ? methods
+          .split(' ')
+          .map((method) => {
+            const i = lines.findIndex((line) => new RegExp('(^|\\s)' + method + '\\(').test(line))
+            if (i < 0) throw new Error('Missing cheat sheet signature for ' + header + '::' + method)
+            const signature = lines.slice(i).join('\n').split(';')[0].replace(/\s+/g, ' ').trim() + ';'
+            const owner = owners[header]?.[method]
+            return owner ? signature.replace(method + '(', owner + '::' + method + '(') : signature
+          })
+          .join('\n')
+      : header === 'Input'
+        ? blocks.map((b) => b.title).join(' · ')
+        : blocks[0].text
+    const matches = lessons.filter((l) => l.docs.includes(page.slug))
+    const lesson = matches.find((l) => l.docs[0] === page.slug) ?? matches[0]
+    return { page, header, summary, blocks, lesson }
+  }),
+}))

@@ -1,0 +1,27 @@
+---
+import { sitePath } from '../lib/site-path'
+import Base from '../layouts/Base.astro'
+---
+
+<Base noindex title="Page not found · Composia" description="Find a page in the Composia documentation.">
+  <section class="wrap">
+    <p class="eyebrow">Error 404</p>
+    <h1>Page not found</h1>
+    <p>Try searching the documentation or return to the homepage.</p>
+    <a class="btn primary" href={sitePath('/')}>
+      Back to Composia
+    </a>
+  </section>
+</Base>
+<style>
+  section {
+    padding-block: 15vh;
+  }
+  h1 {
+    font-size: clamp(32px, 5vw, 72px);
+    letter-spacing: -0.05em;
+  }
+  a {
+    margin-top: 26px;
+  }
+</style>

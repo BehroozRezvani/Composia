@@ -1,0 +1,356 @@
+---
+import { sitePath } from '../lib/site-path'
+import Base from '../layouts/Base.astro'
+import Diagram from '../components/Diagram.astro'
+import Gpu from '../components/Gpu.astro'
+import Icon from '../components/Icon.astro'
+import pkg from '../../../vcpkg.json'
+const features = [
+  [
+    'Native by design',
+    'Work directly with HWNDs, COM interfaces, and C++/WinRT objects at every layer.',
+    'windows',
+  ],
+  [
+    'No render loop',
+    'Set up animations in C++ and let the Windows compositor run them independently.',
+    'animation-helpers',
+  ],
+  [
+    'Retained layout',
+    'Arrange elements with stack, flex, and grid. Route input and repaint only what changes.',
+    'elements',
+  ],
+]
+---
+
+<Base
+  title="Composia — Native Windows UI in C++23"
+  description="Build native Windows applications in C++23 with Windows Composition, Direct2D, DirectWrite and Direct3D 11. Explore the library, API and interactive guide."
+>
+  <section class="mast">
+    <div class="hero wrap">
+      <div class="copy">
+        <a class="version" href={sitePath('/docs/changelog/')}>
+          <span>
+            <i></i>v{pkg['version-semver']}
+          </span>{' '}
+          View changelog <Icon name="arrow" size={15} />
+        </a>
+        <h1>
+          Native Windows UI,
+          <br />
+          <strong>layer by layer.</strong>
+        </h1>
+        <p>
+          Composia is a small C++23 library built on Windows Composition. Draw with Direct2D, lay out
+          elements, and animate without a render loop.
+        </p>
+        <div class="ctas">
+          <a class="btn primary" href={sitePath('/docs/installation/')}>
+            Get started <Icon name="arrow" size={19} />
+          </a>
+          <a class="btn" href={sitePath('/guide/')}>
+            <Icon name="play" size={17} /> Interactive guide
+          </a>
+        </div>
+      </div>
+      <Diagram />
+    </div>
+  </section>
+  <section class="strip" aria-label="Library features">
+    <div class="wrap features">
+      {features.map(([title, desc, slug], i) => (
+        <a href={sitePath('/docs/' + slug + '/')}>
+          <svg
+            width="36"
+            height="36"
+            viewBox="0 0 36 36"
+            fill="none"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="1.9"
+            aria-hidden="true"
+          >
+            {i === 0 && (
+              <>
+                <rect x="3" y="5" width="30" height="26" rx="3" fill="var(--soft)" />
+                <path d="M3 13h30M8 9h.3m4 0h.3" />
+                <path d="M13 13v18" />
+              </>
+            )}
+            {i === 1 && (
+              <>
+                <path d="M5 28C19 28 17 8 31 8M5 8h26M5 28h26" />
+                <path d="M5 8v20h26V8" stroke-dasharray="2 4" opacity=".4" />
+                <circle cx="5" cy="28" r="3.5" fill="var(--bg)" />
+                <circle cx="31" cy="8" r="3.5" fill="var(--bg)" />
+                <path d="M3 6h4v4H3zm26 20h4v4h-4z" fill="currentColor" />
+              </>
+            )}
+            {i === 2 && (
+              <>
+                <rect x="4" y="4" width="11" height="11" rx="2" fill="var(--soft)" />
+                <rect x="21" y="4" width="11" height="11" rx="2" />
+                <rect x="4" y="21" width="11" height="11" rx="2" />
+                <rect x="21" y="21" width="11" height="11" rx="2" fill="var(--soft)" />
+              </>
+            )}
+          </svg>
+          <h2>
+            {title}
+            <Icon name="arrow" size={18} />
+          </h2>
+          <p>{desc}</p>
+        </a>
+      ))}
+    </div>
+  </section>
+  <Gpu />
+  <section class="start">
+    <div class="wrap">
+      <h2>Build your first window.</h2>
+      <a href={sitePath('/docs/quickstart/')} class="btn primary">
+        Read the quickstart <Icon name="arrow" size={18} />
+      </a>
+    </div>
+  </section>
+</Base>
+<style>
+  .start {
+    background: var(--soft);
+    padding-block: 60px;
+  }
+  .start .wrap {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 24px;
+  }
+  .start h2 {
+    font-size: clamp(32px, 3vw, 46px);
+    letter-spacing: -0.05em;
+  }
+  .mast {
+    overflow: clip;
+  }
+  .hero {
+    display: grid;
+    grid-template-columns: 52% 48%;
+    align-items: center;
+    padding: clamp(44px, 4vw, 68px) 0 clamp(42px, 4vw, 68px);
+  }
+  .copy {
+    z-index: 1;
+    margin-top: -10px;
+  }
+  .version {
+    display: inline-flex;
+    gap: 8px;
+    align-items: center;
+    font-size: 13px;
+    font-weight: 480;
+    color: var(--muted);
+    margin-bottom: 29px;
+  }
+  .version span {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--soft);
+    color: var(--accent);
+    border-radius: 6px;
+    font: 530 12px/26px var(--mono);
+    padding: 0 10px;
+    margin-right: 4px;
+  }
+  .version i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .version:hover {
+    color: var(--accent);
+  }
+  h1 {
+    font-size: clamp(43px, 5.23vw, 74px);
+    font-weight: 635;
+    line-height: 1.065;
+    letter-spacing: -0.063em;
+  }
+  h1 strong {
+    color: var(--accent);
+    font-weight: inherit;
+  }
+  .copy p {
+    font-size: clamp(17px, 1.43vw, 20px);
+    line-height: 1.56;
+    max-width: 26em;
+    color: var(--muted);
+    margin-top: 24px;
+    letter-spacing: -0.023em;
+  }
+  .ctas {
+    display: flex;
+    gap: 14px;
+    margin-top: 34px;
+    align-items: center;
+  }
+  .strip {
+    border-block: 1px solid var(--line);
+    background: color-mix(in srgb, var(--panel) 62%, var(--bg));
+  }
+  .features {
+    display: grid;
+    grid-template-columns: 1fr 1.11fr 1fr;
+    padding-block: 48px;
+  }
+  .features a {
+    padding: 4px 4vw;
+  }
+  .features a + a {
+    border-left: 1px solid var(--line);
+  }
+  .features a:first-child {
+    padding-left: 0;
+  }
+  .features a:last-child {
+    padding-right: 0;
+  }
+  .features a > svg {
+    color: var(--accent);
+    margin-left: -2px;
+    margin-bottom: 19px;
+  }
+  h2 {
+    font-size: 21px;
+    font-weight: 610;
+    letter-spacing: -0.042em;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    line-height: 1.3;
+  }
+  .features h2 :global(svg) {
+    opacity: 0;
+    transform: translateX(-4px);
+    transition: all 0.2s;
+  }
+  .features a:hover h2 {
+    color: var(--accent);
+  }
+  .features a:hover h2 :global(svg) {
+    opacity: 1;
+    transform: none;
+  }
+  .features p {
+    font-size: 16px;
+    line-height: 1.6;
+    color: var(--muted);
+    margin-top: 9px;
+    max-width: 355px;
+  }
+  @media (min-width: 1440px) {
+    .features a {
+      padding-inline: 60px;
+    }
+  }
+  @media (max-width: 1050px) {
+    .features a {
+      padding-inline: 3vw;
+    }
+    .features p {
+      font-size: 15px;
+    }
+    .copy p {
+      max-width: 92%;
+    }
+    .ctas {
+      gap: 9px;
+    }
+    .btn {
+      font-size: 14px;
+      padding-inline: 14px;
+      min-height: 45px;
+    }
+  }
+  @media (max-width: 840px) {
+    .hero {
+      grid-template-columns: 100%;
+      padding-block: 58px 36px;
+      gap: 36px;
+    }
+    .copy {
+      text-align: center;
+    }
+    .hero :global(figure) {
+      width: min(100%, 520px);
+      margin: auto;
+    }
+    h1 {
+      font-size: clamp(36px, 9.2vw, 64px);
+    }
+    .copy p {
+      margin-inline: auto;
+      max-width: 29em;
+      margin-top: 19px;
+    }
+    .ctas {
+      justify-content: center;
+      margin-top: 26px;
+    }
+    .version {
+      margin-bottom: 22px;
+    }
+    .features {
+      display: block;
+      padding-block: 8px;
+    }
+    .features a {
+      display: grid;
+      grid-template-columns: 36px auto;
+      gap: 0 18px;
+      padding: 28px 0;
+    }
+    .features p {
+      max-width: none;
+      grid-column: 2;
+      margin-top: 6px;
+    }
+    .features a + a {
+      border-top: 1px solid var(--line);
+      border-left: none;
+    }
+    .features a > svg {
+      margin: 0;
+      width: 30px;
+      height: 30px;
+    }
+    h2 {
+      font-size: 19px;
+    }
+  }
+  @media (max-width: 440px) {
+    .btn,
+    .btn.primary {
+      padding-inline: 12px;
+      gap: 7px;
+      font-size: 13px;
+    }
+    .copy p {
+      font-size: 16px;
+    }
+  }
+  @media (max-width: 360px) {
+    .ctas {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    h1 {
+      font-size: 8.95vw;
+    }
+  }
+</style>

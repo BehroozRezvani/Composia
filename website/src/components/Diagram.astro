@@ -1,0 +1,361 @@
+---
+const leaders = [
+  { label: 'Visual', y: 0 },
+  { label: 'Surface', y: 102 },
+  { label: 'Window', y: 204 },
+]
+---
+
+<figure class="diagram">
+  <div class="paper"></div>
+  <svg class="drawing" viewBox="0 0 656 536" role="img" aria-labelledby="diagram-title diagram-desc">
+    <title id="diagram-title">A Windows Composition window, exploded into layers</title>
+    <desc id="diagram-desc">
+      A visual shows content from a drawing surface in a native window. Drag vertically or change the spacing
+      below to bring the layers together.
+    </desc>
+    <defs>
+      <linearGradient id="edge" x2="1" y2="0">
+        <stop stop-color="#92b1ff" />
+        <stop offset=".41" stop-color="#e3f0ff" />
+        <stop offset=".44" stop-color="#749bff" />
+        <stop offset="1" stop-color="#3464f4" />
+      </linearGradient>
+      <linearGradient id="glass" x2=".7" y2="1">
+        <stop stop-color="#c4ddff" stop-opacity=".78" />
+        <stop offset=".52" stop-color="#ecf5ff" stop-opacity=".94" />
+        <stop offset="1" stop-color="#8cb6ff" stop-opacity=".8" />
+      </linearGradient>
+      <linearGradient id="blue" x1="0" y1="0" x2=".7" y2="1">
+        <stop stop-color="#082de1" />
+        <stop offset=".56" stop-color="#144bff" />
+        <stop offset=".88" stop-color="#3779ff" />
+        <stop offset="1" stop-color="#658fff" />
+      </linearGradient>
+      <linearGradient id="bevel" x2="1" y2="0">
+        <stop stop-color="#1c4fff" />
+        <stop offset=".41" stop-color="#629cff" />
+        <stop offset=".44" stop-color="#1644db" />
+        <stop offset="1" stop-color="#0a2fc5" />
+      </linearGradient>
+      <linearGradient id="cover" x2=".65" y2="1">
+        <stop stop-color="#e6f1ff" />
+        <stop offset=".45" stop-color="#fff" />
+        <stop offset="1" stop-color="#c7deff" />
+      </linearGradient>
+      <linearGradient id="sky" x2="0" y2="1">
+        <stop stop-color="#75abff" />
+        <stop offset="1" stop-color="#e1efff" />
+      </linearGradient>
+      <linearGradient id="ridge" x2="1" y2=".1">
+        <stop stop-color="#2661fa" />
+        <stop offset="1" stop-color="#092ec8" />
+      </linearGradient>
+      <pattern id="fine" width="10" height="10" patternUnits="userSpaceOnUse">
+        <path d="M10 0H0V10" fill="none" stroke="#336cff" stroke-width=".7" opacity=".55" />
+      </pattern>
+      <pattern id="mesh" width="25" height="25" patternUnits="userSpaceOnUse">
+        <path d="M25 0H0V25" fill="none" stroke="#c4eeff" stroke-width="1" opacity=".74" />
+      </pattern>
+      <pattern id="dots" width="9" height="9" patternUnits="userSpaceOnUse">
+        <circle cx="4" cy="4" r="1.1" fill="#9bdcff" />
+      </pattern>
+      <filter id="shade" x="-50%" y="-50%" width="200%" height="210%" color-interpolation-filters="sRGB">
+        <feGaussianBlur stdDeviation="14" />
+      </filter>
+      <clipPath id="picture">
+        <rect width="217" height="116" rx="7" />
+      </clipPath>
+      <rect id="plate" width="350" height="250" rx="15" />
+      <g id="cross">
+        <path d="M-5 0H5M0-5V5" stroke="currentColor" stroke-width="1" />
+      </g>
+      <g id="pins">
+        <circle cx="13" cy="14" r="3" />
+        <circle cx="337" cy="14" r="3" />
+        <circle cx="13" cy="236" r="3" />
+        <circle cx="337" cy="236" r="3" />
+      </g>
+    </defs>
+
+    <g color="var(--accent)" opacity=".55">
+      {[
+        [36, 78],
+        [563, 36],
+        [630, 183],
+        [41, 456],
+        [453, 490],
+        [152, 42],
+        [596, 439],
+      ].map(([x, y]) => (
+        <use href="#cross" x={x} y={y} />
+      ))}
+    </g>
+    <g transform="translate(0 204)" class="base">
+      <g transform="matrix(.85 -.435 .85 .435 43 186)">
+        <use href="#plate" transform="translate(-26 26)" fill="#2860ee" opacity=".2" filter="url(#shade)" />
+        <use
+          href="#plate"
+          transform="translate(-10 10)"
+          fill="url(#edge)"
+          stroke="#457aff"
+          stroke-width="1.3"
+        />
+        <use href="#plate" transform="translate(-7 7)" fill="#e3efff" opacity=".66" stroke="#f6fbff" />
+        <use href="#plate" fill="url(#glass)" stroke="#356dff" stroke-width="1.6" />
+        <use href="#plate" fill="url(#fine)" />
+        <rect x="4" y="4" width="342" height="242" rx="12" stroke="white" stroke-width="2" fill="none" />
+        <path
+          d="M25 25h300v200H25zM175 0v250M0 125h350"
+          fill="none"
+          stroke="#477eff"
+          stroke-dasharray="4 5"
+        />
+        <use href="#pins" fill="#3369ff" />
+      </g>
+    </g>
+    <g class="middle" transform="translate(0 102)">
+      <g transform="matrix(.85 -.435 .85 .435 43 186)">
+        <use href="#plate" transform="translate(-29 29)" fill="#1946eb" opacity=".35" filter="url(#shade)" />
+        <use
+          href="#plate"
+          transform="translate(-12 12)"
+          fill="url(#bevel)"
+          stroke="#082db8"
+          stroke-width="1.3"
+        />
+        <use href="#plate" transform="translate(-9 9)" fill="url(#bevel)" stroke="#72beff" stroke-width="1" />
+        <use href="#plate" fill="url(#blue)" stroke="#174afa" stroke-width="2" />
+        <use href="#plate" fill="url(#mesh)" />
+        <use href="#plate" fill="url(#dots)" opacity=".45" />
+        <rect x="3" y="3" width="344" height="244" rx="13" stroke="#95cfff" stroke-width="1.5" fill="none" />
+        <path
+          d="M25 25h300v200H25zM100 25v200M25 65h300"
+          fill="none"
+          stroke="#edf8ff"
+          opacity=".85"
+          stroke-width="1.4"
+          stroke-dasharray="6 5"
+        />
+        <use href="#pins" fill="#def4ff" />
+      </g>
+    </g>
+    <g
+      class="guides"
+      stroke="var(--accent)"
+      fill="none"
+      stroke-width="1.2"
+      stroke-dasharray="4 5"
+      opacity=".75"
+    >
+      <path d="M66 186v204" />
+      <path d="M544 143v204" />
+      <path d="M255 283v204" />
+    </g>
+    <g class="top">
+      <g transform="matrix(.85 -.435 .85 .435 43 186)">
+        <use href="#plate" transform="translate(-13 13)" fill="#0734bd" opacity=".24" filter="url(#shade)" />
+        <use
+          href="#plate"
+          transform="translate(-10 10)"
+          fill="url(#edge)"
+          stroke="#2355e2"
+          stroke-width="1.6"
+        />
+        <use href="#plate" transform="translate(-7 7)" fill="#c6dcff" stroke="#fff" stroke-width="1.3" />
+        <use href="#plate" fill="url(#cover)" stroke="#2862f4" stroke-width="1.65" />
+        <rect x="3" y="3" width="344" height="244" rx="13" stroke="white" stroke-width="2" fill="none" />
+        <path d="M1 34h348M90 34v214" stroke="#91b4ff" stroke-width="1.4" fill="none" />
+        <path d="M14 11h6v6h-6zm8 0h6v6h-6zm-8 8h6v6h-6zm8 0h6v6h-6z" fill="#2452f4" />
+        <path
+          d="M252 17h12m19-5h10v10h-10zm29 0 11 11m0-11-11 11"
+          fill="none"
+          stroke="#355cac"
+          stroke-width="1.6"
+        />
+        <rect x="12" y="52" width="66" height="23" fill="#c4d9ff" rx="5" />
+        {[0, 1, 2, 3, 4].map((i) => (
+          <g transform={'translate(22 ' + (60 + i * 31) + ')'} fill={i === 0 ? '#2459f4' : '#97b6f8'}>
+            <rect width="8" height="8" rx="1.5" />
+            <rect x="15" y="1" width={i === 3 ? 22 : 30} height="6" rx="3" />
+          </g>
+        ))}
+        <g transform="translate(111 54)" clip-path="url(#picture)">
+          <rect width="217" height="116" fill="url(#sky)" />
+          <circle cx="159" cy="33" r="16" fill="white" />
+          <path d="M-2 92 35 47Q39 42 45 47L89 84 141 53 217 87V117H0Z" fill="#75abff" />
+          <path d="M-2 110 96 24Q101 20 106 25L217 120H0Z" fill="#477ff8" />
+          <path
+            d="M-2 107 55 78Q61 75 68 78L85 85 139 63Q147 60 154 65L188 91 217 76V118H0Z"
+            fill="#2865ff"
+          />
+          <path d="M25 116 94 82Q100 79 107 82L127 90 194 48Q200 44 206 49L220 62V118Z" fill="url(#ridge)" />
+        </g>
+        <rect x="111" y="185" width="107" height="10" rx="4" fill="#6897ed" />
+        <rect x="111" y="205" width="130" height="6" rx="3" fill="#a6c2f3" />
+        <rect x="111" y="218" width="91" height="6" rx="3" fill="#a6c2f3" />
+        <rect x="266" y="194" width="62" height="30" rx="6" fill="#235aff" />
+        <path
+          d="M289 209h16m-6-6 6 6-6 6"
+          fill="none"
+          stroke="white"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </g>
+    </g>
+    <g class="annotations" fill="var(--accent)">
+      {leaders.map(({ label, y }) => (
+        <g transform={'translate(0 ' + y + ')'}>
+          <path d="M517 161 562 135H642" stroke="currentColor" fill="none" stroke-width="1.1" opacity=".7" />
+          <circle cx="517" cy="161" r="4" stroke="#fff" stroke-width="1.5" />
+          <text x="564" y="126" font-size="15" font-weight="530" font-family="var(--mono)">
+            {label}
+          </text>
+        </g>
+      ))}
+    </g>
+  </svg>
+  <figcaption>
+    <label for="spacing">Layer spacing</label>
+    <input id="spacing" type="range" min="0" max="100" value="80" aria-valuetext="80%" />
+    <output for="spacing" aria-hidden="true">
+      80%
+    </output>
+  </figcaption>
+</figure>
+<style>
+  .diagram {
+    position: relative;
+    color: var(--accent);
+    isolation: isolate;
+    user-select: none;
+  }
+  .paper {
+    position: absolute;
+    inset: -8% -18%;
+    z-index: -1;
+    background: radial-gradient(
+        circle,
+        color-mix(in srgb, var(--accent) 24%, transparent) 0.86px,
+        transparent 1.05px
+      )
+      center / 19px 19px;
+    mask-image: radial-gradient(ellipse at center, #000 18%, transparent 72%);
+  }
+  .drawing {
+    width: 100%;
+    cursor: ns-resize;
+    touch-action: pan-y;
+    overflow: visible;
+  }
+  .annotations {
+    transition: opacity 0.18s;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .annotations path {
+      stroke-dasharray: 140;
+      animation: draw-leader 0.55s ease-out;
+    }
+  }
+  @keyframes draw-leader {
+    from {
+      stroke-dashoffset: 140;
+    }
+  }
+  figcaption {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    margin: 0 auto;
+    font: 12px var(--mono);
+    color: var(--muted);
+  }
+  output {
+    min-width: 4ch;
+    color: var(--accent);
+  }
+  input {
+    --pct: 80%;
+    appearance: none;
+    width: 125px;
+    margin: 0;
+    height: 32px;
+    cursor: pointer;
+    background: linear-gradient(
+        to right,
+        var(--accent) var(--pct),
+        color-mix(in srgb, var(--muted) 27%, transparent) var(--pct)
+      )
+      center / 100% 2px no-repeat;
+  }
+  input::-webkit-slider-thumb {
+    appearance: none;
+    border-radius: 50%;
+    width: 13px;
+    height: 13px;
+    background: var(--accent);
+    border: 2px solid var(--bg);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  input::-moz-range-thumb {
+    border-radius: 50%;
+    width: 10px;
+    height: 10px;
+    background: var(--accent);
+    border: 2px solid var(--bg);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  @media (max-width: 600px) {
+    text {
+      font-size: 19px;
+    }
+    figcaption {
+      font-size: 11px;
+      gap: 10px;
+    }
+    input {
+      width: 100px;
+    }
+  }
+</style>
+<script>
+  const input = document.querySelector<HTMLInputElement>('#spacing')!
+  const figure = input.closest('figure')!
+  const drawing = figure.querySelector('svg')!
+  const labels = figure.querySelector<SVGGElement>('.annotations')!
+  const top = drawing.querySelector<SVGGElement>('.top')!
+  const bottom = drawing.querySelector<SVGGElement>('.base')!
+  const distance = () => {
+    const gap = 12 + input.valueAsNumber * 1.125
+    input.style.setProperty('--pct', input.value + '%')
+    input.setAttribute('aria-valuetext', input.value + '%')
+    figure.querySelector('output')!.value = input.value + '%'
+    top.style.transform = 'translateY(' + (102 - gap) + 'px)'
+    bottom.style.transform = 'translateY(' + (102 + gap) + 'px)'
+    labels.style.opacity = gap < 38 ? '0' : '1'
+    labels.firstElementChild!.setAttribute('transform', 'translate(0 ' + (102 - gap) + ')')
+    labels.lastElementChild!.setAttribute('transform', 'translate(0 ' + (102 + gap) + ')')
+    drawing.querySelectorAll('.guides path').forEach((path) => {
+      const origin = path.getAttribute('d')!.split('v')[0]
+      path.setAttribute('transform', 'translate(0 ' + (102 - gap) + ')')
+      path.setAttribute('d', origin + 'v' + 2 * gap)
+    })
+  }
+  input.oninput = distance
+  window.addEventListener('pageshow', distance)
+  drawing.onpointerdown = (e) => {
+    if (e.button !== 0 || e.pointerType === 'touch') return
+    drawing.setPointerCapture(e.pointerId)
+    const start = input.valueAsNumber
+    const bounds = drawing.getBoundingClientRect()
+    const sign = e.clientY < bounds.top + bounds.height / 2 ? -1 : 1
+    drawing.onpointermove = (move) => {
+      input.value = String(start + (sign * (move.clientY - e.clientY) * 435) / bounds.height)
+      distance()
+    }
+  }
+  drawing.onlostpointercapture = () => (drawing.onpointermove = null)
+</script>

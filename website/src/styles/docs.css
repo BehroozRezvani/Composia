@@ -1,0 +1,340 @@
+.prose img {
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.documentation {
+  display: grid;
+  grid-template-columns: 214px minmax(0, 1fr) 192px;
+  gap: clamp(32px, 4vw, 60px);
+  align-items: start;
+}
+#chapter-nav,
+.contents {
+  position: sticky;
+  top: var(--header);
+  max-height: calc(100dvh - var(--header));
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  padding-block: 48px;
+  line-height: 1.5;
+  font-size: 14px;
+}
+#chapter-nav {
+  padding-right: 15px;
+  border-right: 1px solid var(--line);
+}
+#chapter-nav summary,
+.contents strong {
+  font-size: 14px;
+  font-weight: 620;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  list-style: none;
+  margin: 0 0 8px;
+}
+#chapter-nav summary {
+  padding-right: 8px;
+  cursor: pointer;
+}
+#chapter-nav summary::-webkit-details-marker {
+  display: none;
+}
+#chapter-nav details:not([open]) svg {
+  transform: rotate(-90deg);
+}
+#chapter-nav details + details {
+  margin-top: 22px;
+}
+#chapter-nav a,
+.contents nav a {
+  display: block;
+  color: var(--muted);
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+}
+#chapter-nav a {
+  border-radius: 6px;
+}
+#chapter-nav a:is(:hover, [aria-current]) {
+  background: var(--panel);
+  color: var(--ink);
+}
+#chapter-nav a[aria-current] {
+  background: var(--soft);
+  color: var(--accent);
+  font-weight: 550;
+}
+.contents nav {
+  margin-bottom: 22px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 18px;
+}
+.contents nav a {
+  font-size: 13px;
+  border-left: 1px solid var(--line);
+  padding: 5px 0 5px 14px;
+}
+.contents nav a:is(.reading, :hover) {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.contents .link {
+  display: flex;
+  font-size: 14px;
+  margin-top: 12px;
+}
+.doc {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 50px 0 75px;
+}
+.doc h1 {
+  font-size: clamp(34px, 3.3vw, 48px);
+  font-weight: 640;
+  letter-spacing: -0.06em;
+  line-height: 1.12;
+  margin: 13px 0 16px;
+}
+.doc .lead {
+  font-size: 19px;
+  line-height: 1.55;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 30px;
+  margin-bottom: 30px;
+}
+.prose {
+  line-height: 1.8;
+  color: color-mix(in srgb, var(--ink) 84%, var(--muted));
+  letter-spacing: -0.009em;
+}
+.prose :is(p, ul, ol, blockquote) {
+  margin-block: 16px;
+}
+.prose :is(h2, h3) {
+  color: var(--ink);
+  font-size: 27px;
+  font-weight: 620;
+  line-height: 1.25;
+  letter-spacing: -0.042em;
+  margin: 46px 0 16px;
+}
+.prose h3 {
+  font-size: 20px;
+  margin-top: 28px;
+}
+.prose > :first-child {
+  margin-top: 0;
+}
+.prose a {
+  color: var(--accent);
+  font-weight: 500;
+}
+.prose a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.prose :is(h2, h3) a {
+  color: inherit;
+  font-weight: inherit;
+  position: relative;
+}
+.prose :is(h2, h3) a:hover {
+  text-decoration: none;
+  color: var(--accent);
+}
+.prose :is(h2, h3) a:hover::before {
+  content: '#';
+  position: absolute;
+  right: calc(100% + 6px);
+  opacity: 0.55;
+}
+.prose li {
+  margin-block: 7px;
+  padding-left: 3px;
+}
+.prose :is(ul, ol) {
+  padding-left: 23px;
+}
+.prose li::marker {
+  color: var(--accent);
+}
+.prose strong {
+  font-weight: 630;
+}
+.prose :not(pre) > code {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 0.075em 0.29em;
+  border-radius: 5px;
+  font-size: 0.854em;
+}
+.table-wrap {
+  margin-block: 24px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.prose table {
+  border-spacing: 0;
+  font-size: 14px;
+  width: 100%;
+  line-height: 1.65;
+  overflow-wrap: normal;
+}
+.prose th {
+  text-align: left;
+  background: var(--panel);
+  font-weight: 600;
+}
+.prose :is(td, th) {
+  padding: 12px 16px;
+  vertical-align: top;
+  min-width: 135px;
+}
+.prose td {
+  border-top: 1px solid var(--line);
+}
+.prose td a {
+  overflow-wrap: anywhere;
+}
+.doc .source {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 14px;
+  margin-top: 32px;
+}
+.doc .source:hover {
+  color: var(--accent);
+}
+.adjacent {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-top: 26px;
+  gap: 16px;
+}
+.adjacent a {
+  padding: 16px 20px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  font-size: 15px;
+  font-weight: 550;
+  color: var(--accent);
+}
+.adjacent a:hover {
+  background: var(--panel);
+  border-color: var(--accent);
+}
+.adjacent small {
+  color: var(--muted);
+  display: block;
+  font-weight: 400;
+  margin-bottom: 3px;
+}
+.adjacent .next {
+  grid-column: 2;
+  text-align: right;
+}
+.mobile-docs {
+  display: none;
+}
+@media (max-width: 1130px) {
+  .documentation {
+    grid-template-columns: 204px minmax(0, 1fr);
+  }
+  .contents {
+    display: none;
+  }
+}
+@media (max-width: 840px) {
+  html:has(.documentation) {
+    scroll-padding-top: calc(var(--header) + 70px);
+  }
+  .documentation {
+    display: block;
+  }
+  .doc {
+    padding: 34px 0 52px;
+  }
+  .mobile-docs {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    position: sticky;
+    z-index: 10;
+    top: var(--header);
+    height: 48px;
+    color: var(--muted);
+    font-size: 13px;
+    margin-inline: calc(-1 * var(--gutter));
+    padding-inline: var(--gutter);
+    border-bottom: 1px solid var(--line);
+    background: var(--bg);
+  }
+  #browse {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--ink);
+    font-weight: 530;
+    height: 100%;
+  }
+  #chapter-nav {
+    position: fixed;
+    inset: calc(var(--header) + 48px) 0 0;
+    display: none;
+    padding: 24px var(--gutter);
+    background: var(--bg);
+    z-index: 10;
+    border-right: 0;
+  }
+  #chapter-nav.show {
+    display: block;
+  }
+  #browse[aria-expanded='true'] + a {
+    display: none;
+  }
+  body:has(#chapter-nav.show) {
+    overflow: hidden;
+  }
+  .prose {
+    font-size: 15px;
+  }
+  .prose h2 {
+    font-size: 24px;
+  }
+  .doc .lead {
+    font-size: 17px;
+  }
+  .adjacent a {
+    padding: 12px;
+    font-size: 14px;
+  }
+}
+.related {
+  margin-top: 30px;
+  border-top: 1px solid var(--line);
+  padding-top: 24px;
+  display: flex;
+  gap: 8px 22px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.related strong {
+  flex-basis: 100%;
+  font-weight: 570;
+}
+.related a {
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.related a:hover {
+  text-decoration: underline;
+}

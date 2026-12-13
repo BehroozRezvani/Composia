@@ -192,6 +192,9 @@ declarations in your own manifest.
 
 ## Documentation
 
+- [Developer website](website/README.md) explains how to run the searchable documentation,
+  API cheat sheet and interactive C++ lessons locally.
+
 - [Architecture and ownership](docs/architecture.md) explains the module boundaries, event flow and data exposed to Windows.
 
 - [Releases and compatibility](docs/releases.md) covers version selection, SDK downloads and the public API policy.

@@ -1,0 +1,174 @@
+---
+import { sitePath } from '../lib/site-path'
+import '../styles/global.css'
+import Icon from '../components/Icon.astro'
+import Search from '../components/Search.astro'
+import font from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url'
+import pkg from '../../../vcpkg.json'
+interface Props {
+  title: string
+  description: string
+  noindex?: boolean
+}
+const { title, description, noindex } = Astro.props
+const path = Astro.url.pathname
+const canonical = !noindex && Astro.site && new URL(path, Astro.site)
+const nav = [
+  ['Documentation', '/docs/introduction/'],
+  ['Interactive guide', '/guide/'],
+  ['Examples', '/docs/examples/'],
+  ['Cheat sheet', '/cheatsheet/'],
+]
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="color-scheme" content="light dark" />
+    {noindex && <meta name="robots" content="noindex" />}
+    <title>{title}</title>
+    {canonical && <link rel="canonical" href={canonical} />}
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:site_name" content="Composia" />
+    <meta property="og:description" content={description} />
+    {canonical && <meta property="og:url" content={canonical} />}
+    <link rel="icon" type="image/svg+xml" href={sitePath('/composia.svg')} />
+    <link rel="preload" as="font" href={font} type="font/woff2" crossorigin />
+    <script is:inline>
+      let theme
+      try {
+        theme = localStorage.getItem('theme')
+      } catch {}
+      document.documentElement.dataset.theme =
+        theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+    </script>
+  </head>
+  <body>
+    <a href="#main" class="skip">
+      Skip to content
+    </a>
+    <header class="site-header">
+      <div class="wrap header-row">
+        <a class="brand" href={sitePath('/')}>
+          <img src={sitePath('/composia.svg')} width="37" height="37" alt="" />
+          Composia
+        </a>
+        <nav aria-label="Main" class="nav" id="nav">
+          {nav.map(([name, href], i) => (
+            <a
+              href={sitePath(href)}
+              aria-current={
+                path === sitePath(href)
+                  ? 'page'
+                  : i === 0 && path.startsWith(sitePath('/docs/')) && path !== sitePath(nav[2][1])
+                    ? 'location'
+                    : undefined
+              }
+            >
+              {name}
+            </a>
+          ))}
+        </nav>
+        <div class="tools">
+          <button class="search-btn" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k">
+            <Icon name="search" size={17} />
+            <span>Search docs</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          <button class="icon-btn" id="theme" aria-label="Toggle color theme">
+            <span class="day">
+              <Icon name="sun" size={21} />
+            </span>
+            <span class="night">
+              <Icon name="moon" />
+            </span>
+          </button>
+          <a class="icon-btn git" href={pkg.homepage} aria-label="Composia on GitHub">
+            <Icon name="github" size={22} />
+          </a>
+          <button
+            class="icon-btn menu"
+            aria-label="Toggle navigation"
+            aria-controls="nav"
+            aria-expanded="false"
+          >
+            <Icon name="menu" />
+          </button>
+        </div>
+      </div>
+    </header>
+    <Search />
+    <main id="main">
+      <slot />
+    </main>
+    <footer class="site-footer">
+      <div class="wrap">
+        <a class="brand" href={sitePath('/')}>
+          <img src={sitePath('/composia.svg')} width="29" height="29" alt="" />
+          Composia
+        </a>
+        <a href={pkg.homepage + '/blob/main/LICENSE'}>MIT License</a>
+        <a href={sitePath('/licenses.txt')}>License notices</a>
+        <a href={sitePath('/docs/changelog/')}>Changelog</a>
+        <a href={sitePath('/docs/api/')}>API reference</a>
+        <a href={pkg.homepage}>
+          GitHub <Icon name="upRight" size={14} />
+        </a>
+      </div>
+    </footer>
+    <script>
+      const root = document.documentElement
+      const toggle = document.querySelector<HTMLButtonElement>('#theme')!
+      const update = () =>
+        (toggle.title = 'Switch to ' + (root.dataset.theme === 'light' ? 'dark' : 'light') + ' theme')
+      update()
+      toggle.onclick = () => {
+        root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light'
+        try {
+          localStorage.setItem('theme', root.dataset.theme)
+        } catch {}
+        update()
+      }
+      const menu = document.querySelector<HTMLButtonElement>('.menu')!
+      const nav = document.getElementById('nav')!
+      function showMenu(open: boolean) {
+        menu.setAttribute('aria-expanded', String(open))
+        nav.classList.toggle('visible', open)
+        if (open) nav.querySelector('a')?.focus()
+      }
+      menu.onclick = () => showMenu(!nav.classList.contains('visible'))
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && nav.classList.contains('visible')) {
+          showMenu(false)
+          menu.focus()
+        }
+      })
+      document.addEventListener('click', (e) => {
+        if (!menu.contains(e.target as Node)) showMenu(false)
+      })
+      document.addEventListener('focusin', (e) => {
+        if (!(e.target as Element).closest('.site-header')) showMenu(false)
+      })
+      document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach((button) => {
+        const feedback = button.parentElement!.querySelector<HTMLElement>('[role="status"]')!
+        let reset: number
+        button.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(
+              button.closest('.snippet, .include')!.querySelector('code')!.textContent!,
+            )
+            feedback.textContent = 'Copied'
+          } catch {
+            feedback.textContent = 'Copy unavailable'
+          }
+          window.clearTimeout(reset)
+          reset = window.setTimeout(() => (feedback.textContent = ''), 2200)
+        }
+      })
+    </script>
+  </body>
+</html>

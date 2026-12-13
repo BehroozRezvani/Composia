@@ -1,0 +1,150 @@
+import { sitePath } from './site-path'
+import { test, expect } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { lessons } from '../src/guide/lessons'
+import { defaults, program } from '../src/guide/program'
+import { sheet } from '../src/lib/cheatsheet'
+
+test('every guide binds each field, solves its exercise and exports the matching source', async ({
+  page,
+}) => {
+  test.setTimeout(90000)
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.setViewportSize({ width: 320, height: 820 })
+  await page.goto(sitePath('/guide/'))
+  expect(new Set(lessons.map((l) => l.id)).size).toBe(lessons.length)
+  await expect(page.locator('[data-step]')).toHaveCount(lessons.length)
+  for (const lesson of lessons) {
+    const original = defaults(lesson)
+    const solution = original.map((v, i) => String(lesson.solution[i] ?? v))
+    const baseline = program(lesson)
+    expect(baseline).not.toMatch(/\$\d+/)
+    expect(baseline).toContain('int WINAPI wWinMain(')
+    expect(baseline).toContain('window.show(showCommand);')
+    expect(baseline).toContain('app.close();')
+    for (const [i, field] of lesson.fields.entries()) {
+      const variant = [...original]
+      variant[i] =
+        field.type === 'number'
+          ? String(+field.initial === field.min ? field.max : field.min)
+          : field.type === 'choice'
+            ? field.choices![1]
+            : field.type === 'color'
+              ? '#ca00fe'
+              : '<g id="unsafe">λ\\'
+      expect(program(lesson, variant), lesson.id + ' ' + field.label).not.toBe(baseline)
+      const { svg } = lesson.preview(variant, 1)
+      expect(svg, lesson.id).not.toMatch(/NaN|Infinity|undefined|<g id="unsafe"/)
+    }
+    const result = await page.evaluate(
+      ({ id, solution }) => {
+        document.querySelector<HTMLAnchorElement>('[data-step="' + id + '"]')!.click()
+        const panel = document.querySelector<HTMLElement>('[data-lesson="' + id + '"]')!
+        const update = (el: HTMLInputElement, value: string) => {
+          el.value = value
+          el.dispatchEvent(new Event('input', { bubbles: true }))
+        }
+        solution.forEach((value, i) => {
+          const field = panel.querySelector<HTMLInputElement>('[data-slider="' + i + '"]')!
+          update(field, value)
+          for (const inline of panel.querySelectorAll<HTMLInputElement>('[data-value="' + i + '"]')) {
+            if (inline.value !== (field.type === 'color' ? value.slice(1).toUpperCase() : value))
+              throw new Error(id + ' field ' + i)
+          }
+        })
+        panel.querySelector<HTMLButtonElement>('[data-replay]:not([hidden])')?.click()
+        panel.querySelector<HTMLButtonElement>('[data-full]')!.click()
+        const text = document.querySelector<HTMLTextAreaElement>('#program[open] textarea')!.value
+        document.querySelector<HTMLDialogElement>('#program')!.close()
+        return {
+          text,
+          solved: !!panel.querySelector('.lesson-task.solved'),
+          width: document.body.scrollWidth,
+          svg: panel.querySelector('[data-scene]')!.innerHTML,
+        }
+      },
+      { id: lesson.id, solution },
+    )
+    expect(result.solved, lesson.id).toBe(true)
+    expect(result.text, lesson.id).toBe(program(lesson, solution))
+    expect(result.width, lesson.id).toBeLessThanOrEqual(320)
+    expect(result.svg, lesson.id).not.toMatch(/NaN|Infinity|undefined/)
+  }
+  expect(errors).toEqual([])
+})
+
+test('filter lessons, edit Unicode and color values, copy and restore a complete program', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.goto(sitePath('/guide/'))
+  const choose = page.locator('#choose')
+  await choose.click()
+  const filter = page.locator('#catalog input')
+  await filter.fill('does-not-exist')
+  await expect(page.locator('#catalog [role=status]')).toBeVisible()
+  await filter.fill('TextLayout')
+  await page.locator('[data-step=typography]').click()
+  await page.locator('[data-slider="0"]').fill('Hi "λ" \\ <script>')
+  await page.locator('[data-value="3"]').fill('bada55')
+  await expect(page.locator('[data-slider="3"]')).toHaveValue('#bada55')
+  await expect(page.locator('[data-scene] text')).toHaveText('Hi "λ" \\ <script>')
+  const full = page.locator('[data-full]')
+  await full.click()
+  const editor = page.locator('#program textarea')
+  const text = await editor.inputValue()
+  expect(text).toContain('L"Hi \\"\\u03bb\\" \\\\ <script>"')
+  expect(text).toContain('0xBADA55')
+  const custom = text + '// custom edit\n'
+  await editor.fill(custom)
+  await page.locator('[data-copy-full]').click()
+  await expect(page.locator('[data-copy-full]')).toHaveText('Copied')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(custom)
+  const waiting = page.waitForEvent('download')
+  await page.locator('[data-save]').click()
+  expect(readFileSync(await (await waiting).path(), 'utf8')).toBe(custom)
+  await page.keyboard.press('Escape')
+  await expect(full).toBeFocused()
+  await expect(page.locator('[data-draft]')).toBeVisible()
+  const customDownload = page.waitForEvent('download')
+  await page.locator('[data-download]').click()
+  expect(readFileSync(await (await customDownload).path(), 'utf8')).toBe(custom)
+  await page.locator('[data-next]').click()
+  await expect(page.locator('[data-lesson=window]')).toBeVisible()
+  await expect(page.locator('[data-draft]')).toBeHidden()
+  await page.goBack()
+  await expect(page.locator('[data-lesson=typography]')).toBeVisible()
+  await full.click()
+  await expect(editor).toHaveValue(custom)
+  await page.locator('[data-restore]').click()
+  await expect(editor).toHaveValue(text)
+})
+
+test('cheat sheet covers all public headers, copies includes and finds qualified members', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.goto(sitePath('/cheatsheet/'))
+  const entries = sheet.flatMap((g) => g.entries)
+  expect(entries).toHaveLength(37)
+  for (const e of entries) expect(e.lesson, e.header).toBeDefined()
+  await expect(page.locator('article')).toHaveCount(entries.length)
+  const filter = page.locator('.filter input')
+  await filter.fill('composia::Window::on_paint')
+  await expect(page.locator('article:visible')).toHaveCount(1)
+  await expect(page.locator('#window .block:visible pre')).toContainText('void on_paint()')
+  await page.locator('#window [data-copy]').click()
+  await expect(page.locator('#window [role=status]')).toHaveText('Copied')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('#include <composia/Window.hpp>')
+  await filter.fill('not_a_function')
+  await page.locator('#empty button').click()
+  await page.locator('#expand').click()
+  await expect(page.locator('details[open]')).toHaveCount(entries.length)
+  await page.locator('#expand').click()
+  await expect(page.locator('details[open]')).toHaveCount(0)
+  await page.locator('#timer .reference>a').click()
+  await expect(page.locator('[data-lesson=timer]')).toBeVisible()
+})

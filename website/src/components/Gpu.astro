@@ -1,0 +1,326 @@
+---
+import { sitePath } from '../lib/site-path'
+import { readFileSync } from 'node:fs'
+import { snippet } from '../lib/markdown'
+import Icon from './Icon.astro'
+const source = readFileSync('../examples/gpu/main.cpp', 'utf8').replaceAll('\r\n', '\n')
+const pulse = source.match(/void pulse\([\s\S]*?\n\}/)![0]
+---
+
+<section class="gpu wrap" aria-labelledby="gpu-title">
+  <div>
+    <span class="eyebrow">Direct3D 11 &nbsp; / &nbsp; Composition</span>
+    <h2 id="gpu-title">
+      Draw a frame.
+      <br />
+      Keep it moving.
+    </h2>
+    <p>
+      Drag the triangle or use the arrow keys. Each turn presents a frame. Stop turning and the dot keeps
+      pulsing while the frame count stays still.
+    </p>
+    <p>
+      This browser demo models the GPU example, where Windows animates the dot independently of the swap
+      chain.
+    </p>
+    <a class="link" href={sitePath('/docs/examples/#gpu-triangle')}>
+      Explore the native example <Icon name="arrow" size={17} />
+    </a>
+  </div>
+  <div class="workbench">
+    <div class="switch" role="group" aria-label="GPU example view">
+      <button aria-pressed="true" aria-controls="preview">
+        Preview
+      </button>
+      <button aria-pressed="false" aria-controls="source">
+        Animation code
+      </button>
+    </div>
+    <div id="preview">
+      <div class="viewport">
+        <canvas
+          tabindex="0"
+          width="980"
+          height="500"
+          role="slider"
+          aria-label="Triangle rotation in degrees"
+          aria-valuemin="0"
+          aria-valuemax="359"
+          aria-valuenow="0"
+        ></canvas>
+        <button id="pulse" aria-pressed="false">
+          <i></i> <span>Pulse</span>
+        </button>
+      </div>
+      <div class="controls">
+        <span>
+          Frames presented <b>1</b>
+        </span>
+        <button aria-label="Turn left">
+          <Icon name="back" size={17} />
+        </button>
+        <button aria-label="Turn right">
+          <Icon name="arrow" size={17} />
+        </button>
+      </div>
+    </div>
+    <div id="source" hidden>
+      <Fragment set:html={snippet(pulse)} />
+    </div>
+  </div>
+</section>
+<script>
+  const board = document.querySelector<HTMLElement>('.workbench')!
+  const preview = board.querySelector<HTMLElement>('#preview')!
+  const canvas = board.querySelector('canvas')!
+  const counter = board.querySelector('b')!
+  const ctx = canvas.getContext('2d')!
+  const toggle = board.querySelector<HTMLButtonElement>('#pulse')!
+  const tabs = board.querySelectorAll<HTMLButtonElement>('.switch button')
+  tabs.forEach(
+    (tab, i) =>
+      (tab.onclick = () => {
+        tabs.forEach((item) => item.setAttribute('aria-pressed', String(item === tab)))
+        preview.hidden = i !== 0
+        board.querySelector<HTMLElement>('#source')!.hidden = i === 0
+      }),
+  )
+  function pulse(enabled: boolean) {
+    toggle.setAttribute('aria-pressed', String(enabled))
+    toggle.title = enabled ? 'Pause pulse' : 'Start pulse'
+  }
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  pulse(!reducedMotion.matches)
+  reducedMotion.addEventListener('change', () => pulse(!reducedMotion.matches))
+  toggle.onclick = () => pulse(toggle.getAttribute('aria-pressed') === 'false')
+
+  // Match the example's three vertex colors. Each gradient fades to zero at
+  // the opposite edge. Adding them interpolates RGB across the triangle.
+  const vertices = [
+    [0, 0.8],
+    [0.69, -0.6],
+    [-0.69, -0.6],
+  ]
+  const colors = ['#6fe6c8', '#6189f0', '#f06bb0']
+  let angle = 0,
+    frames = 1
+  function present(radians: number) {
+    if (radians !== angle) counter.textContent = String(++frames)
+    angle = radians
+    ctx.clearRect(0, 0, 980, 500)
+    ctx.save()
+    ctx.translate(490, 250)
+    ctx.rotate(-angle)
+    ctx.scale(235, -235)
+    ctx.beginPath()
+    vertices.forEach(([x, y]) => ctx.lineTo(x, y))
+    ctx.closePath()
+    ctx.clip()
+    ctx.globalCompositeOperation = 'lighter'
+    vertices.forEach(([x, y], i) => {
+      const [a, b] = vertices[(i + 1) % 3]
+      const [c, d] = vertices[(i + 2) % 3]
+      const nx = d - b,
+        ny = a - c
+      const scale = ((x - a) * nx + (y - b) * ny) / (nx * nx + ny * ny)
+      const fill = ctx.createLinearGradient(x, y, x - scale * nx, y - scale * ny)
+      fill.addColorStop(0, colors[i])
+      fill.addColorStop(1, 'black')
+      ctx.fillStyle = fill
+      ctx.fillRect(-1, -1, 2, 2)
+    })
+    ctx.restore()
+    canvas.setAttribute('aria-valuenow', String(((Math.round((angle * 180) / Math.PI) % 360) + 360) % 360))
+  }
+  const lazyDraw = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        if (frames === 1) present(0)
+        lazyDraw.disconnect()
+      }
+    },
+    { rootMargin: '250px' },
+  )
+  lazyDraw.observe(canvas)
+  const [left, right] = board.querySelectorAll<HTMLButtonElement>('.controls button')
+  left.onclick = () => present(angle - 0.1)
+  right.onclick = () => present(angle + 0.1)
+  canvas.onkeydown = (event) => {
+    const keys: Record<string, number> = {
+      ArrowRight: angle + 0.1,
+      ArrowLeft: angle - 0.1,
+      ArrowUp: angle + 0.1,
+      ArrowDown: angle - 0.1,
+      Home: 0,
+      End: (359 * Math.PI) / 180,
+    }
+    if (Object.hasOwn(keys, event.key)) {
+      event.preventDefault()
+      present(keys[event.key])
+    }
+  }
+  canvas.onpointerdown = (event) => {
+    if (event.button !== 0 || !event.isPrimary) return
+    canvas.setPointerCapture(event.pointerId)
+    let x = event.clientX
+    canvas.onpointermove = (e) => {
+      if (e.clientX !== x) present(angle + (e.clientX - x) * 0.01)
+      x = e.clientX
+    }
+  }
+  canvas.onlostpointercapture = () => (canvas.onpointermove = null)
+</script>
+<style>
+  .gpu {
+    display: grid;
+    grid-template-columns: 42% 52%;
+    gap: 6%;
+    align-items: center;
+    padding-block: 105px;
+  }
+  h2 {
+    font-size: clamp(40px, 4vw, 60px);
+    letter-spacing: -0.06em;
+    line-height: 1.06;
+    font-weight: 610;
+    margin: 20px 0 25px;
+  }
+  p {
+    margin: 14px 0;
+    max-width: 430px;
+    font-size: 17px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  a {
+    margin-top: 9px;
+  }
+  .workbench {
+    border: 1px solid var(--line);
+    background: var(--panel);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  .switch,
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 20px;
+  }
+  .switch {
+    border-bottom: 1px solid var(--line);
+    gap: 24px;
+    background: var(--bg);
+  }
+  .switch button {
+    color: var(--muted);
+    padding: 15px 0;
+    font-size: 14px;
+    font-weight: 540;
+    border-bottom: 2px solid transparent;
+  }
+  .switch button[aria-pressed='true'] {
+    color: var(--accent);
+    border-color: currentColor;
+  }
+  .viewport {
+    background: #18232e;
+    border-radius: 10px;
+    margin: 20px 20px 0;
+    position: relative;
+  }
+  canvas {
+    width: 100%;
+    display: block;
+    cursor: grab;
+    touch-action: pan-y;
+    border-radius: inherit;
+  }
+  canvas:active {
+    cursor: grabbing;
+  }
+  #pulse {
+    position: absolute;
+    right: 14px;
+    top: 12px;
+    font: 12px var(--mono);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: white;
+    padding: 6px;
+  }
+  #pulse i {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #6fe6c8;
+  }
+  #pulse[aria-pressed='true'] i {
+    animation: pulse 1.8s infinite;
+  }
+  #pulse[aria-pressed='false'] i {
+    background: none;
+    border: 2px solid #6fe6c8;
+  }
+  @keyframes pulse {
+    0%,
+    100% {
+      opacity: 0.45;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+  .controls {
+    padding-block: 16px;
+    font: 13px var(--mono);
+    color: var(--muted);
+  }
+  .controls span {
+    margin-right: auto;
+  }
+  .controls b {
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .controls button {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 8px;
+  }
+  .controls button:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  #source :global(.snippet) {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  @media (max-width: 840px) {
+    .gpu {
+      grid-template-columns: 100%;
+      gap: 30px;
+      padding-block: 60px;
+    }
+    .viewport {
+      margin: 10px 10px 0;
+    }
+    .controls {
+      padding: 10px;
+      font-size: 11px;
+      gap: 5px;
+    }
+    p {
+      max-width: none;
+      font-size: 16px;
+    }
+    #pulse {
+      top: 3px;
+      right: 4px;
+    }
+  }
+</style>
