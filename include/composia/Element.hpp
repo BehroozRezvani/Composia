@@ -113,6 +113,11 @@ protected:
     // Project a model change onto the affected selection items before notifying automation.
     // Omit the individual action for a batch and call notify_selection_changed afterwards.
     void apply_selection(std::span<const SelectionUpdate>, std::optional<SelectionAction> action);
+    // A composite can keep one Tab stop and route automation focus to its current item.
+    // The container notifies after changing the item. Its children can forward focus requests.
+    void notify_current_changed();
+    virtual bool automation_focusable() const noexcept { return focusable(); }
+    virtual bool request_automation_focus() { return request_focus(); }
     [[nodiscard]] ElementWindow* host_window() const noexcept;
     void update_host_layout();
     // Additional enabled gate for controls bound to a command.

@@ -22,7 +22,9 @@ struct ElementAutomation
     static wil::com_ptr<IRawElementProviderSimple> simple(Element&);
     static void detach(Element&) noexcept;
     static void structure(Element&, bool hostRoot = false) noexcept;
-    static void focus_changed(Element&, bool focused) noexcept;
+    static void focus_changed(ElementWindow&) noexcept;
+    static wil::com_ptr<IRawElementProviderSimple> focus_target(Element&);
+    static void current_changed(Element&) noexcept;
     // MenuOpened or MenuClosed, on the window's first element that is a Menu, else on its root.
     static void menu_event(ElementWindow&, EVENTID) noexcept;
     static void properties(Element&, const ElementAccessibility* old);
@@ -36,6 +38,8 @@ struct ElementAutomation
     std::unordered_map<Element*, winrt::com_ptr<ElementProvider>> nodes;
     ElementWindow* window;
     bool geometryDirty{};
+    bool focusDirty{};
+    wil::com_ptr<IRawElementProviderSimple> lastFocus;
     unsigned valueClients{};
     static bool wants_value(ElementWindow& w) noexcept {
         return w.automation_ && w.automation_->valueClients;

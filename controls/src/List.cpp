@@ -68,10 +68,10 @@ public:
         if (list.selectable(i)) {
             a.selected = list.selected_row(i);
             a.select = [this](SelectionAction action) { return owner && owner->change_row(index, action); };
-            a.runtimeId = [this](SAFEARRAY** out) {
-                return owner ? owner->item_runtime_id(index, out) : UIA_E_ELEMENTNOTAVAILABLE;
-            };
         }
+        a.runtimeId = [this](SAFEARRAY** out) {
+            return owner ? owner->item_runtime_id(index, out) : UIA_E_ELEMENTNOTAVAILABLE;
+        };
         a.invoke = [this] { choose(true); };
         describe(a, list.menu_ ? std::nullopt : list.expansion(i),
             list.items_.checked ? list.items_.checked(i) : std::nullopt);
@@ -91,6 +91,18 @@ public:
         if (list.items_.content) {
             if (auto content = list.items_.content(i)) { add(std::move(content)); }
         }
+    }
+    bool automation_focusable() const noexcept override {
+        return owner && !separator && owner->focusable() && !(owner->animation_ && owner->animation_->hiding(index));
+    }
+    bool request_automation_focus() override {
+        if (!automation_focusable()) { return false; }
+        owner->reveal(index);
+        update_host_layout();
+        if (!automation_focusable() || !interactive() || !host_window()) { return false; }
+        owner->set_current(index);
+        if (!owner || !owner->request_focus()) { return false; }
+        return owner && owner->current_ == index;
     }
     void describe(ElementAccessibility& a, std::optional<bool> open, std::optional<bool> on) {
         if (open) {
@@ -205,6 +217,7 @@ List::List(std::wstring name, Items items, float rowHeight, float height, ListRo
     a.controlType = menu_ ? UIA_MenuControlTypeId : UIA_ListControlTypeId;
     a.selection = ElementAccessibility::Selection{multiple_, false};
     a.selection->providers = [this] { return selection_providers(); };
+    a.selection->current = [this] { return current_ ? item_provider(*current_, automation_peer(*this)) : nullptr; };
     set_accessibility(std::move(a));
     content_->add(rows_);
     set_content(content_);
@@ -291,6 +304,7 @@ void List::assign(Items items, std::vector<std::size_t> selected, Index current,
     current_ = current;
     if (!selection_.empty() && !multiple_) { realize(selection_.front()); }
     if (current_) { realize(*current_); }
+    notify_current_changed();
 }
 void List::set_row_renderer(RowRenderer renderer) { renderer_ = std::move(renderer); invalidate(); }
 void List::set_reserve_scrollbar_gutter(bool reserve) {
@@ -372,6 +386,7 @@ void List::set_current(Index index) {
     if (current_) { invalidate_row(*current_); }
     current_ = index;
     if (current_) { invalidate_row(*current_); }
+    notify_current_changed();
 }
 void List::commit_selection(std::vector<std::size_t> next, SelectionAction action) {
     if (next == selection_) { return; }

@@ -196,6 +196,7 @@ private:
     void commit_selection(std::vector<std::size_t>, SelectionAction = SelectionAction::select);
     Element* find_row(std::size_t) const;
     [[nodiscard]] float row_width() const noexcept;
+    wil::com_ptr<IRawElementProviderSimple> item_provider(std::size_t, const wil::com_ptr<IRawElementProviderSimple>& parent);
     std::vector<wil::com_ptr<IRawElementProviderSimple>> selection_providers();
     HRESULT item_runtime_id(std::size_t, SAFEARRAY**) const;
     void set_current(Index);

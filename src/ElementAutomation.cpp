@@ -39,6 +39,7 @@ void ElementAutomation::attach(ElementWindow& w) {
 void ElementAutomation::disconnect(ElementWindow& w) noexcept {
     if (auto root = std::move(w.automation_)) {
         root->window = nullptr;
+        root->lastFocus.reset();
         for (auto& [element, peer] : root->nodes) {
             peer->element = nullptr;
             UiaDisconnectProvider(peer.get());
@@ -186,26 +187,64 @@ void ElementAutomation::structure(Element& e, bool hostRoot) noexcept {
         }
     } catch (...) { LOG_CAUGHT_EXCEPTION(); }
 }
-void ElementAutomation::focus_changed(Element& e, bool focused) noexcept {
-    auto* w = e.host_window();
-    if (!w || !exposed(e) || !UiaClientsAreListening()) {
+wil::com_ptr<IRawElementProviderSimple> ElementAutomation::focus_target(Element& e) {
+    auto owner = simple(e);
+    if (const auto* a = e.accessibility(); a && a->selection && a->selection->current) {
+        auto* window = e.host_window();
+        const auto keep = ElementProvider::retain(*window, e);
+        const auto current = a->selection->current;
+        auto item = current();
+        if (e.host_window() != window || !e.focused()) { return {}; }
+        if (item) { return item; }
+    }
+    return owner;
+}
+void Element::notify_current_changed() {
+    if (focused()) {
+        ElementAutomation::current_changed(*this);
+        tree_->schedule();
+    }
+}
+void ElementAutomation::current_changed(Element& e) noexcept {
+    if (auto* w = e.host_window(); w && w->automation_) { w->automation_->focusDirty = true; }
+}
+void ElementAutomation::focus_changed(ElementWindow& w) noexcept {
+    if (!UiaClientsAreListening()) {
+        if (w.automation_) { w.automation_->lastFocus.reset(); }
         return;
     }
     try {
-        attach(*w);
-        if (auto p = simple(e)) {
+        attach(w);
+        const auto root = w.automation_;
+        if (!root) { return; }
+        // A focus callback can redirect the keyboard before an earlier change unwinds.
+        auto* owner = w.focused() ? w.elements().focused() : nullptr;
+        root->focusDirty = false;
+        auto next = owner ? focus_target(*owner) : nullptr;
+        if (!root->window || w.elements().focused() != owner || root->focusDirty) { return; }
+        auto previous = std::exchange(root->lastFocus, next);
+        if (previous == next) { return; }
+        const auto current = [&] { return root->window && !root->focusDirty && root->lastFocus == next; };
+        const auto publish = [&](IRawElementProviderSimple* peer, bool gained) {
             VARIANT before{}, after{};
             before.vt = after.vt = VT_BOOL;
-            before.boolVal = focused ? VARIANT_FALSE : VARIANT_TRUE;
-            after.boolVal = focused ? VARIANT_TRUE : VARIANT_FALSE;
-            UiaRaiseAutomationPropertyChangedEvent(p.get(), UIA_HasKeyboardFocusPropertyId, before, after);
-            if (focused) {
-                UiaRaiseAutomationEvent(p.get(), UIA_AutomationFocusChangedEventId);
+            before.boolVal = gained ? VARIANT_FALSE : VARIANT_TRUE;
+            after.boolVal = gained ? VARIANT_TRUE : VARIANT_FALSE;
+            UiaRaiseAutomationPropertyChangedEvent(peer, UIA_HasKeyboardFocusPropertyId, before, after);
+            if (gained && current()) {
+                UiaRaiseAutomationEvent(peer, UIA_AutomationFocusChangedEventId);
             }
-        }
+        };
+        if (previous) { publish(previous.get(), false); }
+        if (next && current()) { publish(next.get(), true); }
     } catch (...) { LOG_CAUGHT_EXCEPTION(); }
 }
 void ElementAutomation::refresh(ElementWindow& w) noexcept {
+    // Publish after layout so a keyboard jump can realize its destination first.
+    if (const auto root = w.automation_; root && std::exchange(root->focusDirty, false)) {
+        focus_changed(w);
+        if (!root->window) { return; }
+    }
     if (!w.automation_ || !std::exchange(w.automation_->geometryDirty, false) || !UiaClientsAreListening()) {
         return;
     }
@@ -328,7 +367,12 @@ HRESULT ElementAutomation::GetFocus(IRawElementProviderFragment** out) noexcept 
         return E_POINTER;
     }
     *out = nullptr;
-    return window ? fragment(window->focused() ? window->elements().focused() : nullptr, out)
-                  : UIA_E_ELEMENTNOTAVAILABLE;
+    if (!window) { return UIA_E_ELEMENTNOTAVAILABLE; }
+    try {
+        auto* owner = window->focused() ? window->elements().focused() : nullptr;
+        auto target = owner ? focus_target(*owner) : nullptr;
+        return target ? target->QueryInterface(IID_PPV_ARGS(out)) : S_OK;
+    }
+    CATCH_RETURN();
 }
 }

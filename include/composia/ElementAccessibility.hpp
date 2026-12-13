@@ -31,6 +31,8 @@ struct ElementAccessibility {
         std::function<void()> changed{}; // After a successful select_item operation.
         // A virtualized container can supply peers for selected items outside its element tree.
         std::function<std::vector<wil::com_ptr<IRawElementProviderSimple>>()> providers{};
+        // While the container owns the keyboard, expose its current item as the UIA focus.
+        std::function<wil::com_ptr<IRawElementProviderSimple>()> current{};
     };
 
     std::wstring name{}, automationId{}, helpText{}, localizedControlType{}, itemStatus{};

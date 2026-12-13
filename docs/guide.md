@@ -469,6 +469,9 @@ is made. Moving up to the start of a group shows its preceding separator when it
 A plain click or arrow selects one row. `selected_rows()`
 gives the full selection in row order, while `selected()` and the argument to
 `on_selection` give its first row. Each change of membership sends one notification.
+UI Automation reports the current row as focused while the list owns the keyboard.
+Requesting focus on a row reveals it and makes it current without changing the selection
+or its anchor. The list remains a single Tab stop.
 An automation selection query includes offscreen items. Its virtualized item pattern can
 bring an item into view. Selection and enumeration leave the number of row elements bounded
 by the viewport and the current row.

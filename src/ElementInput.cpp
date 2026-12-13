@@ -204,10 +204,7 @@ bool ElementTree::focus(Element* element) {
     focused_ = element;
     if (previous) { previous->invalidate(); previous->on_focus_changed(false); }
     if (next && focused_ == element) { next->invalidate(); next->on_focus_changed(true); }
-    if (window_ && window_->focused()) {
-        if (previous && !previous->focused()) { ElementAutomation::focus_changed(*previous, false); }
-        if (next && focused_ == element) { ElementAutomation::focus_changed(*next, true); }
-    }
+    if (window_ && window_->focused()) { ElementAutomation::focus_changed(*window_); }
     return focused_ == element;
 }
 

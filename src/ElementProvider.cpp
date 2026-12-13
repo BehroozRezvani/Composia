@@ -54,7 +54,7 @@ ElementProvider::Metrics ElementProvider::metrics() const {
               double(b.height) * scale};
     m.offscreen = !IsWindowVisible(window.hwnd()) || b.width <= 0 || b.height <= 0;
     m.enabled = enabled();
-    m.focusable = m.enabled && element->focusable();
+    m.focusable = m.enabled && element->automation_focusable();
     if (element->layout_.kind == ElementLayout::Kind::scroll && element->scrollLimit_ > 0) {
         const int axis = element->layout_.axis == layout::Axis::vertical;
         const auto size = axis ? element->bounds().height : element->bounds().width;
@@ -261,11 +261,15 @@ HRESULT ElementProvider::GetPropertyValue(PROPERTYID id, VARIANT* out) noexcept 
             *out = boolean(enabled());
             return S_OK;
         case UIA_IsKeyboardFocusablePropertyId:
-            *out = boolean(enabled() && element->focusable());
+            *out = boolean(enabled() && element->automation_focusable());
             return S_OK;
-        case UIA_HasKeyboardFocusPropertyId:
-            *out = boolean(window.focused() && element->focused());
+        case UIA_HasKeyboardFocusPropertyId: {
+            auto* owner = window.focused() ? window.elements().focused() : nullptr;
+            const auto* a = owner ? owner->accessibility() : nullptr;
+            *out = boolean(a && a->selection && a->selection->current
+                ? ElementAutomation::focus_target(*owner).get() == this : owner == element);
             return S_OK;
+        }
         case UIA_SelectionItemIsSelectedPropertyId:
             if (a.selected) {
                 *out = boolean(*a.selected);
@@ -428,7 +432,10 @@ HRESULT ElementProvider::GetEmbeddedFragmentRoots(SAFEARRAY** out) noexcept {
 HRESULT ElementProvider::SetFocus() noexcept {
     RETURN_IF_FAILED(actionable());
     try {
-        return window.focus_element(*element) ? S_OK : UIA_E_INVALIDOPERATION;
+        const auto keep = retain(window, *element);
+        const bool focused = keep->request_automation_focus();
+        if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
+        return focused ? S_OK : UIA_E_INVALIDOPERATION;
     }
     CATCH_RETURN();
 }

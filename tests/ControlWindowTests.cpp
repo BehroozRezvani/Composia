@@ -146,7 +146,7 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
         wil::unique_variant role;
         THROW_IF_FAILED(row->GetPropertyValue(UIA_ControlTypePropertyId, role.addressof()));
         require(role.vt == VT_I4 && role.lVal == UIA_ListItemControlTypeId, "The selected row lost its role");
-        for (auto propertyId : {UIA_SelectionItemIsSelectedPropertyId, UIA_IsEnabledPropertyId}) {
+        for (auto propertyId : {UIA_SelectionItemIsSelectedPropertyId, UIA_IsEnabledPropertyId, UIA_IsKeyboardFocusablePropertyId}) {
             wil::unique_variant property;
             THROW_IF_FAILED(row->GetPropertyValue(propertyId, property.addressof()));
             require(property.vt == VT_BOOL && property.boolVal == VARIANT_TRUE, "Missing selected row state");
@@ -172,6 +172,7 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
             wil::unique_variant enabled;
             THROW_IF_FAILED(row->GetPropertyValue(UIA_IsEnabledPropertyId, enabled.addressof()));
             require(enabled.vt == VT_BOOL && enabled.boolVal == VARIANT_FALSE &&
+                fragment->SetFocus() == static_cast<HRESULT>(UIA_E_ELEMENTNOTENABLED) && list->current() == 0 &&
                 item->RemoveFromSelection() == static_cast<HRESULT>(UIA_E_ELEMENTNOTENABLED) && list->selected() == 500,
                 "A disabled virtual item allowed selection changes");
         }
@@ -189,8 +190,24 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
     require(list->refresh_heights({500, 501}), "Offscreen resize ignored");
     tree.update_layout();
     require(runtime_id(selected()) == id && list->current() == 0, "Resizing changed row identity or keyboard row");
-    if (mode == controls::ListSelection::multiple) { THROW_IF_FAILED(row.query<IVirtualizedItemProvider>()->Realize()); }
-    else { list->reveal(500); tree.update_layout(); }
+    THROW_IF_FAILED(fragment->SetFocus());
+    require(list->focused() && list->current() == 500 && tree.next_focus() == list.get(),
+            "Row focus did not keep the list as the only Tab stop");
+    wil::com_ptr<IRawElementProviderFragmentRoot> host;
+    THROW_IF_FAILED(fragment->get_FragmentRoot(host.put()));
+    const auto focused = [&] {
+        wil::com_ptr<IRawElementProviderFragment> target;
+        THROW_IF_FAILED(host->GetFocus(target.put()));
+        require(!!target, "The list lost automation focus");
+        return target.query<IRawElementProviderSimple>();
+    };
+    const auto has_focus = [](const auto& peer) {
+        wil::unique_variant value;
+        THROW_IF_FAILED(peer->GetPropertyValue(UIA_HasKeyboardFocusPropertyId, value.addressof()));
+        return value.vt == VT_BOOL && value.boolVal == VARIANT_TRUE;
+    };
+    require(runtime_id(focused()) == id && has_focus(row) && !has_focus(owner),
+            "UI Automation did not focus the requested row exclusively");
     THROW_IF_FAILED(fragment->get_BoundingRectangle(&bounds));
     require(runtime_id(selected()) == id && std::abs(bounds.height - height * window.scale()) < 0.1,
         "Retained provider lost the resized row during realization");
@@ -201,8 +218,23 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
     THROW_IF_FAILED(sibling.query<IRawElementProviderSimple>()->GetPropertyValue(UIA_NamePropertyId, previousName.addressof()));
     require(previousName.vt == VT_BSTR && previousName.bstrVal && std::wstring_view{previousName.bstrVal} == L"Track 499",
         "Row navigation skipped the preceding item");
+    THROW_IF_FAILED(sibling->SetFocus());
+    require(list->current() == 499 && list->selected() == 500 && !has_focus(row) &&
+            has_focus(sibling.query<IRawElementProviderSimple>()), "Focusing a row changed selection");
+    if (mode == controls::ListSelection::multiple) {
+        require(list->navigate({VK_DOWN, true, false, true}) && runtime_id(focused()) == id && has_focus(row),
+                "Ctrl+Down left automation focus on the old row");
+        require(list->navigate({VK_END, true, false, true}), "Ctrl+End failed");
+        const auto last = runtime_id(focused());
+        tree.update_layout();
+        require(list->current() == 999 && list->selected() == 500 && has_focus(focused()) && !has_focus(row) &&
+                runtime_id(focused()) == last && list->selection_anchor() == 500,
+                "Focus did not follow the current row after scrolling");
+    }
     THROW_IF_FAILED(item->Select());
     require(list->current() == 500, "Selecting through a retained provider did not move the keyboard");
+    list->reveal(500);
+    tree.update_layout();
 
     list->replace_items(items, 500, 0);
     tree.update_layout();
@@ -256,6 +288,18 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
     list.reset();
     require(detached->get_IsSelected(&on) == gone, "A selection provider survived its list");
 }
+
+struct RowFocus : winrt::implements<RowFocus, IUIAutomationFocusChangedEventHandler> {
+    wil::unique_event reached;
+    RowFocus() { reached.create(); }
+    HRESULT STDMETHODCALLTYPE HandleFocusChangedEvent(IUIAutomationElement* sender) noexcept override {
+        wil::unique_bstr name;
+        if (sender && SUCCEEDED(sender->get_CachedName(name.put())) && name && std::wstring_view{name.get()} == L"Track 1") {
+            SetEvent(reached.get());
+        }
+        return S_OK;
+    }
+};
 
 int selection_providers(const testing::Options& options) {
     testing::reset_keyboard();
@@ -323,13 +367,22 @@ int selection_providers(const testing::Options& options) {
             THROW_IF_FAILED(selection->GetCurrentSelection(selected.put()));
             THROW_IF_FAILED(selected->get_Length(&count));
             require(count == 1, "Exclusive automation selection left an offscreen row selected");
+            auto listener = winrt::make_self<RowFocus>();
+            wil::com_ptr<IUIAutomationCacheRequest> cache;
+            THROW_IF_FAILED(client->CreateCacheRequest(cache.put()));
+            THROW_IF_FAILED(cache->AddProperty(UIA_NamePropertyId));
+            THROW_IF_FAILED(client->AddFocusChangedEventHandler(cache.get(), listener.get()));
+            const auto remove = wil::scope_exit([&] { client->RemoveFocusChangedEventHandler(listener.get()); });
+            require(app.post([list] { list->navigate({VK_DOWN, true, false, true}); }), "Could not queue Ctrl+Down");
+            require(WaitForSingleObject(listener->reached.get(), 5000) == WAIT_OBJECT_0,
+                    "Automation missed the focus event on an unselected row");
         } catch (...) { error = std::current_exception(); }
         PostMessageW(hwnd, WM_CLOSE, 0, 0);
     });
     app.run();
     inspector.join();
     if (error) { std::rethrow_exception(error); }
-    require(list->selected_rows().size() == 1 && list->current() == 0 && labels < 64,
+    require(list->selected_rows().size() == 1 && list->selected() == 0 && list->current() == 1 && labels < 64,
             "Automation and the model disagreed or realized the source");
     return 0;
 }

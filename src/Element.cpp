@@ -454,7 +454,7 @@ void ElementTree::update_layout() {
     if (focused_ && !focused_->reveal(false)) {
         auto old = reference(std::exchange(focused_, nullptr));
         old->on_focus_changed(false);
-        if (window_ && window_->focused()) { ElementAutomation::focus_changed(*old, false); }
+        if (window_ && window_->focused()) { ElementAutomation::focus_changed(*window_); }
     }
 }
 

@@ -57,8 +57,13 @@ public:
             out->vt = VT_I4; out->lVal = list_.tree() ? UIA_TreeItemControlTypeId : UIA_ListItemControlTypeId; return S_OK;
         case UIA_SelectionItemIsSelectedPropertyId:
             out->vt = VT_BOOL; out->boolVal = list_.selected_row(index_) ? VARIANT_TRUE : VARIANT_FALSE; return S_OK;
+        case UIA_HasKeyboardFocusPropertyId:
+            out->vt = VT_BOOL;
+            out->boolVal = list_.current_ == index_ && list_.focused() && list_.host_window()->focused() ? VARIANT_TRUE : VARIANT_FALSE;
+            return S_OK;
+        case UIA_IsKeyboardFocusablePropertyId:
         case UIA_IsEnabledPropertyId: {
-            const bool enabled = list_.interactive() && list_.available(index_);
+            const bool enabled = list_.interactive() && (id == UIA_IsEnabledPropertyId || list_.focusable()) && list_.available(index_);
             if (!connected()) { return UIA_E_ELEMENTNOTAVAILABLE; }
             out->vt = VT_BOOL; out->boolVal = enabled ? VARIANT_TRUE : VARIANT_FALSE; return S_OK;
         }
@@ -97,6 +102,11 @@ public:
         *out = nullptr; return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetFocus() noexcept override try {
+        if (!connected()) { return UIA_E_ELEMENTNOTAVAILABLE; }
+        if (!list_.focusable()) { return UIA_E_INVALIDOPERATION; }
+        const bool enabled = list_.interactive() && list_.available(index_);
+        if (!connected()) { return UIA_E_ELEMENTNOTAVAILABLE; }
+        if (!enabled) { return UIA_E_ELEMENTNOTENABLED; }
         RETURN_IF_FAILED(Realize());
         if (auto peer = realized()) { return peer.query<IRawElementProviderFragment>()->SetFocus(); }
         return UIA_E_ELEMENTNOTAVAILABLE;
@@ -149,14 +159,16 @@ private:
     wil::com_ptr<IRawElementProviderSimple> parent_;
 };
 
+wil::com_ptr<IRawElementProviderSimple> List::item_provider(std::size_t index, const wil::com_ptr<IRawElementProviderSimple>& parent) {
+    if (auto* row = find_row(index)) { return automation_peer(*row); }
+    return winrt::make_self<VirtualItem>(*this, index, parent).get();
+}
+
 std::vector<wil::com_ptr<IRawElementProviderSimple>> List::selection_providers() {
     std::vector<wil::com_ptr<IRawElementProviderSimple>> peers;
     peers.reserve(selection_.size());
-    auto parent = automation_peer(*this);
-    for (auto i : selection_) {
-        if (auto* row = find_row(i)) { peers.push_back(automation_peer(*row)); }
-        else { peers.emplace_back(winrt::make_self<VirtualItem>(*this, i, parent).get()); }
-    }
+    const auto parent = automation_peer(*this);
+    for (auto i : selection_) { peers.push_back(item_provider(i, parent)); }
     return peers;
 }
 }

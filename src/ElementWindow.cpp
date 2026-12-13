@@ -255,15 +255,13 @@ void ElementWindow::on_focus(bool value) {
         tree_.release_capture();
         previousFocus_ = tree_.reference(tree_.focused());
         tree_.focus(nullptr);
-        if (auto previous = previousFocus_.lock(); previous && !focused()) {
-            ElementAutomation::focus_changed(*previous, false);
-        }
+        if (!focused()) { ElementAutomation::focus_changed(*this); }
     }
     else if (auto current = tree_.reference(tree_.focused())) {
         // A hosted window takes the focus in the next update, outside this focus change.
         if (dynamic_cast<HostedWindow*>(current.get())) { PostMessageW(hwnd(), update_message(), 0, 0); return; }
         if (auto* editor = dynamic_cast<TextBox*>(current.get())) { editor->on_focus_changed(true); }
-        if (current->focused()) { ElementAutomation::focus_changed(*current, true); }
+        if (current->focused()) { ElementAutomation::focus_changed(*this); }
     }
     else if (!pointerFocus_) {
         auto previous = previousFocus_.lock();
