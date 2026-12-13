@@ -614,8 +614,11 @@ bool List::on_context_menu(const ContextMenuEvent& e) {
             if (multiple_ && selected_row(*row)) { set_current(*row); }
             else { move_to(*row); }
         }
-    } else if (current_) {
-        event.position = {0, static_cast<float>(top(*current_ + 1)) - scroll_offset()};
+    } else if (const auto* row = current_ ? find_row(*current_) : nullptr) {
+        const auto visible = row->viewport_bounds(true);
+        if (visible.width > 0 && visible.height > 0) {
+            event.position.y = visible.y + visible.height - viewport_bounds().y;
+        }
     }
     return Control::on_context_menu(event);
 }

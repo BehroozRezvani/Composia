@@ -202,6 +202,17 @@ int context(const testing::Options&) {
         "A right click did not select the row under it");
     require(list->request_focus() && tree.context_menu(std::nullopt) && listMenus.size() == 2 &&
         listMenus[1].keyboard && listMenus[1].position.y == 96, "A keyboard request was not placed at the selected row");
+    const auto checkMenu = [&](std::size_t row, float offset, float y) {
+        require(list->select(row), "Selecting the context row failed");
+        list->set_scroll_offset(offset);
+        const auto count = listMenus.size();
+        require(tree.context_menu(std::nullopt) && listMenus.size() == count + 1 && listMenus.back().position.y == y &&
+            list->selected() == row && list->scroll_offset() == offset, "A keyboard menu missed the visible list");
+    };
+    checkMenu(5, 0, 96);
+    checkMenu(5, 36, 96);
+    checkMenu(0, 48, 96);
+    checkMenu(0, 12, 12);
     onButton.disconnect();
     require(!tree.context_menu(layout::Point{8, 8}), "A disconnected subscriber still handled requests");
     return 0;
