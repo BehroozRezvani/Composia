@@ -136,7 +136,11 @@ void Pressable::on_hover_changed(bool inside) {
     Control::on_hover_changed(inside);
 }
 bool Pressable::on_key(const KeyEvent& e) {
-    if (!focused() || e.alt || e.control || (e.key != VK_SPACE && e.key != VK_RETURN)) { return false; }
+    if (!focused() || (e.key != VK_SPACE && e.key != VK_RETURN)) { return false; }
+    if (e.alt || e.control) {
+        if (!pointerArmed_ && e.key == VK_SPACE && !e.down) { set_pressed(false); }
+        return false;
+    }
     if (pointerArmed_) { return true; }
     if (e.key == VK_RETURN) {
         if (e.down && !(e.keyData & (1L << 30))) { activate(); }

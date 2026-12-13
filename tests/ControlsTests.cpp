@@ -37,6 +37,16 @@ int behaviour(const testing::Options&) {
     require(!clicks && !toggle->checked(), "Release activated a different control");
     tree.key({VK_SPACE, true}); tree.key({VK_SPACE, false});
     require(clicks == 1, "Keyboard activation");
+    for (const auto key : {KeyEvent{VK_SPACE, false, false, true}, KeyEvent{VK_SPACE, false, false, false, true}}) {
+        tree.key({VK_SPACE, true});
+        require(button->state().pressed, "Space did not press the button");
+        tree.key(key);
+        require(!button->state().pressed && clicks == 1, "A modified Space release left the button pressed or activated it");
+        tree.pointer({Kind::down, {8, 8}, Mouse::left});
+        tree.key(key);
+        require(button->state().pressed, "Releasing Space cancelled the pointer press");
+        tree.pointer({Kind::up, {8, 42}, Mouse::left});
+    }
     cmd->enabled.set(false);
     require(button->state().disabled && !button->focused() && !cmd->execute(), "Disabled command");
     button->set_enabled(false);
