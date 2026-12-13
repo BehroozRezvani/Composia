@@ -158,6 +158,17 @@ int showing(const testing::Options& options) {
         UpdateWindow(popup.hwnd());
         require(testing::matches(testing::surface_pixel(app, popup.composition_target().surface(), 5, 5), 0x406020),
             "A new background was not painted");
+        require(SendMessageW(popup.hwnd(), WM_MOUSEACTIVATE, 0, 0) == MA_NOACTIVATE, "A click would activate the choices");
+        RECT client{};
+        GetClientRect(owner.hwnd(), &client);
+        MapWindowPoints(owner.hwnd(), nullptr, reinterpret_cast<POINT*>(&client), 2);
+        RECT area{};
+        require(IntersectRect(&area, &client, &expected.work), "The owner was outside the work area");
+        const auto oversized = (area.right - area.left) * 96.f / expected.dpi + 1;
+        popup.show_below(anchor, {oversized, 80}, Below::trailing_inside_owner);
+        GetWindowRect(popup.hwnd(), &placed);
+        require(placed.left == area.left && placed.right == area.right && placed.top >= area.top && placed.bottom <= area.bottom,
+            "An oversized trailing popup escaped its owner");
         popup.close();
         require(!popup.is_open() && !IsWindowVisible(popup.hwnd()), "close did not hide the popup");
     }
@@ -225,6 +236,16 @@ int closing(const testing::Options& options) {
         menu.show_at(at, {100, 60});
         require(menu.is_open(), "The popup could not be shown again after Alt+F4");
         menu.close();
+
+        require(SendMessageW(menu.hwnd(), WM_MOUSEACTIVATE, 0, 0) == MA_ACTIVATE, "A click would not activate the menu");
+        popup.show_at(at, {100, 60});
+        SendMessageW(popup.hwnd(), WM_COMMAND, MAKEWPARAM(IDCANCEL, 1), 0);
+        SendMessageW(popup.hwnd(), WM_COMMAND, IDCANCEL, reinterpret_cast<LPARAM>(owner.hwnd()));
+        require(popup.is_open(), "A control notification was mistaken for Escape");
+        RECT suggested{at.x, at.y, at.x + 150, at.y + 90};
+        SendMessageW(popup.hwnd(), WM_DPICHANGED, MAKEWPARAM(144, 144), reinterpret_cast<LPARAM>(&suggested));
+        require(pump_until([&] { return !popup.is_open(); }) && reasons.back() == Reason::owner_changed,
+            "A DPI change left a popup at its old anchor");
 
         // Minimizing the owner closes the popup, which does not come back with it.
         popup.show_at(at, {100, 60});
