@@ -368,6 +368,28 @@ std::optional<UiaRect> selection_rectangle(ITextProvider& pattern) {
 int rendering(const testing::Options& options) {
     Application app{options.warp};
     {
+        auto outer = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::scroll});
+        auto edit = std::make_shared<TextBox>(TextBox::Options{.name = L"Notes", .multiline = true, .fontSize = 20},
+                                              L"1\r2\r3\r4\r5\r6\r7\r8\r9\r10\r11\r12\r13\r14\r15\r16");
+        edit->set_preferred_size({180, 180});
+        outer->add(edit);
+        ElementWindow window{app, L"Nested scrolling", 200, 100, outer};
+        window.show(SW_SHOWNOACTIVATE);
+        flush(window);
+        outer->set_scroll_offset(32);
+        for (const float delta : {1.f, -1.f}) {
+            edit->send(WM_VSCROLL, delta > 0 ? SB_TOP : SB_BOTTOM);
+            POINT position{};
+            edit->send(EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&position));
+            require(delta > 0 ? position.y == 0 : position.y > 0, "Editor did not reach its scroll boundary");
+            require(window.elements().hit_test({20, 20}) == edit.get(), "The wheel missed the editor");
+            const auto before = outer->scroll_offset();
+            require(window.elements().pointer({.kind = PointerEvent::Kind::wheel, .position = {20, 20},
+                                               .wheelDelta = delta, .wheelLines = 1}) &&
+                    outer->scroll_offset() == before - delta * 16, "Editor swallowed the wheel at its scroll boundary");
+        }
+    }
+    {
         auto root = std::make_shared<Element>();
         TextBox::Options style{.name = L"Notes",
                                .multiline = true,
