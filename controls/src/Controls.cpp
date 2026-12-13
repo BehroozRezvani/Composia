@@ -141,9 +141,9 @@ bool Pressable::on_key(const KeyEvent& e) {
         if (!pointerArmed_ && e.key == VK_SPACE && !e.down) { set_pressed(false); }
         return false;
     }
-    if (pointerArmed_) { return true; }
+    if (pointerArmed_ || (e.down && (e.keyData & (1L << 30)))) { return true; }
     if (e.key == VK_RETURN) {
-        if (e.down && !(e.keyData & (1L << 30))) { activate(); }
+        if (e.down) { activate(); }
     } else if (e.down) {
         set_pressed(true);
     } else if (state().pressed) {

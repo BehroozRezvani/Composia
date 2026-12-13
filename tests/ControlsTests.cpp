@@ -35,9 +35,16 @@ int behaviour(const testing::Options&) {
     require(!button->state().pressed && toggle->state().hovered, "Dragging off a button");
     tree.pointer({Kind::up, {8, 42}, Mouse::left});
     require(!clicks && !toggle->checked(), "Release activated a different control");
-    tree.key({VK_SPACE, true}); tree.key({VK_SPACE, false});
+    const KeyEvent repeat{VK_SPACE, true, false, false, false, 1L << 30};
+    tree.key({VK_SPACE, true});
+    require(tree.key(repeat) && button->state().pressed && !clicks, "Repeating Space disturbed a press");
+    tree.key({VK_SPACE, false});
     require(clicks == 1, "Keyboard activation");
     for (const auto key : {KeyEvent{VK_SPACE, false, false, true}, KeyEvent{VK_SPACE, false, false, false, true}}) {
+        require(!tree.key({VK_SPACE, true, false, key.control, key.alt}), "A modified Space press was handled");
+        tree.key(repeat);
+        tree.key({VK_SPACE, false});
+        require(clicks == 1, "A repeat armed Space after a modifier was released");
         tree.key({VK_SPACE, true});
         require(button->state().pressed, "Space did not press the button");
         tree.key(key);
@@ -617,6 +624,19 @@ int popup(const testing::Options&) {
             require(tree.key(key) && dropdown->expanded() != open, "A repeated key toggled the picker again");
         }
     }
+    // Holding Space while opening with Down must not arm the trigger again after dismissal.
+    for (auto finish : {0, VK_ESCAPE, VK_RETURN}) {
+        tree.key({VK_SPACE, true});
+        require(dropdown->state().pressed && tree.key({VK_DOWN, true}) && dropdown->expanded(), "Could not open while holding Space");
+        if (finish == VK_RETURN) { tree.key({VK_DOWN, true}); }
+        if (finish) { tree.key({unsigned(finish), true}); }
+        tree.key({VK_SPACE, true, false, false, false, 1L << 30});
+        tree.key({VK_SPACE, false});
+        require(!dropdown->state().pressed && dropdown->expanded() == !finish &&
+            dropdown->selected() == (finish == VK_RETURN ? 1u : 0u), "Held Space disturbed the picker");
+        dropdown->close();
+    }
+    dropdown->set_selected(0);
     tree.key({VK_F4, true}); tree.text_input(L"su");
     require(dropdown->popup().selected() == 2 && dropdown->selected() == 0, "Typing committed a preview");
     tree.key({VK_ESCAPE, true}); tree.text_input(L"s");

@@ -243,7 +243,7 @@ void Picker::set_expanded(bool value) {
     auto a = *accessibility();
     a.expansion->on = value;
     a.controllerFor.clear();
-    if (value) { a.controllerFor.push_back(list_); }
+    if (value) { a.controllerFor.push_back(list_); set_pressed(false); }
     list_->popupFocus_ = value;
     if (!value) { list_->prefix_.clear(); }
     set_accessibility(std::move(a));
