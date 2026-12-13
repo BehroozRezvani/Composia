@@ -118,7 +118,7 @@ composia_add_scenarios(composia-smoke-tests smoke WARP SCENARIOS lifecycle)
 # The mechanisms Window provides: pointer, focus, enabled state, rendering, accessibility, controls.
 composia_test_target(composia-foundation-tests FoundationTests.cpp)
 composia_add_scenarios(composia-foundation-tests foundation WARP
-    SCENARIOS pointer focus render commit partial swapchain accessible native)
+    SCENARIOS pointer focus render commit partial swapchain swapchain-resize accessible native)
 
 # Shared composition panes, coordinated updates, and whole-window capture with a native EDIT.
 composia_test_target(composia-pane-tests PaneTests.cpp)

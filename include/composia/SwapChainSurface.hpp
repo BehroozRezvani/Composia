@@ -43,7 +43,7 @@ public:
     [[nodiscard]] const wil::com_ptr<IDXGISwapChain1>& swap_chain() const noexcept { return swapChain_; }
 
 private:
-    void build();
+    void build(SIZE pixels);
 
     Application& application_;
     composition::CompositionSurfaceBrush brush_{nullptr};

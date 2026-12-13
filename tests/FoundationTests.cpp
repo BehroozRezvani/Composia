@@ -563,6 +563,38 @@ int partial(bool warp) {
     return 0;
 }
 
+// Resize and recovery do not require a capture session or a visible window.
+int swapchain_resize(bool warp) {
+    composia::Application app{warp};
+    {
+        composia::SwapChainSurface chain{app, {32, 32}};
+        const auto before = chain.swap_chain();
+        chain.resize({32, 32});
+        require(chain.swap_chain() == before, "A same-size resize replaced a current swap chain");
+        app.graphics().recreate();
+        chain.resize({32, 32});
+        const auto recovered = chain.swap_chain();
+        require(recovered != before, "A same-size resize retained the previous device's swap chain");
+
+        composia::SwapChainSurface closed{app, {32, 32}};
+        const auto original = closed.swap_chain();
+        closed.brush().Close();
+        app.graphics().recreate();
+        require(composia::testing::throws<winrt::hresult_error>([&] { closed.resize({48, 40}); }),
+                "A closed brush accepted a new surface");
+        require(closed.swap_chain() == original && closed.size().cx == 32 && closed.size().cy == 32,
+                "A failed rebuild changed the swap chain or its reported size");
+        chain.resize({48, 40});
+        DXGI_SWAP_CHAIN_DESC1 desc{};
+        THROW_IF_FAILED(chain.swap_chain()->GetDesc1(&desc));
+        require(chain.swap_chain() != recovered && desc.Width == 48 && desc.Height == 40 &&
+                chain.size().cx == 48 && chain.size().cy == 40,
+                "A resize after a device replacement did not rebuild the swap chain at the new size");
+    }
+    app.close();
+    return 0;
+}
+
 // A swap chain in the visual tree: presented frames appear in the composited result, through a
 // resize, a device replacement, and an injected device loss, and they stay there without being
 // presented again.
@@ -592,19 +624,6 @@ int swapchain(bool warp) {
                 const float clear[]{0, 0, 0, 0};
                 app.graphics().d3d_context()->ClearRenderTargetView(view, clear);
             });
-        }
-
-        {
-            composia::SwapChainSurface rebuilt{app, {32, 32}};
-            const wil::com_ptr<IDXGISwapChain1> before = rebuilt.swap_chain();
-            app.graphics().recreate();
-            rebuilt.resize({48, 40});
-            DXGI_SWAP_CHAIN_DESC1 desc{};
-            THROW_IF_FAILED(rebuilt.swap_chain()->GetDesc1(&desc));
-            require(rebuilt.swap_chain().get() != before.get() && desc.Width == 48 && desc.Height == 40 && rebuilt.size().cx == 48 && rebuilt.size().cy == 40,
-                "A resize after a device replacement did not rebuild the swap chain at the new size");
-            rebuilt.resize({48, 40});  // The same size changes nothing.
-            require(rebuilt.size().cx == 48, "Resizing to the same size changed the swap chain");
         }
 
         composia::SwapChainSurface chain{app, {160, 100}};
@@ -1042,6 +1061,7 @@ int main(int argc, char** argv) {
         {"commit", [](const Options& options) { return commit(options.warp); }},
         {"partial", [](const Options& options) { return partial(options.warp); }},
         {"swapchain", [](const Options& options) { return swapchain(options.warp); }},
+        {"swapchain-resize", [](const Options& options) { return swapchain_resize(options.warp); }},
         {"accessible", [](const Options& options) { accessible(options.warp); return 0; }},
         {"native", [](const Options& options) { native(options.warp); return 0; }},
     });

@@ -6,15 +6,15 @@ namespace composia {
 namespace abi = ABI::Windows::UI::Composition;
 
 SwapChainSurface::SwapChainSurface(Application& application, SIZE pixels, DXGI_ALPHA_MODE alpha)
-    : application_(application), size_(pixels), alpha_(alpha) {
+    : application_(application), alpha_(alpha) {
     THROW_HR_IF(E_INVALIDARG, pixels.cx <= 0 || pixels.cy <= 0 ||
         (alpha != DXGI_ALPHA_MODE_IGNORE && alpha != DXGI_ALPHA_MODE_PREMULTIPLIED));
     brush_ = application.compositor().CreateSurfaceBrush();
-    build();
+    build(pixels);
 }
 
 // Creates the swap chain on the current device and points the brush at it.
-void SwapChainSurface::build() {
+void SwapChainSurface::build(SIZE pixels) {
     auto& graphics = application_.graphics();
     const auto& device = graphics.d3d_device();
     wil::com_ptr<IDXGIAdapter> adapter;
@@ -22,8 +22,8 @@ void SwapChainSurface::build() {
     wil::com_ptr<IDXGIFactory2> factory;
     THROW_IF_FAILED(adapter->GetParent(IID_PPV_ARGS(factory.put())));
     DXGI_SWAP_CHAIN_DESC1 desc{};
-    desc.Width = static_cast<UINT>(size_.cx);
-    desc.Height = static_cast<UINT>(size_.cy);
+    desc.Width = static_cast<UINT>(pixels.cx);
+    desc.Height = static_cast<UINT>(pixels.cy);
     desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
@@ -38,19 +38,19 @@ void SwapChainSurface::build() {
         swapChain.get(), reinterpret_cast<abi::ICompositionSurface**>(winrt::put_abi(surface))));
     brush_.Surface(surface);
     swapChain_ = std::move(swapChain);
+    size_ = pixels;
     generation_ = graphics.generation();
 }
 
 void SwapChainSurface::resize(SIZE pixels) {
     THROW_HR_IF(E_INVALIDARG, pixels.cx <= 0 || pixels.cy <= 0);
-    if (pixels.cx == size_.cx && pixels.cy == size_.cy) { return; }
     application_.render([&] {
         auto& graphics = application_.graphics();
         if (generation_ != graphics.generation()) {
-            size_ = pixels;
-            build();
+            build(pixels);
             return;
         }
+        if (pixels.cx == size_.cx && pixels.cy == size_.cy) { return; }
         // ResizeBuffers fails while anything still refers to the buffers, including bound views.
         const auto& context = graphics.d3d_context();
         context->OMSetRenderTargets(0, nullptr, nullptr);
@@ -64,7 +64,7 @@ void SwapChainSurface::present(const Renderer& render) {
     THROW_HR_IF(E_INVALIDARG, !render);
     application_.render([&] {
         auto& graphics = application_.graphics();
-        if (generation_ != graphics.generation()) { build(); }
+        if (generation_ != graphics.generation()) { build(size_); }
         const auto& context = graphics.d3d_context();
         const auto unbind = wil::scope_exit([&] { context->OMSetRenderTargets(0, nullptr, nullptr); });
         {
