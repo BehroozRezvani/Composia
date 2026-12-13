@@ -842,7 +842,7 @@ bool List::navigate(const KeyEvent& e) {
     // chose once, does not go on choosing.
     if (e.key == VK_RETURN || e.key == VK_SPACE) { return (e.keyData & (1L << 30)) ? true : activate_selected(); }
     const auto last = items_.count - 1;
-    const bool backwards = e.key == VK_UP || e.key == VK_PRIOR || e.key == VK_END;
+    bool backwards = e.key == VK_UP || e.key == VK_PRIOR || e.key == VK_END;
     std::size_t candidate{};
     switch (e.key) {
     case VK_HOME: candidate = 0; break;
@@ -862,6 +862,8 @@ bool List::navigate(const KeyEvent& e) {
     case VK_RIGHT: case VK_LEFT: return tree_key(e.key == VK_RIGHT);
     default: return false;
     }
+    const auto target = candidate;
+    const auto pageFrom = e.key == VK_NEXT || e.key == VK_PRIOR ? current_ : std::nullopt;
     for (;;) {
         const auto alive = alive_;
         const auto generation = generation_;
@@ -883,8 +885,14 @@ bool List::navigate(const KeyEvent& e) {
             }
             return true;
         }
-        if (backwards ? candidate == 0 : candidate == last) { return true; }
+        if (backwards ? candidate == 0 : candidate == last) {
+            // No choice at or beyond the page target. Look back within the page, stopping at the starting row.
+            if (!pageFrom || target == *pageFrom) { return true; }
+            candidate = target;
+            backwards = !backwards;
+        }
         if (backwards) { --candidate; } else { ++candidate; }
+        if (candidate == pageFrom) { return true; }
     }
 }
 }

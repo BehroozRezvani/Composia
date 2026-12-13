@@ -312,6 +312,18 @@ int heights(const testing::Options&) {
     bool rejected{};
     try { list->set_items(items); } catch (const std::invalid_argument&) { rejected = true; }
     require(rejected, "A row without height was accepted");
+
+    auto unavailable = std::make_shared<ui::Command>([] {});
+    unavailable->enabled.set(false);
+    auto rows = ui::Items::strings({L"Top", L"A", L"B", L"C", L"More", L"Bottom"});
+    rows.height = [](std::size_t) { return 32.f; };
+    rows.command = [&](std::size_t i) { return i == 0 || i >= 4 ? unavailable : nullptr; };
+    list->set_items(rows);
+    require(list->go_to(1) && tree.key({VK_NEXT, true}) && list->selected() == 3,
+        "Page Down stopped at disabled rows instead of reaching the last choice");
+    require(tree.key({VK_NEXT, true}) && list->selected() == 3, "Page Down moved backwards");
+    require(tree.key({VK_PRIOR, true}) && list->selected() == 1, "Page Up missed the first choice");
+    require(tree.key({VK_PRIOR, true}) && list->selected() == 1, "Page Up moved forwards");
     return 0;
 }
 
