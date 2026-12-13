@@ -84,14 +84,35 @@ std::vector<layout::Rect> TextBox::selection_rectangles() const {
     wil::com_ptr<IUnknown> unknown;
     THROW_IF_FAILED(SafeArrayGetElement(ranges.get(), &first, unknown.put()));
     Array rectangles;
-    THROW_IF_FAILED(unknown.query<ITextRangeProvider>()->GetBoundingRectangles(rectangles.put()));
+    UiaRect clip{};
+    THROW_IF_FAILED(host_->GetBoundaryRectangle(&clip));
+    if (clip.width <= 0 || clip.height <= 0) { return result; }
+    const auto range = unknown.query<ITextRangeProvider>();
+    auto hr = range->GetBoundingRectangles(rectangles.put());
+    if (hr == E_UNEXPECTED && options_.multiline) {
+        // Rich Edit can fail when the selection ends below the viewport. Limit the
+        // query to the last visible line without moving the editor's selection.
+        const UiaPoint point{clip.left + std::min(1., clip.width / 2),
+                             clip.top + clip.height - std::min(1., clip.height / 2)};
+        wil::com_ptr<ITextRangeProvider> line;
+        THROW_IF_FAILED(pattern.query<ITextProvider>()->RangeFromPoint(point, line.put()));
+        THROW_HR_IF_NULL(hr, line);
+        THROW_IF_FAILED(line->ExpandToEnclosingUnit(TextUnit_Line));
+        constexpr auto end = TextPatternRangeEndpoint_End;
+        int delta{};
+        THROW_IF_FAILED(range->CompareEndpoints(end, line.get(), end, &delta));
+        THROW_HR_IF(hr, delta <= 0);
+        THROW_IF_FAILED(range->CompareEndpoints(TextPatternRangeEndpoint_Start, line.get(), end, &delta));
+        if (delta >= 0) { return result; }
+        THROW_IF_FAILED(range->MoveEndpointByRange(end, line.get(), end));
+        hr = range->GetBoundingRectangles(rectangles.put());
+    }
+    THROW_IF_FAILED(hr);
     if (!rectangles) { return result; }
     const auto count = rectangles.get()->rgsabound[0].cElements;
     const auto data = static_cast<const double*>(rectangles.get()->pvData);
     POINT origin{};
     THROW_IF_WIN32_BOOL_FALSE(host_->TxClientToScreen(&origin));
-    UiaRect clip{};
-    THROW_IF_FAILED(host_->GetBoundaryRectangle(&clip));
     const double scale = host_window()->scale();
     result.reserve(count / 4);
     for (ULONG i = 0; i + 3 < count; i += 4) {

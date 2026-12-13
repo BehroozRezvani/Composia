@@ -412,6 +412,37 @@ int rendering(const testing::Options& options) {
         SendMessageW(window.hwnd(), WM_CHAR, L'!', 1);
         require(edit->text().find(L'!') != std::wstring::npos, "Reattached editor stopped accepting input");
     }
+    {
+        auto root = std::make_shared<Element>();
+        auto edit = std::make_shared<TextBox>(TextBox::Options{.name = L"Lines", .multiline = true, .fontSize = 20,
+                                                               .padding = 8},
+                                              L"One\rTwo\rThree\rFour\rFive\rSix\rSeven\rEight\rNine\rTen");
+        root->add(edit);
+        edit->set_offset({24, 12});
+        ElementWindow window{app, L"Lines", 206, 130, root};
+        window.show(SW_SHOWNOACTIVATE);
+        flush(window);
+        for (long first : {0, 9, 35}) {
+            edit->select(first, -1);
+            POINT origin{0, first == 9 ? 48L : 0L};
+            edit->send(EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&origin));
+            flush(window);
+            const auto before = edit->selection();
+            const auto lines = edit->selection_rectangles();
+            POINT after{};
+            edit->send(EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&after));
+            require(after.y == origin.y, "Reading selection geometry scrolled the document");
+            require(edit->selection().start == before.start && edit->selection().end == before.end,
+                    "Reading selection geometry moved the selection");
+            if (first == 35) {
+                require(lines.empty(), "An offscreen selection had visible rectangles");
+            } else {
+                require(lines.size() >= 2 && lines.front().y >= 0 && lines.back().y > lines.front().y &&
+                            lines.back().y + lines.back().height <= edit->viewport_bounds(true).height + .5f,
+                        "Selection extending past the viewport lost its visible lines or escaped its clip");
+            }
+        }
+    }
     app.close();
     return 0;
 }
