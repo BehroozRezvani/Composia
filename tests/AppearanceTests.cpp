@@ -139,11 +139,19 @@ int changes(const testing::Options& options) {
 
         // A failing window does not keep the others or the subscribers from being told; its
         // error reaches the window that received the message.
+        Probe closing{app, L"Closing"}, sibling{app, L"Sibling"};
+        closing.onAppearance = [&] {
+            THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(sibling.hwnd()));
+            THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(closing.hwnd()));
+        };
         second.onAppearance = [] { throw std::runtime_error("appearance failure"); };
+        const auto failing = app.on_appearance_changed([](const Appearance&) { throw std::logic_error("later failure"); });
         changed.textScale += 0.25f;
         detail::appearanceOverride = changed;
         const auto before = reported.size();
         SendMessageW(first.hwnd(), WM_SETTINGCHANGE, 0, 0);
+        require(!closing.hwnd() && !sibling.hwnd() && closing.appearanceChanges == 1 && !sibling.appearanceChanges,
+                "A window closed by an appearance callback was still notified");
         require(child.appearanceChanges == 5 && reported.size() == before + 1, "A failing window stopped the notification");
         require(testing::throws<std::runtime_error>([&] { first.rethrow_callback_error(); }), "The failure was not reported");
         require(testing::throws<std::runtime_error>([&] { (void)app.run(); }), "The failure did not reach run()");
