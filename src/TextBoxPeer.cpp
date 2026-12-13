@@ -111,8 +111,8 @@ HRESULT STDMETHODCALLTYPE TextBox::Host::Peer::GetRuntimeId(SAFEARRAY** out) noe
 } CATCH_RETURN()
 HRESULT STDMETHODCALLTYPE TextBox::Host::Peer::get_BoundingRectangle(UiaRect* out) noexcept try {
     if (!out) { return E_POINTER; }
-    *out = bounds();
-    return S_OK;
+    editor();
+    return host->GetBoundaryRectangle(out);
 } CATCH_RETURN()
 HRESULT STDMETHODCALLTYPE TextBox::Host::Peer::GetEmbeddedFragmentRoots(SAFEARRAY** out) noexcept try {
     if (!out) { return E_POINTER; }

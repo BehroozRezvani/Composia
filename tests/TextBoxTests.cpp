@@ -708,6 +708,9 @@ void check_reading_view(ElementWindow& window, Element& root) {
     THROW_IF_FAILED(text->GetVisibleRanges(visible.put()));
     require(visible && visible.get()->rgsabound->cElements == 1 && !span(0).empty(),
             "A scrolled letter in the left inset disappeared");
+    THROW_IF_FAILED(fragment->get_BoundingRectangle(&bounds));
+    require(bounds.width > 0 && bounds.height > 0 && std::abs(bounds.width - 4 * window.scale()) < 1,
+            "The editor bounds excluded the visible inset");
     root.set_clip(std::nullopt);
 
     // At the start, the right edge clips the logical start of the Hebrew run.
