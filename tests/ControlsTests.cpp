@@ -606,6 +606,17 @@ int popup(const testing::Options&) {
     require(!dropdown->expanded() && dropdown->selected() == 0, "Escape committed a preview");
     tree.text_input(L"z");
     require(dropdown->selected() == 0, "An unmatched search committed the cancelled preview");
+    for (auto key : {KeyEvent{VK_F4, true}, KeyEvent{VK_DOWN, true, false, false, true},
+                     KeyEvent{VK_UP, true, false, false, true}}) {
+        for (bool open : {false, true}) {
+            require(!tree.key({VK_F4, true, false, false, true}) && !tree.key({VK_F4, true, false, true}) &&
+                !tree.key({VK_F4, true, true}) && dropdown->expanded() == open, "Picker intercepted a modified F4");
+            key.keyData = 0;
+            require(tree.key(key) && dropdown->expanded() != open, "Picker did not toggle");
+            key.keyData = 1L << 30;
+            require(tree.key(key) && dropdown->expanded() != open, "A repeated key toggled the picker again");
+        }
+    }
     tree.key({VK_F4, true}); tree.text_input(L"su");
     require(dropdown->popup().selected() == 2 && dropdown->selected() == 0, "Typing committed a preview");
     tree.key({VK_ESCAPE, true}); tree.text_input(L"s");

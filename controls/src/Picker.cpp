@@ -412,7 +412,8 @@ bool Picker::on_text_input(std::wstring_view text) {
 }
 bool Picker::on_key(const KeyEvent& e) {
     if (!focused()) { return false; }
-    if (e.down && (e.key == VK_F4 || (e.alt && (e.key == VK_UP || e.key == VK_DOWN)))) {
+    const bool toggle = e.key == VK_F4 && !e.alt && !e.control && !e.shift;
+    if (e.down && (toggle || (e.alt && (e.key == VK_UP || e.key == VK_DOWN)))) {
         if (!(e.keyData & (1L << 30))) { activate(); }
         return true;
     }
