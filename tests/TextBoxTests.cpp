@@ -3,6 +3,7 @@
 #include <composia/ElementAccessibility.hpp>
 #include <composia/TextBox.hpp>
 #include <composia/Log.hpp>
+#include <cmath>
 #include <vector>
 #include "support/TestSupport.hpp"
 #include <UIAutomation.h>
@@ -350,6 +351,20 @@ int composition_input(const testing::Options& options) {
     return 0;
 }
 
+std::optional<UiaRect> selection_rectangle(ITextProvider& pattern) {
+    using Array = wil::unique_any<SAFEARRAY*, decltype(&SafeArrayDestroy), SafeArrayDestroy>;
+    Array selection, rectangles;
+    THROW_IF_FAILED(pattern.GetSelection(selection.put()));
+    LONG index{};
+    wil::com_ptr<IUnknown> range;
+    THROW_IF_FAILED(SafeArrayGetElement(selection.get(), &index, range.put()));
+    THROW_IF_FAILED(range.query<ITextRangeProvider>()->GetBoundingRectangles(rectangles.put()));
+    if (!rectangles || !rectangles.get()->rgsabound[0].cElements) { return {}; }
+    require(rectangles.get()->rgsabound[0].cElements == 4, "Expected one visible selection rectangle");
+    const auto* p = static_cast<const double*>(rectangles.get()->pvData);
+    return UiaRect{p[0], p[1], p[2], p[3]};
+}
+
 int rendering(const testing::Options& options) {
     Application app{options.warp};
     {
@@ -474,6 +489,18 @@ int rendering(const testing::Options& options) {
         edit->set_text(L"\u05d0 1,23 \u05d1");
         edit->select(4, 6);
         require(edit->selection_rectangles().size() == 1, "Selection lost the digits in a right-to-left run");
+        constexpr layout::Point offset{24, 12};
+        edit->set_offset(offset);
+        flush(window);
+        window.focus();
+        require(window.focus_element(*edit), "The mixed-script editor could not take focus");
+        SendMessageW(window.hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
+        auto peer = automation_peer(*edit);
+        require(!!peer, "Missing mixed-script editor peer");
+        auto pattern = peer.query<ITextProvider>();
+        const auto scale = window.scale();
+        POINT origin{std::lround(offset.x * scale), std::lround(offset.y * scale)};
+        THROW_IF_WIN32_BOOL_FALSE(ClientToScreen(window.hwnd(), &origin));
         if (multiline) {
             edit->set_text(L"אבג דהו זחט יכל מנס כלמ אבג דהו זחט יכל מנס כלמ");
             flush(window);
@@ -483,6 +510,36 @@ int rendering(const testing::Options& options) {
             const auto space = edit->selection_rectangles();
             require(space.size() == 1 && space.front().x < edit->options().padding,
                     "Selection lost the space beyond the left inset at a right-to-left wrap");
+            const auto rect = selection_rectangle(*pattern);
+            require(rect && rect->left >= origin.x && rect->left < origin.x + edit->options().padding * scale &&
+                rect->width > 0, "UIA clipped the wrapped space to the text inset");
+        } else {
+            edit->set_text(L"A\u200e\u200fB");
+            edit->select(1, 3);
+            require(!selection_rectangle(*pattern), "UIA gave directional marks a highlight");
+
+            // Alternate Latin and Hebrew past the initial run buffer, then select a clipped Latin suffix.
+            std::wstring line;
+            for (int i = 0; i < 40; ++i) { line += L"a\u05d0"; }
+            line += L" WWWWWWWW";
+            edit->set_text(line);
+            const auto first = static_cast<LONG>(line.size()) - 8;
+            edit->select(first, -1);
+            flush(window);
+            const auto position = [&](LONG index) {
+                POINTL p{};
+                edit->send(EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&p), index);
+                return p;
+            };
+            const auto start = position(first);
+            const auto width = edit->viewport_bounds(true).width;
+            require(position(0).x < 0 && start.x > 0 && start.x < width && position(first + 8).x > width,
+                "Expected a clipped, scrolled selection");
+            const auto rect = selection_rectangle(*pattern);
+            require(rect && std::abs(rect->left - origin.x - start.x * scale) < 1 &&
+                std::abs(rect->top - origin.y - start.y * scale) < 1 && rect->height > 0 &&
+                std::abs(rect->left + rect->width - origin.x - width * scale) < 1,
+                "UIA selection missed the scrolled text or extended past the viewport");
         }
     }
     app.close();
