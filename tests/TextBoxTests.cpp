@@ -3,6 +3,7 @@
 #include <composia/ElementAccessibility.hpp>
 #include <composia/TextBox.hpp>
 #include <composia/Log.hpp>
+#include <composia/Lifetime.hpp>
 #include <cmath>
 #include <vector>
 #include "support/TestSupport.hpp"
@@ -298,6 +299,16 @@ std::wstring range_text(ITextRangeProvider& range, int limit = -1) {
     return {text.get(), SysStringLen(text.get())};
 }
 
+struct PreeditListener : winrt::implements<PreeditListener, IUIAutomationPropertyChangedEventHandler> {
+    wil::unique_event heard;
+    PreeditListener() { heard.create(); }
+    HRESULT STDMETHODCALLTYPE HandlePropertyChangedEvent(IUIAutomationElement*, PROPERTYID id, VARIANT value) noexcept override {
+        if (id == UIA_ValueValuePropertyId && value.vt == VT_BSTR && value.bstrVal &&
+            std::wstring_view(value.bstrVal) == L"にほん") { heard.SetEvent(); }
+        return S_OK;
+    }
+};
+
 int composition_input(const testing::Options& options) {
     Application app{options.warp};
     {
@@ -305,6 +316,11 @@ int composition_input(const testing::Options& options) {
         auto first = std::make_shared<TextBox>(TextBox::Options{.name = L"Subject"}, L"Draft");
         auto box = std::make_shared<TextBox>(TextBox::Options{.name = L"Composition"});
         require(!(box->send(EM_GETEDITSTYLE) & SES_USECTF), "An unattached editor started text services");
+        // Register before the automation peer, so its outer blur callback runs after refocus.
+        bool restore{};
+        auto refocus = box->on_focus([&](bool active) {
+            if (!active && std::exchange(restore, false)) { box->request_focus(); }
+        });
         root->add(first);
         root->add(box);
         ElementWindow window{app, L"Composition input", 200, 110, root};
@@ -334,7 +350,42 @@ int composition_input(const testing::Options& options) {
             THROW_IF_FAILED(context->RequestEditSession(id, session.get(), TF_ES_SYNC | TF_ES_READWRITE, &result));
             THROW_IF_FAILED(result);
         };
-        edit();
+        // Start the composition without an intervening UIA query, which could reattach a lost TSF listener.
+        const auto hwnd = window.hwnd();
+        const auto thread = GetCurrentThreadId();
+        std::exception_ptr inputError, clientError;
+        Lifetime pending;
+        auto type = pending.guard([&] {
+            try {
+                restore = true;
+                window.focus_element(*first);
+                require(!restore && box->focused(), "Editor was not refocused during blur");
+                edit();
+            } catch (...) { inputError = std::current_exception(); }
+        });
+        std::jthread client([&] {
+            try {
+                winrt::init_apartment(winrt::apartment_type::multi_threaded);
+                const auto uninit = wil::scope_exit([] { winrt::uninit_apartment(); });
+                wil::com_ptr<IUIAutomation> uia;
+                THROW_IF_FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(uia.put())));
+                wil::com_ptr<IUIAutomationElement> pane;
+                THROW_IF_FAILED(uia->ElementFromHandle(hwnd, pane.put()));
+                auto listener = winrt::make_self<PreeditListener>();
+                PROPERTYID property = UIA_ValueValuePropertyId;
+                THROW_IF_FAILED(uia->AddPropertyChangedEventHandlerNativeArray(
+                    pane.get(), TreeScope_Subtree, nullptr, listener.get(), &property, 1));
+                auto unsubscribe = wil::scope_exit([&] { uia->RemoveAllEventHandlers(); });
+                require(app.post(type), "Could not schedule composition");
+                require(WaitForSingleObject(listener->heard.get(), 5000) == WAIT_OBJECT_0,
+                        "Refocused editor lost the first preedit event");
+            } catch (...) { clientError = std::current_exception(); }
+            PostThreadMessageW(thread, WM_QUIT, 0, 0);
+        });
+        app.run();
+        client.join();
+        if (inputError) { std::rethrow_exception(inputError); }
+        if (clientError) { std::rethrow_exception(clientError); }
         require(box->text() == L"にほん", "TSF preedit did not appear in the editor");
         wil::com_ptr<ITextRangeProvider> span;
         THROW_IF_FAILED(peer->GetActiveComposition(span.put()));
