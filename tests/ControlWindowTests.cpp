@@ -570,6 +570,15 @@ int context_menu(const testing::Options& options) {
         ClientToScreen(window.hwnd(), &at);
         require(IsWindowVisible(popup->hwnd()) && placed.left == at.x && placed.top == at.y, "The menu was not at its point");
         require(!menu.list().current(), "A pointer request made a row current");
+        const auto checkBackground = [&](std::optional<ui::StyleTokens> tokens) {
+            menu.set_tokens(tokens);
+            flush(*popup);
+            const auto pixel = testing::surface_pixel(app, popup->composition_target().surface(), 5, 5);
+            require(testing::matches(pixel, tokens.value_or(ui::StyleTokens{}).background),
+                "An open menu kept its previous background");
+        };
+        checkBackground(ui::StyleTokens{.background = 0x182430});
+        checkBackground(std::nullopt);
         require(menu.list().accessibility()->controlType == UIA_MenuControlTypeId, "The menu's list was not a Menu");
         SendMessageW(popup->hwnd(), WM_KEYDOWN, VK_DOWN, 0);
         require(menu.list().current() == 1, "Down did not pass the disabled command");

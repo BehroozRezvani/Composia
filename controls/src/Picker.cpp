@@ -12,6 +12,11 @@ bool light(std::uint32_t rgb) {
     return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5 * 255;
 }
 
+void style_popup(PopupWindow& window, const StyleTokens& palette) {
+    window.set_background(palette.background);
+    window.set_dark(!light(palette.background));
+}
+
 // A row lookup can dispatch more keyboard input before the outer preview finishes.
 auto preview_selection(bool& active) {
     const bool previous = std::exchange(active, true);
@@ -178,7 +183,9 @@ void ContextMenu::release() noexcept {
 }
 void ContextMenu::set_tokens(std::optional<StyleTokens> tokens) {
     tokens_ = std::move(tokens);
-    if (scope_) { scope_->set_tokens(tokens_.value_or(StyleTokens{})); }
+    const auto palette = tokens_.value_or(StyleTokens{});
+    if (scope_) { scope_->set_tokens(palette); }
+    if (is_open()) { style_popup(*window_, palette); }
 }
 bool ContextMenu::show(ElementWindow& owner, layout::Point viewport) { return show_at(owner, viewport, false); }
 bool ContextMenu::show(ElementWindow& owner, const Element& source, const ContextMenuEvent& request) {
@@ -202,8 +209,7 @@ bool ContextMenu::show_at(ElementWindow& owner, layout::Point viewport, bool key
         });
     }
     scope_->set_tokens(palette);
-    window_->set_background(palette.background);
-    window_->set_dark(!light(palette.background));
+    style_popup(*window_, palette);
     const float height = static_cast<float>(std::min(double(maxHeight_), list_->top(list_->items().count)));
     list_->set_layout({ElementLayout::Kind::scroll, layout::Axis::vertical, 0, 1, height});
     list_->set_preferred_size({width_, height});
@@ -292,8 +298,7 @@ bool Picker::open_window(ElementWindow& owner) {
         });
     }
     scope_->set_tokens(palette);
-    window_->set_background(palette.background);
-    window_->set_dark(!light(palette.background));
+    style_popup(*window_, palette);
     if (auto* parent = list_->parent()) { parent->remove(*list_); }
     const float height = static_cast<float>(std::min(double(maxHeight_), list_->top(list_->items().count)));
     const auto offset = list_->scroll_offset();
