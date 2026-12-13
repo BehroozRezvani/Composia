@@ -114,6 +114,8 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
     float height = 24;
     controls::Items items{1000, [](std::size_t i) { return L"Track " + std::to_wstring(i); }};
     items.height = [&](std::size_t i) { return i == 500 ? height : 24.f; };
+    auto command = std::make_shared<controls::Command>([] {});
+    items.command = [&](std::size_t i) { return i == 500 ? command : nullptr; };
     auto list = std::make_shared<controls::List>(L"Library", items, 24, 120, controls::ListRole::list, mode);
     auto& tree = window.elements();
     tree.root().add(list);
@@ -150,14 +152,37 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
             require(property.vt == VT_BOOL && property.boolVal == VARIANT_TRUE, "Missing selected row state");
         }
     };
+    const auto can_invoke = [&] {
+        wil::com_ptr<IUnknown> invoke;
+        THROW_IF_FAILED(row->GetPatternProvider(UIA_InvokePatternId, invoke.put()));
+        return !!invoke;
+    };
     check_metadata();
     wil::com_ptr<IRawElementProviderFragment> sibling;
     if (mode == controls::ListSelection::multiple) {
-        wil::unique_variant available;
-        THROW_IF_FAILED(row->GetPropertyValue(UIA_IsVirtualizedItemPatternAvailablePropertyId, available.addressof()));
+        for (auto property : {UIA_IsVirtualizedItemPatternAvailablePropertyId, UIA_IsSelectionItemPatternAvailablePropertyId,
+                              UIA_IsContentElementPropertyId, UIA_IsControlElementPropertyId}) {
+            wil::unique_variant value;
+            THROW_IF_FAILED(row->GetPropertyValue(property, value.addressof()));
+            require(value.vt == VT_BOOL && value.boolVal == VARIANT_TRUE, "Missing virtual selection metadata");
+        }
+        for (bool disableList : {false, true}) {
+            list->set_enabled(!disableList);
+            command->enabled.set(disableList);
+            wil::unique_variant enabled;
+            THROW_IF_FAILED(row->GetPropertyValue(UIA_IsEnabledPropertyId, enabled.addressof()));
+            require(enabled.vt == VT_BOOL && enabled.boolVal == VARIANT_FALSE &&
+                item->RemoveFromSelection() == static_cast<HRESULT>(UIA_E_ELEMENTNOTENABLED) && list->selected() == 500,
+                "A disabled virtual item allowed selection changes");
+        }
+        list->set_enabled(true);
+        auto state = *list->accessibility();
+        state.selection->required = true;
+        list->set_accessibility(std::move(state));
+        require(item->RemoveFromSelection() == static_cast<HRESULT>(UIA_E_INVALIDOPERATION) && list->selected() == 500,
+            "A virtual selection removed the last required row");
         THROW_IF_FAILED(fragment->Navigate(NavigateDirection_PreviousSibling, sibling.put()));
-        require(available.vt == VT_BOOL && available.boolVal == VARIANT_TRUE && !sibling,
-            "An unrealized selection did not identify itself as virtual");
+        require(!sibling && !can_invoke(), "An unrealized row exposed a sibling or Invoke");
     }
 
     height = 36;
@@ -171,7 +196,7 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
         "Retained provider lost the resized row during realization");
     check_metadata();
     THROW_IF_FAILED(fragment->Navigate(NavigateDirection_PreviousSibling, sibling.put()));
-    require(!!sibling, "The realized row did not expose its previous sibling");
+    require(sibling && can_invoke(), "The realized row did not expose its previous sibling and Invoke");
     wil::unique_variant previousName;
     THROW_IF_FAILED(sibling.query<IRawElementProviderSimple>()->GetPropertyValue(UIA_NamePropertyId, previousName.addressof()));
     require(previousName.vt == VT_BSTR && previousName.bstrVal && std::wstring_view{previousName.bstrVal} == L"Track 499",
@@ -184,6 +209,19 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
     const auto replacement = selected();
     require(runtime_id(replacement) != id && item->RemoveFromSelection() == gone &&
         list->selected() == 500, "An old provider acted on a replacement at the same index");
+    if (mode == controls::ListSelection::multiple) {
+        wil::com_ptr<IRawElementProviderFragmentRoot> root;
+        wil::unique_any<SAFEARRAY*, decltype(&SafeArrayDestroy), SafeArrayDestroy> identity;
+        wil::com_ptr<IUnknown> pattern;
+        wil::unique_variant value;
+        require(row->GetPropertyValue(UIA_NamePropertyId, value.addressof()) == gone &&
+            row->GetPatternProvider(UIA_SelectionItemPatternId, pattern.put()) == gone &&
+            fragment->GetRuntimeId(identity.put()) == gone && fragment->get_FragmentRoot(root.put()) == gone &&
+            fragment->get_BoundingRectangle(&bounds) == gone &&
+            fragment->Navigate(NavigateDirection_Parent, sibling.put()) == gone &&
+            fragment->SetFocus() == gone && item->get_SelectionContainer(owner.put()) == gone,
+            "A stale virtual item exposed its replacement");
+    }
     // Scroll the replacement away. The geometry request itself runs layout and detaches it.
     list->set_scroll_offset(0);
     list->select(0);
@@ -202,6 +240,10 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
             return std::shared_ptr<controls::Command>{};
         };
         list->replace_items(resetting, 500, 0);
+        wil::unique_variant value;
+        require(selected()->GetPropertyValue(UIA_IsEnabledPropertyId, value.addressof()) == gone && value.vt == VT_EMPTY,
+            "A command lookup exposed the replacement row through a property query");
+        list->replace_items(resetting, 500, 0);
         auto old = selected().query<ISelectionItemProvider>();
         require(old->Select() == gone && list->items().count == 1 && !list->selected() && !list->current(),
             "A command lookup allowed a virtual selection to act on a replacement list");
@@ -209,8 +251,9 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
     list->replace_items(items, 500, 0);
     const auto detached = selected().query<ISelectionItemProvider>();
     tree.root().remove(*list);
-    list.reset();
     BOOL on{};
+    require(detached->get_IsSelected(&on) == gone, "A selection provider survived detachment");
+    list.reset();
     require(detached->get_IsSelected(&on) == gone, "A selection provider survived its list");
 }
 
