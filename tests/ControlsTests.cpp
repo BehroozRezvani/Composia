@@ -851,12 +851,51 @@ void removal_reentry() {
     require(!detached, "Row destruction failed to release its list");
 }
 
+void additive_ranges() {
+    auto disabled = std::make_shared<ui::Command>([] {});
+    disabled->enabled.set(false);
+    ui::Items rows{10, [](std::size_t i) { return std::to_wstring(i); }};
+    rows.selectable = [](std::size_t i) { return i != 3; };
+    rows.separator = [](std::size_t i) { return i == 4; };
+    rows.command = [&](std::size_t i) { return i == 5 ? disabled : nullptr; };
+    auto list = std::make_shared<ui::List>(L"Rows", ui::Items{}, 20, 120, ui::ListRole::list, ui::ListSelection::multiple);
+    list->replace_items(rows, {0, 1, 6, 9}, 8, 1);
+    list->animate_rows({6, 8}, false, std::chrono::milliseconds{0}, {});
+    require(list->navigate({VK_SPACE, true, true, true}) &&
+        std::ranges::equal(list->selected_rows(), std::array{0u, 1u, 2u, 6u, 8u, 9u}) &&
+        list->current() == 8 && list->selection_anchor() == 1,
+        "Ctrl+Shift lost an existing selection or added an unavailable row");
+    require(list->navigate({VK_SPACE, true, true}) &&
+        std::ranges::equal(list->selected_rows(), std::array{1u, 2u, 8u}),
+        "Shift retained rows outside the range or selected a closing row");
+
+    for (bool command : {false, true}) {
+        bool replaced{};
+        const auto read = [&](std::size_t i, bool commandLookup) {
+            require(!replaced, "A range query continued reading the old model");
+            if (i == 2 && commandLookup == command) {
+                replaced = true;
+                list->replace_items(ui::Items::strings({L"W", L"X", L"Y", L"Z"}), 0);
+            }
+        };
+        auto source = ui::Items::strings({L"A", L"B", L"C", L"D"});
+        source.command = [&](std::size_t i) { read(i, true); return std::shared_ptr<ui::Command>{}; };
+        source.selectable = [&](std::size_t i) { read(i, false); return true; };
+        list->replace_items(std::move(source), 1);
+        auto watch = list->on_selection([](ui::List::Index) { require(false, "A discarded range raised selection"); });
+        list->navigate({VK_END, true, true, true});
+        require(replaced && list->selected() == 0 && list->selected_rows().size() == 1 &&
+            list->current() == 0 && list->selection_anchor() == 0, "A range replaced the new model's selection");
+    }
+}
+
 int multiselect(const testing::Options&) {
     refresh_reentry();
     required_selection(ui::ListSelection::single);
     required_selection(ui::ListSelection::multiple);
     removal_reentry();
     selection_reentry();
+    additive_ranges();
     selection_inputs(ui::ListSelection::single);
     selection_inputs(ui::ListSelection::multiple);
     unsigned labels{};
