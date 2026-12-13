@@ -140,37 +140,38 @@ struct TextBox::Host::Peer::Range : winrt::implements<Range, ITextRangeProvider2
     HRESULT STDMETHODCALLTYPE Move(TextUnit kind, int by, int* out) noexcept override try {
         if (!out) { return E_POINTER; }
         *out = 0;
-        auto a = pos(startEdge), b = pos(endEdge);
+        const auto a = pos(startEdge), b = pos(endEdge);
         if (!by) { return S_OK; }
         LONG moved{};
         auto u = unit(kind);
         auto r = peer->at(a, a);
-        if (a != b && u == tomCharFormat) {
+        if (a != b && u != tomCharacter) {
             THROW_IF_FAILED(r->StartOf(u, tomMove, &moved));
-            a = position(*r, startEdge);
         }
-        if (!advance(*r, &ITextRange::Move, u, a, by, moved)) {
-            // Native Format movement past a boundary leaves the normalized start.
-            if (a != b) { text = peer->at(a, a); }
-            return S_FALSE;
-        }
+        // A partial format move still leaves the duplicate at the last boundary reached.
+        advance(*r, &ITextRange::Move, u, a, by, moved);
         if (u == tomCharacter) { moved = character_count(by, moved); }
+        if (!moved) { return S_OK; }
         if (a != b) {
-            const bool atEnd =
-                (u == tomCharacter || u == tomCharFormat) && by > 0 && position(*r, startEdge) == peer->length();
-            if (atEnd) { --moved; }
+            // The insertion point after the final unit cannot start a nonempty range.
+            // Back up into that unit, or leave the original range intact if no step fits.
+            LONG n{};
+            if (moved > 0 && position(*r, startEdge) >= peer->length()) {
+                if (--moved == 0) { return S_OK; }
+                THROW_IF_FAILED(r->Move(tomCharacter, -1, &n));
+            }
             if (u == tomCharacter) {
                 // Keep a span on the last visible character. Moving its end follows
                 // Rich Edit's caret stops across joined emoji, which Expand can split.
-                LONG n{};
-                if (atEnd) { THROW_IF_FAILED(r->Move(tomCharacter, -1, &n)); }
                 THROW_IF_FAILED(r->MoveEnd(tomCharacter, 1, &n));
             } else {
                 THROW_IF_FAILED(r->Expand(u, nullptr));
             }
         }
         shorten(*r);
-        *out = (a == position(*r, startEdge) && b == position(*r, endEdge)) ? 0 : moved;
+        const auto start = position(*r, startEdge), end = position(*r, endEdge);
+        if ((a != b && start == end) || (a == start && b == end)) { return S_OK; }
+        *out = moved;
         text = std::move(r);
         return S_OK;
     } CATCH_RETURN()

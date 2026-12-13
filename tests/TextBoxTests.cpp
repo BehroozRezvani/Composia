@@ -714,6 +714,29 @@ void check_reading_view(ElementWindow& window, Element& root) {
             "A single-selection editor accepted a second selection");
     THROW_IF_FAILED(range->ScrollIntoView(FALSE));
 
+    // Only the second word is reachable, even when the request runs past the document.
+    THROW_IF_FAILED(doc->Move(TextUnit_Word, 10, &moved));
+    require(moved == 1 && range_text(*doc) == L"only", "A partial move skipped the final word");
+    THROW_IF_FAILED(doc->Move(TextUnit_Word, 1, &moved));
+    require(!moved && range_text(*doc) == L"only", "A move past the last word collapsed it");
+    THROW_IF_FAILED(doc->Move(TextUnit_Word, -10, &moved));
+    require(moved == -1 && range_text(*doc) == L"Read ", "A partial move missed the first word");
+
+    field->set_text(L"Hello");
+    THROW_IF_FAILED(text->get_DocumentRange(doc.put()));
+    for (auto unit : {TextUnit_Word, TextUnit_Format, TextUnit_Line, TextUnit_Paragraph}) {
+        for (int count : {1, 2, -1}) {
+            THROW_IF_FAILED(doc->Move(unit, count, &moved));
+            require(!moved && range_text(*doc) == L"Hello", "A failed move changed the original range");
+        }
+    }
+    THROW_IF_FAILED(doc->Clone(range.put()));
+    THROW_IF_FAILED(range->MoveEndpointByRange(end, doc.get(), start));
+    THROW_IF_FAILED(range->Move(TextUnit_Word, 1, &moved));
+    int distance{};
+    THROW_IF_FAILED(range->CompareEndpoints(start, doc.get(), end, &distance));
+    require(moved == 1 && !distance && range_text(*range).empty(), "The caret missed the document end");
+
     const auto span = [&](LONG index) {
         wil::com_ptr<IUnknown> item;
         THROW_IF_FAILED(SafeArrayGetElement(visible.get(), &index, item.put()));
