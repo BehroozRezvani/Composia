@@ -630,6 +630,14 @@ void check_reading_view(ElementWindow& window, Element& root) {
     BOOL readOnly{};
     THROW_IF_FAILED(value->get_IsReadOnly(&readOnly));
     require(readOnly && FAILED(value->SetValue(L"changed")), "The preview allowed editing");
+    auto property = [&](PROPERTYID id) {
+        wil::unique_variant result;
+        THROW_IF_FAILED(peer->GetPropertyValue(id, result.addressof()));
+        require(result.vt == VT_BOOL, "Missing editor state property");
+        return result.boolVal == VARIANT_TRUE;
+    };
+    require(property(UIA_ValueIsReadOnlyPropertyId) && !property(UIA_IsOffscreenPropertyId),
+            "Visible preview properties disagree with its patterns");
     auto fragment = peer.query<IRawElementProviderFragment>();
     THROW_IF_FAILED(fragment->SetFocus());
     UiaRect bounds{};
@@ -671,10 +679,15 @@ void check_reading_view(ElementWindow& window, Element& root) {
     require(!match, "Search escaped its range");
     THROW_IF_FAILED(doc->FindText(only.get(), FALSE, FALSE, match.put()));
     require(match && range_text(*match) == L"only", "Search missed the final word");
+    THROW_IF_FAILED(range->MoveEndpointByUnit(end, TextUnit_Character, 100, &moved));
+    require(moved == 5 && range_text(*range) == field->text(), "Movement counted the final paragraph mark");
+    require(FAILED(range->AddToSelection()) && FAILED(range->RemoveFromSelection()),
+            "A single-selection editor accepted a second selection");
+    THROW_IF_FAILED(range->ScrollIntoView(FALSE));
     field->set_offset({800, 0});
     flush(window);
     THROW_IF_FAILED(text->GetVisibleRanges(visible.put()));
-    require(visible && !visible.get()->rgsabound->cElements, "An offscreen field reported visible text");
+    require(property(UIA_IsOffscreenPropertyId) && visible && !visible.get()->rgsabound->cElements, "An offscreen field reported visible text");
     root.remove(*field);
 }
 
@@ -772,6 +785,16 @@ int automation_ranges(const testing::Options& options) {
 
         field->set_text(L"abc אבג xyz אבג");
         THROW_IF_FAILED(text->get_DocumentRange(doc.put()));
+        // A uniform attribute can extend across several script runs.
+        wil::unique_variant readOnly;
+        THROW_IF_FAILED(doc->GetAttributeValue(UIA_IsReadOnlyAttributeId, readOnly.addressof()));
+        require(readOnly.vt == VT_BOOL && readOnly.boolVal == VARIANT_FALSE, "Writable text reported as read-only");
+        wil::unique_variant weight;
+        THROW_IF_FAILED(doc->GetAttributeValue(UIA_FontWeightAttributeId, weight.addressof()));
+        for (bool back : {false, true}) {
+            THROW_IF_FAILED(doc->FindAttribute(UIA_FontWeightAttributeId, weight, back, copy.put()));
+            require(copy && range_text(*copy) == field->text(), "An attribute search stopped at a script boundary");
+        }
         wil::unique_variant flow;
         THROW_IF_FAILED(doc->GetAttributeValue(UIA_TextFlowDirectionsAttributeId, flow.addressof()));
         wil::com_ptr<IUnknown> mixed;
