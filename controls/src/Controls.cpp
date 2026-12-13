@@ -212,6 +212,7 @@ ScrollView::ScrollView(std::wstring name, layout::Axis axis, float viewportLengt
     observe_layout();
 }
 void ScrollView::on_layout_updated() {
+    if (dragging_ && !thumb()) { release_pointer(); }
     const auto box = bounds();
     const ScrollPosition now{scroll_offset(), scroll_limit(), axis_ == layout::Axis::vertical ? box.height : box.width};
     if (now == last_) { return; }

@@ -127,9 +127,20 @@ int scrollbar(const testing::Options&) {
     view->set_scrollbar(false);
     require(tree.hit_test({90, 50}) == content.get(), "A hidden scrollbar claimed the pointer");
     view->set_scrollbar(true);
+    view->set_scroll_offset(0);
+    tree.update_layout();
+    tree.pointer({Kind::down, {90, 10}, Mouse::left});
+    content->set_cursor(Cursor::text);
     content->set_preferred_size({96, 80});
     tree.update_layout();
     require(view->scroll_limit() == 0 && tree.hit_test({90, 50}) == content.get(), "Content that fits showed a scrollbar");
+
+    require(tree.cursor_at({40, 50}) == Cursor::text, "A vanished scrollbar kept the pointer");
+    tree.pointer({Kind::up, {90, 10}, Mouse::left});
+    content->set_preferred_size({96, 400});
+    tree.update_layout();
+    tree.pointer({Kind::move, {90, 90}});
+    require(view->scroll_offset() == 0, "The scrollbar resumed dragging after button release");
 
     content->set_focusable(true);
     require(tree.focus(content.get()), "Could not focus the scroll content");
