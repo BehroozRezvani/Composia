@@ -639,6 +639,14 @@ int popup(const testing::Options&) {
     dropdown->set_selected(0);
     tree.key({VK_F4, true}); tree.text_input(L"su");
     require(dropdown->popup().selected() == 2 && dropdown->selected() == 0, "Typing committed a preview");
+    for (auto key : {VK_SPACE, VK_RETURN}) {
+        for (bool alt : {false, true}) {
+            require(!tree.key({unsigned(key), true, false, !alt, alt}) && dropdown->expanded() &&
+                dropdown->popup().selected() == 2 && dropdown->selected() == 0, "A modified key committed a preview");
+        }
+        require(tree.key({unsigned(key), true, false, false, false, 1L << 30}) &&
+            tree.key({unsigned(key), false}) && dropdown->expanded(), "A repeat or release committed a preview");
+    }
     tree.key({VK_ESCAPE, true}); tree.text_input(L"s");
     require(dropdown->selected() == 2, "A cancelled search changed the next dropdown search");
     dropdown->set_selected(0);

@@ -420,6 +420,7 @@ bool Picker::on_key(const KeyEvent& e) {
     if (expanded()) {
         if (e.down && (e.key == VK_ESCAPE || e.key == VK_TAB)) { close(); return e.key == VK_ESCAPE; }
         if (e.key == VK_RETURN || e.key == VK_SPACE) {
+            if (e.control || e.alt) { return false; }
             if (e.down && !(e.keyData & (1L << 30))) { list_->activate_selected(); }
             return true;
         }
