@@ -573,7 +573,16 @@ int popup(const testing::Options&) {
     require(!dropdown->expanded() && menu->open(), "Moving focus left two popups open");
     tree.key({VK_RETURN, true});
     require(actions == 1 && !menu->expanded() && menu->selected() == 1, "Menu command or disabled entry");
-    dropdown->open();
+    dropdown->set_offset({0, 100});
+    require(dropdown->open() && dropdown->popup().viewport_bounds().y == 40, "Dropdown did not fit above its trigger");
+    require(tree.key({VK_UP, true}) && dropdown->popup().selected() == 1 && dropdown->selected() == 2,
+        "Moving up did not preview Mono while keeping Surround");
+    dropdown->set_offset({});
+    tree.set_viewport({180, 32});
+    tree.update_layout();
+    require(!dropdown->expanded() && dropdown->selected_text() == L"Surround", "A popup without room stayed open or committed a preview");
+    tree.set_viewport({180, 160});
+    require(dropdown->open(), "Dropdown did not reopen after the viewport grew");
     content->remove(*dropdown);
     tree.update_layout();
     require(host->children().size() == 1 && !dropdown->expanded(), "Detached trigger left a popup");
