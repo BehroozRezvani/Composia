@@ -22,8 +22,10 @@ public:
     std::function<void()> action;
     std::function<void()> timer;
     std::function<void()> paint;
+    std::function<void()> recreated;
 
 private:
+    void on_graphics_recreated() override { if (recreated) { recreated(); } }
     void on_paint() override { if (paint) { paint(); } }
     std::optional<LRESULT> on_message(UINT message, WPARAM, LPARAM) override {
         if (message == actionMessage && action) { action(); return 0; }
@@ -98,6 +100,18 @@ int secondary_error(const testing::Options&) {
     Application app{true};
     TestWindow primary{app};
     TestWindow secondary{app};
+    TestWindow closing{app}, sibling{app};
+    unsigned notified{}, stale{};
+    primary.recreated = [] { throw std::runtime_error("graphics callback error"); };
+    secondary.recreated = [&] { ++notified; throw std::logic_error("later failure"); };
+    closing.recreated = [&] {
+        THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(sibling.hwnd()));
+        THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(closing.hwnd()));
+    };
+    sibling.recreated = [&] { ++stale; };
+    require(testing::throws<std::runtime_error>([&] { app.graphics().recreate(); }) &&
+            !closing.hwnd() && !sibling.hwnd() && notified == 1 && !stale, "Recovery lost the first error or notified the wrong windows");
+
     secondary.action = [] { throw std::runtime_error("secondary callback error"); };
     THROW_IF_WIN32_BOOL_FALSE(PostMessageW(secondary.hwnd(), actionMessage, 0, 0));
     bool propagated = false;
