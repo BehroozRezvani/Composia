@@ -157,17 +157,23 @@ void TextBox::draw_text(ScopedSurfaceDraw& draw) {
     host_->sync();
     const auto r = host_->client();
     const RECTL box{r.left, r.top, r.right, r.bottom};
-    const auto origin = viewport_bounds();
+    auto* dc = draw.context().get();
+    D2D1_MATRIX_3X2_F transform{};
+    dc->GetTransform(&transform);
+    // The atlas offset marks the update's top left in pixels. The current translation
+    // includes the element's position and, for a snapshot, the viewport crop.
+    float dpiX{}, dpiY{};
+    dc->GetDpi(&dpiX, &dpiY);
+    const auto offset = draw.update_offset();
+    const float left = float(offset.x) * (96.f / dpiX) - transform._31;
+    const float top = float(offset.y) * (96.f / dpiY) - transform._32;
     const auto& damage = draw.update_bounds();
     // Rich Edit accepts integer local coordinates. Round out so antialiased edge pixels are included.
-    RECT update{LONG(std::floor(std::clamp(damage.left - origin.x, 0.f, float(r.right)))),
-                LONG(std::floor(std::clamp(damage.top - origin.y, 0.f, float(r.bottom)))),
-                LONG(std::ceil(std::clamp(damage.right - origin.x, 0.f, float(r.right)))),
-                LONG(std::ceil(std::clamp(damage.bottom - origin.y, 0.f, float(r.bottom))))};
+    RECT update{LONG(std::floor(std::clamp(left, 0.f, float(r.right)))),
+                LONG(std::floor(std::clamp(top, 0.f, float(r.bottom)))),
+                LONG(std::ceil(std::clamp(left + (damage.right - damage.left), 0.f, float(r.right)))),
+                LONG(std::ceil(std::clamp(top + (damage.bottom - damage.top), 0.f, float(r.bottom))))};
     if (IsRectEmpty(&update)) { return; }
-    D2D1_MATRIX_3X2_F transform{};
-    auto* dc = draw.context().get();
-    dc->GetTransform(&transform);
     const auto restore = wil::scope_exit([&] { dc->SetTransform(transform); });
     THROW_IF_FAILED(host_->engine->TxDrawD2D(dc, &box, &update, host_->inPlace ? TXTVIEW_ACTIVE : TXTVIEW_INACTIVE));
 }

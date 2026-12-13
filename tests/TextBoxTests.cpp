@@ -479,17 +479,27 @@ int rendering(const testing::Options& options) {
                                           LONG(y * window.scale()));
         };
         require(pixel(18, 20).a == 0 && testing::matches(pixel(26, 14), 0x14283c), "Editor clip or translation failed");
-        std::optional<POINT> ink;
-        for (int y = 20; y < 48 && !ink; y += 2) {
-            for (int x = 32; x < 110 && !ink; x += 2) {
-                if (pixel(x, y).r > 170) { ink = POINT{x, y}; }
+        const auto find_ink = [&](const auto& surface, int left, int top) -> std::optional<POINT> {
+            for (int y = top + 8; y < top + 36; y += 2) {
+                for (int x = left + 8; x < left + 86; x += 2) {
+                    if (testing::surface_pixel(app, surface, LONG(x * window.scale()), LONG(y * window.scale())).r > 170) {
+                        return POINT{x, y};
+                    }
+                }
             }
-        }
+            return {};
+        };
+        const auto ink = find_ink(window.composition_target().surface(), 24, 12);
         require(ink.has_value(), "Rich Edit glyphs missing from the composition surface");
         flush(window);
         window.invalidate({float(ink->x), float(ink->y), 2, 2});
         flush(window);
         require(pixel(ink->x, ink->y).r > 170, "Partial repaint erased the glyph under the dirty rectangle");
+        edit->set_offset({24, 64});
+        const auto snapshot = window.snapshot({24, 64, 120, 40}).Brush().as<composition::CompositionSurfaceBrush>().Surface();
+        require(find_ink(snapshot, 0, 0).has_value(), "A translated snapshot lost the editor text");
+        edit->set_offset({24, 12});
+        flush(window);
         window.focus();
         edit->select(0, -1);
         flush(window);
