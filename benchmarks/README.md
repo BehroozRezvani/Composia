@@ -103,10 +103,11 @@ To measure repeated input in one focused window, run the typing workload.
 python benchmarks/run.py out/build/release/benchmarks out/typing.csv --lifecycle 4096 --interval 1 --typing
 ```
 
-The benchmark requests selection geometry once to exercise the native text
-provider, then checks the complete text during each timed paint. It clears the
-text and undo history after every 64 characters, before timing the next edit.
-The first column counts edits. No device loss is simulated.
+The benchmark holds a UI Automation TextPattern for the lifetime of the editor
+and checks the complete text during each timed paint. After every 64 characters
+it reads the document through that pattern outside the timing interval. It
+then clears the text and undo history before the next edit. The first column
+counts edits. No device loss is simulated.
 
 While the editor is live, `heap_allocated` and `heap_committed` report bytes
 in use and bytes committed on the default process heap. These exclude other

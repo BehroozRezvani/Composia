@@ -1,4 +1,5 @@
 #include <composia/ElementWindow.hpp>
+#include <composia/ElementAccessibility.hpp>
 #include <composia/TextBox.hpp>
 #include <psapi.h>
 #include <chrono>
@@ -45,6 +46,7 @@ struct Editor {
             painted = box.text() == expected;
         });
     ElementWindow window;
+    wil::com_ptr<ITextProvider> reader;
 
     explicit Editor(Application& app) : window(app, L"Lifecycle", 320, 100, field) {
         window.show(SW_SHOWNOACTIVATE);
@@ -52,12 +54,14 @@ struct Editor {
         if (!window.focus_element(*field)) { throw std::runtime_error("Focus failed"); }
     }
 
-    // Exercise the native text provider even without an external automation client.
     void prepare_typing() {
-        field->set_text(L"x");
-        field->select(0, -1);
-        if (field->selection_rectangles().empty()) { throw std::runtime_error("No selection geometry"); }
-        field->set_text(L"");
+        SendMessageW(window.hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
+        auto peer = automation_peer(*field);
+        THROW_HR_IF_NULL(E_FAIL, peer);
+        wil::com_ptr<IUnknown> pattern;
+        THROW_IF_FAILED(peer->GetPatternProvider(UIA_TextPatternId, pattern.put()));
+        THROW_HR_IF_NULL(E_NOINTERFACE, pattern);
+        reader = pattern.query<ITextProvider>();
     }
 
     double edit(bool recover) {
@@ -81,6 +85,13 @@ struct Editor {
         const auto elapsed = Clock::now() - start;
         window.rethrow_callback_error();
         if (!painted) { throw std::runtime_error("Edited text was not painted"); }
+        if (reader && expected.size() == 64) {
+            wil::com_ptr<ITextRangeProvider> range;
+            THROW_IF_FAILED(reader->get_DocumentRange(range.put()));
+            wil::unique_bstr text;
+            THROW_IF_FAILED(range->GetText(-1, text.put()));
+            if (!text || expected != text.get()) { throw std::runtime_error("Reader text differs from paint"); }
+        }
         return std::chrono::duration<double, std::micro>(elapsed).count();
     }
 };
