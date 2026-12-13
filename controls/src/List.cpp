@@ -719,6 +719,8 @@ bool List::refresh_heights(RowRange range) {
     return true;
 }
 void List::set_overlay(std::shared_ptr<HostedVisual> overlay) {
+    if (overlay == overlay_) { return; }
+    if (overlay) { validate_child(overlay.get()); }
     if (overlay_) { content_->remove(*overlay_); }
     overlay_ = std::move(overlay);
     if (overlay_) { content_->add(overlay_); }

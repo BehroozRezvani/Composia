@@ -722,12 +722,20 @@ int overlay(const testing::Options& options) {
     auto list = std::make_shared<ui::List>(L"Folders",
         ui::Items{10, [](std::size_t i) { return L"Row " + std::to_wstring(i); }}, 24, 72);
     const auto layer = app.compositor().CreateContainerVisual();
-    list->set_overlay(std::make_shared<HostedVisual>(layer));
+    auto overlay = std::make_shared<HostedVisual>(layer);
+    list->set_overlay(overlay);
     ElementWindow window(app, L"List overlay", 200, 72, list);
     window.show(SW_SHOWNOACTIVATE);
     flush(window);
     const auto frame = layer.Parent();
     require(frame && frame.IsVisible() && frame.Size().y == 240 && frame.Offset().y == 0, "The overlay did not span the rows");
+    auto other = std::make_shared<HostedVisual>(app.compositor().CreateContainerVisual());
+    ElementTree foreign(other);
+    require(testing::throws<std::invalid_argument>([&] { list->set_overlay(other); }) &&
+        overlay->parent() && frame.IsVisible() && &foreign.root() == other.get(),
+        "Rejecting an attached overlay displaced the existing one");
+    list->set_overlay(overlay);
+    overlay.reset();
     const auto third = list->row_bounds(3);
     require(third.y == 72 && third.height == 24 && third.width == list->bounds().width, "row_bounds");
     list->set_scroll_offset(48);
@@ -744,6 +752,9 @@ int overlay(const testing::Options& options) {
     list->set_overlay(nullptr);
     flush(window);
     require(!layer.Parent(), "Removing the overlay left it in the window");
+    require(testing::throws<std::invalid_argument>([&] { list->set_overlay(other); }),
+        "An empty list overlay accepted another tree's root");
+    list->set_overlay(nullptr);
     return 0;
 }
 int live_rows(const testing::Options& options) {
