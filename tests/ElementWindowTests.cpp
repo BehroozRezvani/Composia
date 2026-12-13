@@ -25,7 +25,9 @@ public:
     unsigned paints{};
     bool repaint{}, fail{};
     layout::Point lastPress{};
-    unsigned lastKey{};
+    unsigned lastKey{}, captureLosses{};
+    using Element::capture_pointer;
+    void on_capture_lost() noexcept override { ++captureLosses; }
 
 private:
     void paint(ScopedSurfaceDraw& draw) override {
@@ -250,6 +252,14 @@ int navigation(const testing::Options& options) {
         tree.focus(last.get());
         tab();
         require(GetFocus() == edit.hwnd() && !tree.focused(), "Tab did not leave the last element for the native control");
+
+        require(pane.focus_element(*last) && last->capture_pointer() && GetCapture() == pane.hwnd(),
+                "Could not capture the pointer on the focused row");
+        parent.set_enabled(false);
+        require(!pane.enabled() && !tree.focused() && last->captureLosses == 1 && GetCapture() != pane.hwnd(),
+                "Disabling the parent left its pane focused or captured");
+        parent.set_enabled(true);
+        require(pane.focus_element(*last) && last->captureLosses == 1, "The pane did not regain focus cleanly");
     }
     app.close();
     return 0;
