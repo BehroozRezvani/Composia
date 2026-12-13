@@ -244,7 +244,11 @@ void Element::set_clip(std::optional<Rect> clip) {
     }
     if (clip == clip_) { return; }
     invalidate();
+    // Clipping takes effect before the next arrangement can see the old anchor.
+    auto* focus = tree_ ? tree_->focused_ : nullptr;
+    const auto before = focus && focus->observeLayout_ ? focus->viewport_bounds(true) : Rect{};
     clip_ = clip;
+    if (focus && focus->observeLayout_ && focus->viewport_bounds(true) != before) { focus->mark_layout(false); }
     invalidate();
     mark_layout(false);
 }
@@ -418,10 +422,18 @@ void ElementTree::update_layout() {
         // Layout hooks may change the layout again; a hook that always does would loop for ever.
         constexpr int maximumPasses = 16;
         for (int pass = 1;; ++pass) {
+            // A focused control can anchor a popup. Moving an ancestor changes its viewport
+            // bounds even when its own layout slot stays the same.
+            const auto watch = focused_ && focused_->observeLayout_ && !focused_->arrangeDirty_ ? focused_ : nullptr;
+            const auto before = watch ? watch->viewport_bounds(true) : Rect{};
             traversing_ = true;
             root_->measure(viewport_);
             root_->arrange({0, 0, viewport_.width, viewport_.height});
             traversing_ = false;
+            if (watch && watch->viewport_bounds(true) != before &&
+                std::ranges::none_of(layoutCallbacks_, [watch](const auto& e) { return e.get() == watch; })) {
+                layoutCallbacks_.push_back(reference(watch));
+            }
             while (!layoutCallbacks_.empty()) {
                 const auto e = layoutCallbacks_.back();
                 if (e->tree_ == this && e->observeLayout_) { e->on_layout_updated(); }

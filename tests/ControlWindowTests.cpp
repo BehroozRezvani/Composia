@@ -460,6 +460,25 @@ int dropdown_window(const testing::Options& options) {
         require(pump_until([&] { return !dropdown->expanded(); }) && !IsWindowVisible(popup->hwnd()),
             "A press on the trigger reopened the list or left it open");
 
+        // The list must not float at an old screen position when the trigger moves.
+        for (Element* moved : {static_cast<Element*>(dropdown.get()), root.get()}) {
+            require(dropdown->open(), "Dropdown could not reopen before moving");
+            moved->set_offset({0, 8});
+            flush(window);
+            require(dropdown->viewport_bounds().y == box.y + 8, "The trigger did not move");
+            require(!dropdown->expanded() && !IsWindowVisible(popup->hwnd()),
+                moved == root.get() ? "Moving a parent kept the popup open" : "Moving a trigger kept the popup open");
+            moved->set_offset({});
+            flush(window);
+        }
+
+        require(dropdown->open(), "Dropdown could not reopen before clipping");
+        root->set_clip(layout::Rect{10, 0, 200, 160});
+        flush(window);
+        require(!dropdown->expanded() && !IsWindowVisible(popup->hwnd()), "Clipping the trigger left its popup open");
+        root->set_clip({});
+        flush(window);
+
         // Removing the trigger while it is open closes it.
         SendMessageW(window.hwnd(), WM_KEYDOWN, VK_F4, 0);
         require(dropdown->expanded(), "The list did not open again");
