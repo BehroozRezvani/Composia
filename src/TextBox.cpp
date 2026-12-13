@@ -115,6 +115,8 @@ bool TextBox::can_redo() const {
 }
 void TextBox::set_style(const Options& style) {
     check_style(style);
+    const bool resize = options_.fontFamily != style.fontFamily || options_.fontSize != style.fontSize ||
+                        options_.padding != style.padding;
     options_.fontFamily = style.fontFamily;
     options_.fontSize = style.fontSize;
     options_.padding = style.padding;
@@ -123,7 +125,7 @@ void TextBox::set_style(const Options& style) {
     options_.selectionColor = style.selectionColor;
     options_.selectedTextColor = style.selectedTextColor;
     host_->restyle();
-    set_preferred_size(size_for(options_));
+    if (resize) { set_preferred_size(size_for(options_)); }
     invalidate();
 }
 LRESULT TextBox::send(UINT message, WPARAM wparam, LPARAM lparam) {

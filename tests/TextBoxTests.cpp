@@ -108,6 +108,25 @@ int editing(const testing::Options& options) {
     testing::reset_keyboard();
     Application app{options.warp};
     {
+        auto root = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::canvas});
+        auto edit = std::make_shared<TextBox>(TextBox::Options{});
+        edit->set_preferred_size({240, 40});
+        root->add(edit);
+        ElementTree tree{root};
+        tree.set_viewport({320, 100});
+        tree.update_layout();
+        require(edit->bounds().width == 240 && edit->bounds().height == 40, "Preferred editor size was ignored");
+        auto style = edit->options();
+        style.foreground = RGB(10, 20, 30);
+        edit->set_style(style);
+        tree.update_layout();
+        require(edit->bounds().width == 240 && edit->bounds().height == 40, "A color change resized the editor");
+        style.fontSize = 24;
+        edit->set_style(style);
+        tree.update_layout();
+        require(edit->bounds().height == 48, "A new font size did not resize the editor");
+    }
+    {
         const std::wstring sample = L"مرحبا e\u0301 日本語 \U0001F642";
         auto edit = std::make_shared<TextBox>(TextBox::Options{.name = L"Message", .multiline = true}, sample);
         require(edit->text() == sample, "Unicode document did not round trip");

@@ -59,9 +59,8 @@ public:
     // Whether undo() or redo() has something to do now.
     [[nodiscard]] bool can_undo() const;
     [[nodiscard]] bool can_redo() const;
-    // Changes the font, the colors and the padding (the name, multiline and read-only state stay
-    // as they are) and sizes the element for the new font. Throws std::invalid_argument for an
-    // invalid font or padding.
+    // Changes the font, colors and padding. Font or padding changes reset the preferred size.
+    // Color changes alone preserve it. Throws std::invalid_argument for an invalid font or padding.
     void set_style(const Options& style);
     // A message straight to Rich Edit's text services, for what this class does not cover, such
     // as EM_GETLINECOUNT or EM_SETLIMITTEXT. TextBox keeps the text mode, the event mask and the
