@@ -184,6 +184,12 @@ int scrollbar(const testing::Options&) {
 }
 
 int context(const testing::Options&) {
+    ui::ContextMenu menu(L"Edit", {});
+    for (float width : {0.f, -1.f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+        require(testing::throws<std::invalid_argument>([&] { ui::ContextMenu invalid(L"Edit", {}, 20, 200, width); }) &&
+            testing::throws<std::invalid_argument>([&] { menu.set_width(width); }), "Invalid menu width was accepted");
+    }
+
     auto root = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
     auto button = std::make_shared<ui::Button>(L"Reply", [] {});
     auto list = std::make_shared<ui::List>(L"Messages", ui::Items::strings({L"A", L"B", L"C", L"D", L"E", L"F"}), 24, 96);

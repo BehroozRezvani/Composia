@@ -97,7 +97,7 @@ public:
     [[nodiscard]] const List& list() const noexcept { return *list_; }
     void set_row_renderer(List::RowRenderer renderer) { list_->set_row_renderer(std::move(renderer)); }
     void set_tokens(std::optional<StyleTokens>);
-    void set_width(float width) { width_ = width; }
+    void set_width(float width);
     [[nodiscard]] PopupWindow* popup_window() const noexcept { return window_.get(); }
     // After the menu closed, before the chosen row's command runs.
     Connection on_activate(std::function<void(std::size_t)> f) { return activated_.connect(std::move(f)); }

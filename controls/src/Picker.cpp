@@ -152,10 +152,9 @@ void Picker::release_window() noexcept {
 }
 ContextMenu::ContextMenu(std::wstring name, Items items, float rowHeight, float maxHeight, float width)
     : list_(std::make_shared<List>(std::move(name), std::move(items), rowHeight, maxHeight, ListRole::menu)),
-      maxHeight_(maxHeight), width_(width) {
-    if (!std::isfinite(maxHeight) || maxHeight <= 0 || !std::isfinite(width) || width <= 0) {
-        throw std::invalid_argument("Expected a positive menu size");
-    }
+      maxHeight_(maxHeight) {
+    if (!std::isfinite(maxHeight) || maxHeight <= 0) { throw std::invalid_argument("Expected a positive menu height"); }
+    set_width(width);
     activation_ = list_->on_activate([this](std::size_t index) {
         const auto alive = alive_;
         const auto current = list_->selection_guard();
@@ -180,6 +179,10 @@ void ContextMenu::release() noexcept {
     } catch (...) { LOG_CAUGHT_EXCEPTION(); }
     window_.reset();
     scope_.reset();
+}
+void ContextMenu::set_width(float width) {
+    if (!std::isfinite(width) || width <= 0) { throw std::invalid_argument("Expected a positive menu width"); }
+    width_ = width;
 }
 void ContextMenu::set_tokens(std::optional<StyleTokens> tokens) {
     tokens_ = std::move(tokens);
