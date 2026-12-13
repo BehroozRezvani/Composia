@@ -397,6 +397,36 @@ void retained_list(Controls& f) {
     constexpr auto gone = static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE);
     wil::com_ptr<IRawElementProviderSimple> owner;
     require(item->get_SelectionContainer(owner.put()) == gone && !owner, "A removed item kept its selection owner");
+    // Layout reflows the same viewport horizontally while the provider resolves the action.
+    struct Wide : Element {
+        Wide() { set_preferred_size({2048, 48}); observe_layout(); }
+        void on_layout_updated() override {
+            observe_layout(false);
+            parent()->set_layout({ElementLayout::Kind::scroll, layout::Axis::horizontal});
+        }
+    };
+    f.list->add(std::make_shared<Wide>());
+    THROW_IF_FAILED(scroll->SetScrollPercent(50, UIA_ScrollPatternNoScroll));
+    double percent{};
+    THROW_IF_FAILED(scroll->get_HorizontalScrollPercent(&percent));
+    require(percent == 50 && f.list->scroll_offset() == f.list->scroll_limit() / 2, "Wrong horizontal percentage");
+    const auto offset = f.list->scroll_offset();
+    require(scroll->SetScrollPercent(0, 0) == invalid &&
+            scroll->Scroll(ScrollAmount_NoAmount, ScrollAmount_SmallIncrement) == invalid &&
+            f.list->scroll_offset() == offset, "A vertical request moved a horizontal viewport");
+    THROW_IF_FAILED(scroll->Scroll(ScrollAmount_LargeIncrement, ScrollAmount_NoAmount));
+    require(f.list->scroll_offset() == offset + f.list->bounds().width, "Horizontal page did not use viewport width");
+    f.list->set_enabled(false);
+    constexpr auto disabled = static_cast<HRESULT>(UIA_E_ELEMENTNOTENABLED);
+    require(scroll->Scroll(ScrollAmount_SmallIncrement, ScrollAmount_NoAmount) == disabled &&
+            scroll->SetScrollPercent(0, UIA_ScrollPatternNoScroll) == disabled, "A disabled viewport accepted scrolling");
+    f.list->set_enabled(true);
+    f.list->set_layout({});
+    constexpr auto unsupported = static_cast<HRESULT>(UIA_E_NOTSUPPORTED);
+    require(scroll->get_HorizontalScrollPercent(&percent) == unsupported &&
+            scroll->Scroll(ScrollAmount_SmallDecrement, ScrollAmount_NoAmount) == unsupported &&
+            scroll->SetScrollPercent(0, UIA_ScrollPatternNoScroll) == unsupported, "A former viewport still scrolled");
+
     f.list->set_accessibility({.name = L"Placeholder"});
     wil::unique_any<SAFEARRAY*, decltype(&SafeArrayDestroy), SafeArrayDestroy> selected;
     require(selection->GetSelection(selected.put()) == static_cast<HRESULT>(UIA_E_NOTSUPPORTED) && !selected,
@@ -405,6 +435,24 @@ void retained_list(Controls& f) {
     double size{};
     require(scroll->get_VerticalViewSize(&size) == gone && selection->GetSelection(selected.put()) == gone && !selected,
             "A detached list still exposed scroll or selection state");
+}
+
+// A UIA Invoke is posted. The control can change before the dispatcher runs it.
+void queued_invoke(Controls& f) {
+    const auto queue = [&] {
+        auto row = std::make_shared<Element>();
+        row->set_accessibility({.name = L"Action", .invoke = [] { throw std::runtime_error("Stale Invoke"); }});
+        f.wrapper->add(row);
+        THROW_IF_FAILED(automation_peer(*row).query<IInvokeProvider>()->Invoke());
+        return row;
+    };
+    queue()->set_enabled(false);
+    f.wrapper->remove(*queue());
+    queue()->set_accessibility({.name = L"Label"});
+    const auto before = f.calls;
+    queue()->set_accessibility({.name = L"Action", .invoke = [&] { ++f.calls; }});
+    require(f.app.post([] { PostQuitMessage(0); }), "Could not queue exit after Invoke");
+    require(f.app.run() == 0 && f.calls == before + 1, "Queued Invoke missed the current handler");
 }
 
 // Automation clients retain both the HWND root and its fragments after a window closes.
@@ -453,6 +501,7 @@ int fragments(const testing::Options& options) {
 
     retained_values(f);
     retained_list(f);
+    queued_invoke(f);
     f.window.reset();
     constexpr auto gone = static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE);
     for (auto* fragment : {host.get(), child.get()}) {
