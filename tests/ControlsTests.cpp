@@ -189,6 +189,16 @@ int scrollbar(const testing::Options&) {
             keys.key({VK_PRIOR, true}) && panel->scroll_offset() == 200 &&
             keys.key({VK_NEXT, true}) && panel->scroll_offset() == 300 &&
             keys.key({VK_HOME, true}) && !panel->scroll_offset(), "Paging or scrolling to the ends failed");
+
+        keys.set_viewport({24, 24});
+        keys.update_layout();
+        panel->set_scroll_offset(100);
+        page->set_cursor(Cursor::text);
+        const auto thumb = vertical ? layout::Point{21, 10} : layout::Point{10, 21};
+        require(keys.pointer({Kind::down, thumb, Mouse::left}) && keys.pointer({Kind::move, {20, 20}}) &&
+            panel->scroll_offset() == 100, "Dragging a full-track thumb jumped to the start");
+        keys.pointer({Kind::up, {20, 20}, Mouse::left});
+        require(keys.cursor_at({4, 4}) == Cursor::text, "A full-track thumb retained capture");
     }
     return 0;
 }

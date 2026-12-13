@@ -275,8 +275,10 @@ bool ScrollView::on_pointer(const PointerEvent& e) {
     if (dragging_ && t) {
         if (e.kind == PointerEvent::Kind::move) {
             const float room = t->track - t->length;
-            const float fraction = room > 0 ? std::clamp((along - grab_ - barInset) / room, 0.f, 1.f) : 0.f;
-            set_scroll_offset(fraction * scroll_limit());
+            if (room > 0) {
+                const float fraction = std::clamp((along - grab_ - barInset) / room, 0.f, 1.f);
+                set_scroll_offset(fraction * scroll_limit());
+            }
             return true;
         }
         if (e.kind == PointerEvent::Kind::up && e.button == PointerEvent::Button::left) {
