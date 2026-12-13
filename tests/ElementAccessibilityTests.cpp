@@ -108,10 +108,11 @@ struct Controls {
 };
 using Node = wil::com_ptr<IUIAutomationElement>;
 struct PropertyChanges : winrt::implements<PropertyChanges, IUIAutomationPropertyChangedEventHandler> {
-    wil::unique_event rangeChanged, editorRenamed, statusChanged;
+    wil::unique_event rangeChanged, editorRenamed, editorChanged, statusChanged;
     PropertyChanges() {
         rangeChanged.create();
         editorRenamed.create();
+        editorChanged.create();
         statusChanged.create();
     }
     HRESULT STDMETHODCALLTYPE HandlePropertyChangedEvent(IUIAutomationElement*, PROPERTYID id,
@@ -121,6 +122,9 @@ struct PropertyChanges : winrt::implements<PropertyChanges, IUIAutomationPropert
         } else if (id == UIA_NamePropertyId && value.vt == VT_BSTR && value.bstrVal &&
                    std::wstring_view(value.bstrVal) == L"Listening notes") {
             SetEvent(editorRenamed.get());
+        } else if (id == UIA_ValueValuePropertyId && value.vt == VT_BSTR && value.bstrVal &&
+                   std::wstring_view(value.bstrVal) == L"Stereo mix") {
+            SetEvent(editorChanged.get());
         } else if (id == UIA_ItemStatusPropertyId && value.vt == VT_BSTR && value.bstrVal &&
                    std::wstring_view(value.bstrVal) == L"Applied") {
             SetEvent(statusChanged.get());
@@ -572,7 +576,8 @@ int inspect(const testing::Options& options) {
             same(client.get(), target.get(), slider.get(), "Controller relation");
             auto range = pattern<IUIAutomationRangeValuePattern>(slider.get(), UIA_RangeValuePatternId);
             auto listener = winrt::make_self<PropertyChanges>();
-            PROPERTYID properties[] = {UIA_RangeValueValuePropertyId, UIA_NamePropertyId, UIA_ItemStatusPropertyId};
+            PROPERTYID properties[] = {UIA_RangeValueValuePropertyId, UIA_NamePropertyId,
+                                       UIA_ItemStatusPropertyId, UIA_ValueValuePropertyId};
             THROW_IF_FAILED(client->AddPropertyChangedEventHandlerNativeArray(
                 group.get(), TreeScope_Subtree, nullptr, listener.get(), properties, static_cast<int>(std::size(properties))));
             auto unsubscribe =
@@ -636,6 +641,16 @@ int inspect(const testing::Options& options) {
             wil::unique_bstr contents;
             THROW_IF_FAILED(doc->GetText(-1, contents.put()));
             require(std::wstring_view(contents.get()).starts_with(L"Surround sound"), "Text range");
+            // Removing an editor listener must leave the group subscription active.
+            auto second = winrt::make_self<PropertyChanges>();
+            PROPERTYID property = UIA_ValueValuePropertyId;
+            THROW_IF_FAILED(client->AddPropertyChangedEventHandlerNativeArray(
+                editor.get(), TreeScope_Element, nullptr, second.get(), &property, 1));
+            THROW_IF_FAILED(client->RemovePropertyChangedEventHandler(editor.get(), second.get()));
+            auto replacement = wil::make_bstr(L"Stereo mix");
+            THROW_IF_FAILED(pattern<IUIAutomationValuePattern>(editor.get(), UIA_ValuePatternId)->SetValue(replacement.get()));
+            require(WaitForSingleObject(listener->editorChanged.get(), 5000) == WAIT_OBJECT_0,
+                    "An editor update did not reach the remaining group subscription");
             THROW_IF_FAILED(pattern<IUIAutomationInvokePattern>(button.get(), UIA_InvokePatternId)->Invoke());
             // Order this mutation after the queued Invoke and before the next UIA read.
             require(f.app.post([&] {

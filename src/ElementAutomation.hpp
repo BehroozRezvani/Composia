@@ -10,7 +10,7 @@ namespace composia {
 // A UI-thread fragment root. UI Automation marshals requests to the owning STA.
 struct ElementAutomation
     : winrt::implements<ElementAutomation, IRawElementProviderSimple, IRawElementProviderFragment,
-                        IRawElementProviderFragmentRoot, winrt::non_agile> {
+                        IRawElementProviderFragmentRoot, IRawElementProviderAdviseEvents, winrt::non_agile> {
     explicit ElementAutomation(ElementWindow& w) : window(&w) {}
     static void attach(ElementWindow&);
     static void disconnect(ElementWindow&) noexcept;
@@ -36,6 +36,12 @@ struct ElementAutomation
     std::unordered_map<Element*, winrt::com_ptr<ElementProvider>> nodes;
     ElementWindow* window;
     bool geometryDirty{};
+    unsigned valueClients{};
+    static bool wants_value(ElementWindow& w) noexcept {
+        return w.automation_ && w.automation_->valueClients;
+    }
+    HRESULT STDMETHODCALLTYPE AdviseEventAdded(EVENTID, SAFEARRAY*) noexcept override;
+    HRESULT STDMETHODCALLTYPE AdviseEventRemoved(EVENTID, SAFEARRAY*) noexcept override;
 
     HRESULT STDMETHODCALLTYPE get_ProviderOptions(ProviderOptions*) noexcept override;
     HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID, IUnknown**) noexcept override;

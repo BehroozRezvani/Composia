@@ -35,7 +35,9 @@ void TextBox::Host::notify_edit(DWORD code) noexcept try {
     // Publishing may detach the field or synchronously change it again.
     const auto revision = ++editRevision;
     UiaRaiseAutomationEvent(current.get(), UIA_Text_TextChangedEventId);
-    if (revision == editRevision && current == provider) {
+    // Materializing Value copies the entire document on each keystroke.
+    if (revision == editRevision && current == provider && box && box->host_window() &&
+        ElementAutomation::wants_value(*box->host_window())) {
         ElementProvider::notify_property(*current, UIA_ValueValuePropertyId);
     }
 } catch (...) { LOG_CAUGHT_EXCEPTION(); }

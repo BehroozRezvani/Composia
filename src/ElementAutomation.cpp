@@ -5,6 +5,29 @@
 #include <stdexcept>
 
 namespace composia {
+namespace {
+// UIA advises the fragment root for subscriptions on descendants. Even a
+// client reading only TextPattern can make UiaClientsAreListening return true.
+bool value_event(EVENTID event, SAFEARRAY* ids) noexcept {
+    if (event != UIA_AutomationPropertyChangedEventId) { return false; }
+    if (!ids || !ids->rgsabound[0].cElements) { return true; }
+    if (ids->cDims != 1 || ids->cbElements != sizeof(PROPERTYID) || !ids->pvData) { return true; }
+    const auto* properties = static_cast<const PROPERTYID*>(ids->pvData);
+    const auto* end = properties + ids->rgsabound[0].cElements;
+    return std::find(properties, end, UIA_ValueValuePropertyId) != end;
+}
+}
+
+HRESULT ElementAutomation::AdviseEventAdded(EVENTID event, SAFEARRAY* ids) noexcept {
+    if (value_event(event, ids)) { ++valueClients; }
+    return S_OK;
+}
+HRESULT ElementAutomation::AdviseEventRemoved(EVENTID event, SAFEARRAY* ids) noexcept {
+    if (value_event(event, ids) && valueClients) { --valueClients; }
+    return S_OK;
+}
+
+
 void ElementAutomation::attach(ElementWindow& w) {
     if (!w.automation_provider()) {
         if (!w.automation_) {
