@@ -72,7 +72,7 @@ std::vector<layout::Rect> TextBox::selection_rectangles() const {
     std::vector<layout::Rect> result;
     const auto selected = selection();
     if (!host_window() || selected.start == selected.end) { return result; }
-    // The same native text range drives screen readers and custom painters.
+    if (!options_.passwordChar) { return host_->range_rectangles(selected.start, selected.end); }
     wil::com_ptr<IUnknown> pattern;
     THROW_IF_FAILED(host_->automation_provider()->GetPatternProvider(UIA_TextPatternId, pattern.put()));
     THROW_HR_IF_NULL(E_NOINTERFACE, pattern);

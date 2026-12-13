@@ -443,6 +443,33 @@ int rendering(const testing::Options& options) {
             }
         }
     }
+    for (bool multiline : {false, true}) {
+        auto root = std::make_shared<Element>();
+        auto edit = std::make_shared<TextBox>(TextBox::Options{.name = L"Mixed", .multiline = multiline, .fontSize = 18,
+                                                               .padding = 8},
+                                              L"abc \u05d0\u05d1\u05d2 xyz");
+        root->add(edit);
+        ElementWindow window{app, L"Mixed", 206, 130, root};
+        window.show(SW_SHOWNOACTIVATE);
+        flush(window);
+        edit->select(2, 6);
+        const auto runs = edit->selection_rectangles();
+        require(runs.size() == 2 && runs[0].y == runs[1].y && runs[0].x + runs[0].width < runs[1].x,
+                "Mixed-direction selection covered the unselected letter between its runs");
+        edit->set_text(L"\u05d0 1,23 \u05d1");
+        edit->select(4, 6);
+        require(edit->selection_rectangles().size() == 1, "Selection lost the digits in a right-to-left run");
+        if (multiline) {
+            edit->set_text(L"אבג דהו זחט יכל מנס כלמ אבג דהו זחט יכל מנס כלמ");
+            flush(window);
+            const auto wrap = static_cast<LONG>(edit->send(EM_LINEINDEX, 1));
+            require(wrap > 1 && edit->text().at(wrap - 1) == L' ', "Expected a soft wrap after a space");
+            edit->select(wrap - 1, wrap);
+            const auto space = edit->selection_rectangles();
+            require(space.size() == 1 && space.front().x < edit->options().padding,
+                    "Selection lost the space beyond the left inset at a right-to-left wrap");
+        }
+    }
     app.close();
     return 0;
 }

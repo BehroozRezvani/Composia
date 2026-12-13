@@ -26,6 +26,7 @@ struct TextBox::Host final : ITextHost2,
     void deactivate() noexcept;
     void sync();
     IRawElementProviderSimple* automation_provider();
+    std::vector<layout::Rect> range_rectangles(LONG first, LONG last);
     LRESULT send(UINT, WPARAM = 0, LPARAM = 0) const;
     std::optional<LRESULT> input(UINT, WPARAM, LPARAM);
     void focus(bool);
