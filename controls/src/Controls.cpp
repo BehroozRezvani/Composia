@@ -267,6 +267,7 @@ bool ScrollView::on_pointer(const PointerEvent& e) {
     const bool vertical = axis_ == layout::Axis::vertical;
     const float along = vertical ? e.position.y : e.position.x;
     const auto t = thumb();
+    if (e.kind == PointerEvent::Kind::move) { set_bar_hovered(hovered() && claims_pointer(e.position)); }
     if (dragging_ && t) {
         if (e.kind == PointerEvent::Kind::move) {
             const float room = t->track - t->length;
@@ -275,19 +276,18 @@ bool ScrollView::on_pointer(const PointerEvent& e) {
             return true;
         }
         if (e.kind == PointerEvent::Kind::up && e.button == PointerEvent::Button::left) {
-            dragging_ = false;
+            barHovered_ = hovered() && claims_pointer(e.position);
             release_pointer();
-            set_bar_hovered(claims_pointer(e.position));
             return true;
         }
     }
-    if (e.kind == PointerEvent::Kind::move) { set_bar_hovered(claims_pointer(e.position)); return false; }
     if (!t || e.kind != PointerEvent::Kind::down || e.button != PointerEvent::Button::left || !claims_pointer(e.position)) {
         return false;
     }
     if (along >= t->start && along < t->start + t->length) {
         grab_ = along - t->start;
         dragging_ = capture_pointer();
+        if (dragging_) { invalidate(); }
     } else {
         const auto page = vertical ? bounds().height : bounds().width;
         const auto next = scroll_offset() + (along < t->start ? -page : page);
@@ -296,11 +296,14 @@ bool ScrollView::on_pointer(const PointerEvent& e) {
     return true;
 }
 void ScrollView::on_hover_changed(bool inside) {
-    if (!inside && !dragging_) { barHovered_ = false; }
+    if (!inside) { barHovered_ = false; }
     Control::on_hover_changed(inside);
 }
 void ScrollView::on_capture_lost() noexcept {
-    dragging_ = false;
+    if (dragging_) {
+        dragging_ = false;
+        try { invalidate(); } catch (...) { LOG_CAUGHT_EXCEPTION(); }
+    }
     Control::on_capture_lost();
 }
 void ScrollView::paint_over(ScopedSurfaceDraw& draw) {

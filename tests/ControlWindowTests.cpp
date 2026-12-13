@@ -691,6 +691,20 @@ int scrollbar(const testing::Options& options) {
     content->set_preferred_size({200, 400});
     flush(window);
     require(drawn && !drawn->hovered && !drawn->dragging, "The returning thumb still looked hovered over the content");
+
+    for (bool cancel : {false, true}) {
+        view->set_scroll_offset(0);
+        flush(window);
+        tree.pointer({PointerEvent::Kind::move, {195, 14}});
+        tree.pointer({PointerEvent::Kind::down, {195, 14}, PointerEvent::Button::left});
+        tree.pointer({PointerEvent::Kind::move, {195, 150}});
+        flush(window);
+        require(drawn->dragging && !view->hovered(), "Expected a drag outside the view");
+        if (cancel) { SendMessageW(window.hwnd(), WM_CANCELMODE, 0, 0); }
+        else { tree.pointer({PointerEvent::Kind::up, {195, 150}, PointerEvent::Button::left}); }
+        flush(window);
+        require(!drawn->dragging && !drawn->hovered, "A drag ending outside left the thumb hovered");
+    }
     return 0;
 }
 int overlay(const testing::Options& options) {
