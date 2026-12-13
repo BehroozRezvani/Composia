@@ -228,10 +228,24 @@ void ElementWindow::paint_at_size(SIZE pixels) {
         tree_.set_viewport({size.x, size.y});
         tree_.update_layout();
     }
-    target_.render_at_size(*this, pixels, [&](ScopedSurfaceDraw& draw, numerics::float2 size) {
-        tree_.set_viewport({size.x, size.y});
-        tree_.paint(draw);
-    });
+    const RECT whole{0, 0, pixels.cx, pixels.cy};
+    const auto requested = paint_rect();
+    bool consumed{};
+    try {
+        target_.render_at_size(*this, pixels, [&](ScopedSurfaceDraw& draw, numerics::float2 size) {
+            tree_.set_viewport({size.x, size.y});
+            // A synchronous full paint can beat the posted update. Leave that message
+            // queued for any new damage raised during drawing.
+            if (tree_.dirty_ && (!requested || EqualRect(&*requested, &whole))) {
+                tree_.dirty_.reset();
+                consumed = true;
+            }
+            tree_.paint(draw);
+        });
+    } catch (...) {
+        if (consumed) { tree_.damage({0, 0, tree_.viewport_.width, tree_.viewport_.height}); }
+        throw;
+    }
 }
 
 void ElementWindow::on_focus(bool value) {

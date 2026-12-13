@@ -9,6 +9,8 @@
 #include <cmath>
 #include <commctrl.h>
 #include <optional>
+#include <stdexcept>
+#include <utility>
 
 using namespace composia;
 using testing::require;
@@ -21,12 +23,15 @@ public:
     UINT32 color;
     std::function<bool(const ContextMenuEvent&)> menu;
     unsigned paints{};
+    bool repaint{}, fail{};
     layout::Point lastPress{};
     unsigned lastKey{};
 
 private:
     void paint(ScopedSurfaceDraw& draw) override {
         ++paints;
+        if (std::exchange(repaint, false)) { invalidate(); }
+        if (std::exchange(fail, false)) { throw std::runtime_error("Tile paint failed"); }
         // Deliberately overdraw all edges. The host installs the local transform and clip.
         draw.context()->FillRectangle({-100, -100, bounds().width + 100, bounds().height + 100}, draw.solid_brush(color));
     }
@@ -115,7 +120,10 @@ int pixels(const testing::Options& options) {
         panel->add(front);
         root->add(panel);
         root->add(side);
-        ElementWindow window{app, L"Retained painting", 200, 100, root};
+        struct PaintWindow : ElementWindow {
+            using ElementWindow::ElementWindow;
+            using ElementWindow::on_paint;
+        } window{app, L"Retained painting", 200, 100, root};
         window.show(SW_SHOWNOACTIVATE);
         flush(window);
         const auto pixel = [&](int x, int y) {
@@ -136,6 +144,29 @@ int pixels(const testing::Options& options) {
         require(testing::matches(changed, front->color), "Dirty pixels kept their old color");
         require(testing::matches(preserved, 0x0000FF), "Partial repaint changed preserved pixels");
         require(side->paints == before, "Partial repaint visited a clean sibling");
+        const auto count = front->paints;
+        app.update(window, [&] { front->invalidate(); });
+        flush(window);
+        require(front->paints == count + 1, "An update painted the same damage twice");
+        front->repaint = true;
+        app.update(window, [&] { front->invalidate(); });
+        flush(window);
+        require(front->paints == count + 3, "A repaint requested during drawing was lost");
+        side->color = 0x66AA66;
+        side->invalidate();
+        (void)window.snapshot({0, 0, 100, 40});
+        window.invalidate({5, 5, 10, 10});
+        UpdateWindow(window.hwnd());
+        flush(window);
+        require(testing::matches(pixel(50, 5), side->color), "A snapshot or partial paint lost pending damage");
+        front->fail = true;
+        front->color = 0xDD8800;
+        bool failed{};
+        front->invalidate();
+        try { window.on_paint(); }
+        catch (const std::runtime_error&) { failed = true; }
+        flush(window);
+        require(failed && testing::matches(pixel(10, 10), front->color), "A failed paint lost pending damage");
         back->set_z_index(1);
         flush(window);
         require(testing::matches(pixel(24, 10), back->color), "Z-order invalidation failed to restore the front layer");
