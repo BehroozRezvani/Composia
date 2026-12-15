@@ -76,9 +76,10 @@ public:
         describe(a, list.menu_ ? std::nullopt : list.expansion(i),
             list.items_.checked ? list.items_.checked(i) : std::nullopt);
         if (list.items_.accelerator) { a.acceleratorKey = list.items_.accelerator(i); }
-        std::tie(a.positionInSet, a.sizeOfSet) = list.place_in_set(i);
+        const auto depth = list.level(i);
+        std::tie(a.positionInSet, a.sizeOfSet) = list.place_in_set(i, depth);
         if (list.tree()) {
-            a.level = static_cast<int>(std::min<std::size_t>(list.level(i), INT_MAX - 1)) + 1;
+            a.level = static_cast<int>(std::min<std::size_t>(depth, INT_MAX - 1)) + 1;
         }
         set_accessibility(std::move(a));
         if (list.items_.command) {
@@ -288,7 +289,6 @@ void List::assign(Items items, std::vector<std::size_t> selected, Index current,
     heights_ = std::move(heights);
     separators_ = std::move(separators);
     peerGroups_.clear();
-    peerGroup_.clear();
     if (!menu_) {
         const long role = tree() ? UIA_TreeControlTypeId : UIA_ListControlTypeId;
         if (accessibility()->controlType != role) {
@@ -339,30 +339,51 @@ List::Index List::row_at(double y) const noexcept {
     return std::min(items_.count - 1, static_cast<std::size_t>(y / rowHeight_));
 }
 
-std::pair<int, int> List::place_in_set(std::size_t index) const {
+std::pair<int, int> List::place_in_set(std::size_t index, std::size_t depth) {
     if (separator(index)) { return {0, 0}; }
     const auto number = [](std::size_t n) { return static_cast<int>(std::min<std::size_t>(n, INT_MAX)); };
-    if (!tree()) {
+    if (!items_.level) {
         const auto before = static_cast<std::size_t>(std::ranges::lower_bound(separators_, index) - separators_.begin());
         return {number(index + 1 - before), number(items_.count - separators_.size())};
     }
-    auto found = peerGroup_.find(index);
-    if (found == peerGroup_.end()) {
-        // Back past the deeper rows of earlier siblings to the first sibling, then on to the end
-        // of the parent's rows, keeping the rows at this depth.
-        const auto depth = level(index);
-        auto first = index;
-        while (first > 0 && level(first - 1) >= depth) { --first; }
-        std::vector<std::size_t> group;
-        for (auto row = first; row < items_.count && level(row) >= depth; ++row) {
-            if (level(row) == depth && !separator(row)) { group.push_back(row); }
+    auto group = peerGroups_.lower_bound({depth, index});
+    if (group == peerGroups_.end() || group->first.first != depth || group->second.front().first > index) {
+        // The first row realized can be anywhere in its group. Walk out from it to read each
+        // level once, stopping at a shallower row even when that row is a separator.
+        std::vector<PeerRun> runs{{index, index, 0}};
+        const auto next = std::ranges::lower_bound(separators_, index);
+        auto gap = next;
+        for (auto row = index; row > 0;) {
+            const auto d = level(--row);
+            if (d < depth) { break; }
+            if (gap != separators_.begin() && gap[-1] == row) { --gap; continue; }
+            if (d != depth) { continue; }
+            if (row + 1 == runs.back().first) { runs.back().first = row; }
+            else { runs.push_back({row, row, 0}); }
         }
-        for (const auto row : group) { peerGroup_[row] = peerGroups_.size(); }
-        peerGroups_.push_back(std::move(group));
-        found = peerGroup_.find(index);
+        std::ranges::reverse(runs);
+        gap = next;
+        for (auto row = index + 1; row < items_.count; ++row) {
+            const auto d = level(row);
+            if (d < depth) { break; }
+            if (gap != separators_.end() && *gap == row) { ++gap; continue; }
+            if (d != depth) { continue; }
+            if (row == runs.back().last + 1) { runs.back().last = row; }
+            else { runs.push_back({row, row, 0}); }
+        }
+        std::size_t before{};
+        for (auto& run : runs) {
+            run.before = before;
+            before += run.last - run.first + 1;
+        }
+        const auto key = std::pair{depth, runs.back().last};
+        group = peerGroups_.emplace_hint(group, key, std::move(runs));
     }
-    const auto& group = peerGroups_[found->second];
-    return {number(static_cast<std::size_t>(std::ranges::lower_bound(group, index) - group.begin()) + 1), number(group.size())};
+    const auto& runs = group->second;
+    const auto run = std::ranges::lower_bound(runs, index, {}, &PeerRun::last);
+    if (run == runs.end() || run->first > index) { throw std::logic_error("List levels changed without replacing the rows"); }
+    const auto& last = runs.back();
+    return {number(run->before + (index - run->first) + 1), number(last.before + (last.last - last.first) + 1)};
 }
 
 bool List::available(std::size_t index) const {

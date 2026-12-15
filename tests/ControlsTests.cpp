@@ -1243,6 +1243,39 @@ int positions(const testing::Options&) {
     require(place(0) == std::pair{1, 2} && place(1) == std::pair{1, 2} && place(2) == std::pair{2, 2} &&
         place(3) == std::pair{1, 1} && place(4) == std::pair{2, 2}, "A tree's rows did not count their siblings");
 
+    // Start in the middle of a group. A separator at the same level interrupts a run, and
+    // a shallower one ends the group even though the separator has no place of its own.
+    ui::Items branches{12, [](std::size_t i) { return std::to_wstring(i); }};
+    branches.level = [](std::size_t i) { return std::array<std::size_t, 12>{0, 1, 1, 2, 1, 1, 0, 1, 0, 1, 0, 0}[i]; };
+    branches.separator = [](std::size_t i) { return i == 2 || i == 6 || i == 10; };
+    for (const auto first : {4u, 9u, 11u}) {
+        list->replace_items(branches, first);
+        tree.update_layout();
+        require(place(1) == std::pair{1, 3} && place(2) == std::pair{0, 0} && place(4) == std::pair{2, 3} &&
+            place(5) == std::pair{3, 3} && place(7) == std::pair{1, 1} && place(9) == std::pair{1, 1} &&
+            place(11) == std::pair{3, 3}, "A tree counted across a parent or missed a sibling");
+    }
+
+    branches.level = {};
+    branches.expanded = [](std::size_t) { return false; };
+    list->set_items(branches);
+    tree.update_layout();
+    require(list->accessibility()->controlType == UIA_TreeControlTypeId && place(4) == std::pair{4, 9} &&
+        place(11) == std::pair{9, 9}, "Expansion without levels changed the rows' places");
+
+    std::size_t levels{};
+    ui::Items wide{100000, [](std::size_t i) { return std::to_wstring(i); }};
+    wide.level = [&](std::size_t) { ++levels; return 0u; };
+    list->replace_items(wide, 50000);
+    tree.update_layout();
+    require(levels <= wide.count + list->realized_count() && place(0) == std::pair{1, 100000} &&
+        place(50000) == std::pair{50001, 100000}, "Discovering siblings read their levels repeatedly");
+    levels = 0;
+    list->reveal(99999);
+    tree.update_layout();
+    require(levels <= list->realized_count() && place(99999) == std::pair{100000, 100000},
+        "Visiting another sibling read the group again");
+
     list->set_items(ui::Items::strings({L"One", L"Two", L"Three"}));
     tree.update_layout();
     require(place(2) == std::pair{3, 3}, "New rows kept the old count");

@@ -79,6 +79,11 @@ update costs O(k + log n) for k consecutive rows out of n. Layout also visits
 realized rows. A small height update preserves the identity of rows that remain
 realized. See the [interaction benchmark](../benchmarks/README.md).
 
+For UI Automation, the first realized row in a group of siblings reads the levels
+out to the nearest shallower row on either side. For a top-level row this visits
+the whole tree. The list remembers consecutive runs of siblings until the items
+change. Without a level callback it counts rows directly, skipping separators.
+
 ## Data exposed to Windows
 
 Accessible names, values and announcements can reach assistive technology.

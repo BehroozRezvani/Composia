@@ -3,7 +3,7 @@
 #include <composia/ElementAccessibility.hpp>
 #include <algorithm>
 #include <chrono>
-#include <unordered_map>
+#include <map>
 
 namespace composia {
 class HostedVisual;
@@ -27,7 +27,8 @@ struct Items {
     // the current row, where the keyboard acts, but is never selected.
     std::function<bool(std::size_t)> selectable{};
     // Optional depth of each row in a tree, from 0 for the top level, with each row's children
-    // after it. A list with levels or expansion states is a tree.
+    // after it. A list with levels or expansion states is a tree. Replace the items when
+    // levels change so the list can count siblings again.
     std::function<std::size_t(std::size_t)> level{};
     // Optional: whether a row's children show (true), are folded away (false), or it has none.
     std::function<std::optional<bool>(std::size_t)> expanded{};
@@ -175,7 +176,7 @@ private:
     // A row's place among its peers, from 1, and their number, for UI Automation: among the rows
     // of a flat list, or the rows with the same parent in a tree, separators left out. 0 and 0
     // for a separator.
-    [[nodiscard]] std::pair<int, int> place_in_set(std::size_t) const;
+    [[nodiscard]] std::pair<int, int> place_in_set(std::size_t index, std::size_t depth);
     [[nodiscard]] bool tree() const noexcept { return items_.level || items_.expanded; }
     [[nodiscard]] std::size_t level(std::size_t i) const { return items_.level ? items_.level(i) : 0; }
     [[nodiscard]] std::optional<bool> expansion(std::size_t i) const {
@@ -217,10 +218,10 @@ private:
     std::uint64_t generation_{};   // Counts the times the items were set.
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);   // False once the list is gone.
     std::vector<std::size_t> separators_;   // The separator rows, in order.
-    // In a tree, each group of rows with the same parent found so far, and the group of each of
-    // its rows; found when a row is first realized, forgotten when the items change.
-    mutable std::vector<std::vector<std::size_t>> peerGroups_;
-    mutable std::unordered_map<std::size_t, std::size_t> peerGroup_;
+    // Children and separators interrupt a run of siblings. Groups at the same depth never
+    // overlap, so the depth and last sibling identify the whole group.
+    struct PeerRun { std::size_t first, last, before; };
+    std::map<std::pair<std::size_t, std::size_t>, std::vector<PeerRun>> peerGroups_;
     std::vector<std::size_t> selection_;
     std::uint64_t selectionRevision_{};
     Index current_, anchor_;
