@@ -84,6 +84,13 @@ out to the nearest shallower row on either side. For a top-level row this visits
 the whole tree. The list remembers consecutive runs of siblings until the items
 change. Without a level callback it counts rows directly, skipping separators.
 
+Scroll offsets and limits use double precision. A list places realized rows from
+an origin near the first visible row. Between changes of origin the canvas moves
+as a unit. Pointer input and drawing then use small, local coordinates even far
+down the list. A whole-list overlay still uses single-precision document
+coordinates. For precise alignment in a very long list, put a visual in the
+row's content.
+
 ## Data exposed to Windows
 
 Accessible names, values and announcements can reach assistive technology.

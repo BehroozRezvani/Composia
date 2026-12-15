@@ -244,8 +244,10 @@ std::optional<ScrollView::Thumb> ScrollView::thumb() const {
     const auto viewport = axis_ == layout::Axis::vertical ? bounds().height : bounds().width;
     const float track = viewport - 2 * barInset;
     if (!scrollbar_ || limit <= 0 || track <= 0) { return std::nullopt; }
-    const float length = std::min(track, std::max(thumbMinimum, track * viewport / (viewport + limit)));
-    return Thumb{barInset + (track - length) * std::clamp(scroll_offset() / limit, 0.f, 1.f), length, track};
+    const auto scaled = static_cast<float>(track * viewport / (viewport + limit));
+    const float length = std::min(track, std::max(thumbMinimum, scaled));
+    const float fraction = static_cast<float>(std::clamp(scroll_offset() / limit, 0.0, 1.0));
+    return Thumb{barInset + (track - length) * fraction, length, track};
 }
 bool ScrollView::claims_pointer(layout::Point p) const {
     if (!thumb()) { return false; }
@@ -276,7 +278,7 @@ bool ScrollView::on_pointer(const PointerEvent& e) {
         if (e.kind == PointerEvent::Kind::move) {
             const float room = t->track - t->length;
             if (room > 0) {
-                const float fraction = std::clamp((along - grab_ - barInset) / room, 0.f, 1.f);
+                const auto fraction = std::clamp((double(along) - grab_ - barInset) / room, 0.0, 1.0);
                 set_scroll_offset(fraction * scroll_limit());
             }
             return true;
@@ -297,7 +299,7 @@ bool ScrollView::on_pointer(const PointerEvent& e) {
     } else {
         const auto page = vertical ? bounds().height : bounds().width;
         const auto next = scroll_offset() + (along < t->start ? -page : page);
-        set_scroll_offset(std::clamp(next, 0.f, scroll_limit()));
+        set_scroll_offset(std::clamp(next, 0.0, scroll_limit()));
     }
     return true;
 }
@@ -348,7 +350,7 @@ bool ScrollView::on_key(const KeyEvent& e) {
     else if (e.key == (vertical ? VK_UP : VK_LEFT)) { next -= 16; }
     else if (e.key == (vertical ? VK_DOWN : VK_RIGHT)) { next += 16; }
     else { return false; }
-    next = std::clamp(next, 0.f, scroll_limit());
+    next = std::clamp(next, 0.0, scroll_limit());
     if (next == scroll_offset()) { return false; }
     set_scroll_offset(next);
     return true;

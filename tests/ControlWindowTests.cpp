@@ -845,6 +845,24 @@ int overlay(const testing::Options& options) {
     SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, MAKELPARAM(px(10), px(30)));
     flush(window);
     require(list->selected() == 3, "The overlay took a press meant for a row");
+    list->set_items({1'000'000, [](std::size_t i) { return std::to_wstring(i); }});
+    list->set_scroll_offset(21'600'000);
+    flush(window);
+    require(layer.Parent() == frame && frame.Offset().y == -21'600'000 && list->row_bounds(900001).y == 21'600'024,
+        "Rebasing moved the overlay out of document coordinates");
+    SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(px(10), px(30)));
+    SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, MAKELPARAM(px(10), px(30)));
+    flush(window);
+    require(list->selected() == 900001, "A deep press did not pass through the overlay");
+    const auto scroll = automation_peer(*list).query<IScrollProvider>();
+    THROW_IF_FAILED(scroll->SetScrollPercent(UIA_ScrollPatternNoScroll, 93.75));
+    const auto offset = list->scroll_limit() * 15 / 16;
+    require(list->scroll_offset() == offset, "Automation rounded a deep scroll position");
+    THROW_IF_FAILED(scroll->Scroll(ScrollAmount_NoAmount, ScrollAmount_SmallIncrement));
+    require(list->scroll_offset() == offset + 16, "Automation lost the fractional part of a scroll");
+    THROW_IF_FAILED(scroll->SetScrollPercent(UIA_ScrollPatternNoScroll, 0));
+    flush(window);
+    require(frame.Offset().y == 0, "The overlay kept the old origin after returning to the top");
     list->set_overlay(nullptr);
     flush(window);
     require(!layer.Parent(), "Removing the overlay left it in the window");

@@ -141,6 +141,10 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Changed
 
+- `Element::set_scroll_offset`, `scroll_offset`, `scroll_limit` and the offset and limit
+  in `ScrollView::ScrollPosition` now use `double`. Small wheel steps and presses near row
+  edges keep their precision in long lists. Whole-list overlays and `row_bounds()` still use
+  single-precision document coordinates.
 - Hover enters from parent to child and leaves from child to parent. An input
   handler can remove its own element without leaving an ancestor hovered.
 - Disconnecting a signal releases its callback as soon as running calls return.

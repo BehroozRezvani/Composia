@@ -308,6 +308,9 @@ void height_batch() {
     tree.update_layout();
     require(list->visible_rows().first == 31 && list->row_bounds(32).y == 630 && list->index_at({8, 1}) == 32 &&
         list->row_bounds(33).height == 20 && list->scroll_limit() == 1300, "Shrinking the anchor or restoring disclosure");
+    auto* anchor = tree.hit_test({8, 0});
+    require(anchor && anchor->accessibility() && anchor->accessibility()->name == L"31",
+        "Shrinking the anchor lost the visible part of the row");
     for (auto range : {ui::List::RowRange{10, 9}, ui::List::RowRange{70, 71}}) {
         rejected = false;
         try { list->refresh_heights(range); } catch (const std::out_of_range&) { rejected = true; }
@@ -955,7 +958,102 @@ int multiselect(const testing::Options&) {
     return 0;
 }
 
+// At 36 million DIPs a float cannot tell the last two DIPs of a row from the next row.
+// Check the actual pointer route as well as the list's lookup and the row's painted bounds.
+void deep_scroll() {
+    using Kind = PointerEvent::Kind;
+    using Mouse = PointerEvent::Button;
+    ui::Items items{1'000'000, [](std::size_t i) { return std::to_wstring(i); }};
+    auto list = std::make_shared<ui::List>(L"Rows", items, 72, 720);
+    ElementTree tree(list);
+    tree.set_viewport({380, 720});
+    tree.update_layout();
+    const auto check = [&](float y, std::size_t index) {
+        auto* row = tree.hit_test({8, y});
+        require(row && row->accessibility() && row->accessibility()->name == std::to_wstring(index) &&
+            list->index_at({8, y}) == index, "A deep pointer hit the wrong row");
+        return row;
+    };
+    int changes{};
+    auto redirect = list->on_visible_rows_changed([&](ui::List::RowRange range) {
+        if (range.first == 400000) { list->set_scroll_offset(36'000'000); }
+    });
+    auto watch = list->on_scroll([&](const auto& position) {
+        ++changes;
+        require(position.offset == list->scroll_offset() && list->visible_rows().first == 500000,
+            "Reported a scroll before the visible rows settled");
+        check(70, 500000);
+    });
+    list->set_scroll_offset(28'800'000);
+    tree.update_layout();
+    redirect.disconnect();
+    check(71.75f, 500000);
+    check(72, 500001);
+    tree.pointer({Kind::down, {8, 70}, Mouse::left});
+    tree.pointer({Kind::up, {8, 70}, Mouse::left});
+    require(list->selected() == 500000, "A press chose the next row");
+    require(tree.pointer({Kind::wheel, {8, 40}, {}, -1.f / 32}), "Dropped a small wheel delta");
+    tree.update_layout();
+    require(changes == 2 && list->scroll_offset() == 36'000'001.5 &&
+        check(70.5f, 500001)->viewport_bounds().y == 70.5f, "Rounded a deep scroll");
+    watch.disconnect();
+
+    // Cross a block boundary in both directions while the row under the pointer stays live.
+    list->set_scroll_offset(8191);
+    tree.update_layout();
+    auto* crossing = check(24, 114);
+    list->set_scroll_offset(8209.5);
+    tree.update_layout();
+    require(check(0, 114) == crossing && crossing->viewport_bounds().y == -1.5f, "Rebasing replaced or moved a row");
+    list->set_scroll_offset(8191);
+    tree.update_layout();
+    require(check(17, 114) == crossing && crossing->viewport_bounds().y == 17, "Scrolling back lost the row");
+
+    // The last page can start between whole DIPs.
+    float firstHeight = 40;
+    items.height = [&](std::size_t i) { return i == 0 ? firstHeight : i % 2 ? 33.5f : 40.f; };
+    list->set_items(items);
+    tree.set_viewport({380, 100.25f});
+    tree.update_layout();
+    list->reveal(999999);
+    tree.update_layout();
+    require(list->scroll_offset() == 36'749'899.75 && list->scroll_offset() == list->scroll_limit() &&
+        check(66.75f, 999999)->viewport_bounds().y == 66.75f, "Rounded the bottom of a long list");
+    check(66.5f, 999998);
+    firstHeight += 0.5f;
+    require(list->refresh_heights({0, 1}), "Missed a change above the last page");
+    tree.update_layout();
+    require(list->scroll_offset() == 36'749'900.25 && check(66.75f, 999999)->viewport_bounds().y == 66.75f,
+        "Refreshing a height lost the fractional inset");
+    list->animate_rows({999998, 999999}, false, std::chrono::milliseconds{0}, {});
+    tree.update_layout();
+    require(list->scroll_limit() == 36'749'860.25 && check(66.75f, 999999)->viewport_bounds().y == 66.75f,
+        "Closing rows rounded the last page");
+}
+
+void reveal_row_content() {
+    ui::Items items{1'000'000, [](std::size_t i) { return std::to_wstring(i); }};
+    auto button = std::make_shared<ui::Button>(L"Open", [] {});
+    items.content = [&](std::size_t i) { return i == 1 ? button : nullptr; };
+    auto list = std::make_shared<ui::List>(L"Rows", items, 40, 120);
+    ElementTree tree(list);
+    tree.set_viewport({200, 120});
+    list->select(1);
+    list->set_scroll_offset(50);
+    tree.update_layout();
+    require(button->request_focus() && list->scroll_offset() == 40, "Focus left the top of a row clipped");
+    list->set_scroll_offset(36'000'000);
+    tree.update_layout();
+    require(button->focused(), "Moving a retained row above the canvas cleared focus");
+    require(list->request_focus() && tree.move_focus(), "Tab could not reach the retained row");
+    tree.update_layout();
+    require(button->focused() && list->scroll_offset() == 40 && tree.hit_test({8, 1}) == button.get(),
+        "Tab did not reveal the focused row");
+}
+
 int virtualization(const testing::Options&) {
+    deep_scroll();
+    reveal_row_content();
     std::size_t labels{};
     auto list = std::make_shared<ui::List>(L"Library", ui::Items{1000000, [&](std::size_t i) {
         ++labels;
@@ -1225,8 +1323,9 @@ int positions(const testing::Options&) {
     tree.set_viewport({160, 400});
     tree.update_layout();
     const auto place = [&](std::size_t index) {
+        const auto y = list->row_bounds(index).y - list->scroll_offset();
         for (const auto& row : list->children().front()->children().front()->children()) {
-            if (row->bounds().y == static_cast<float>(list->row_bounds(index).y)) {
+            if (row->viewport_bounds().y == y) {
                 return std::pair{row->accessibility()->positionInSet, row->accessibility()->sizeOfSet};
             }
         }

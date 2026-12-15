@@ -204,12 +204,12 @@ bool Element::interactive() const noexcept {
     return enabled() && (!w || w->enabled());
 }
 
-void Element::set_scroll_offset(float value) {
+void Element::set_scroll_offset(double value) {
     check_mutation();
     if (layout_.kind != ElementLayout::Kind::scroll || !std::isfinite(value)) {
         throw std::invalid_argument("Expected a scroll container and a finite offset");
     }
-    value = std::max(0.0f, value);
+    value = std::max(0.0, value);
     if (scrollOffset_ == value) { return; }
     scrollOffset_ = value;
     mark_layout(false);
@@ -498,19 +498,25 @@ Element* ElementTree::hit_test(Point p) {
 
 bool Element::reveal(bool scroll) {
     Rect box{0, 0, bounds_.width, bounds_.height};
+    std::optional<double> item;
     for (auto* p = this; p; p = p->parent_) {
+        if (item && p->layout_.kind != ElementLayout::Kind::scroll) { continue; }
         if (p != this && p->layout_.kind == ElementLayout::Kind::scroll) {
             const bool vertical = p->layout_.axis == layout::Axis::vertical;
             auto& start = vertical ? box.y : box.x;
             const float length = vertical ? box.height : box.width;
             const float viewport = vertical ? p->bounds_.height : p->bounds_.width;
-            const float delta = start < 0 ? start : std::max(0.0f, start + std::min(viewport, length) - viewport);
-            const float offset = std::clamp(p->scrollOffset_ + delta, 0.0f, p->scrollLimit_);
-            start -= offset - p->scrollOffset_;
+            const auto position = item.value_or(p->scrollOffset_) + start;
+            const auto first = position - std::max(0.0f, viewport - length);
+            const auto target = std::clamp(p->scrollOffset_, first, position);
+            const auto offset = std::clamp(target, 0.0, p->scrollLimit_);
+            start = static_cast<float>(position - offset);
             if (scroll) { p->set_scroll_offset(offset); }
         }
         box = intersection(box, p->local_clip());
         if (empty(box)) { return false; }
+        item = p->scroll_item_start();
+        if (item) { continue; }
         box.x += p->bounds_.x;
         box.y += p->bounds_.y;
     }

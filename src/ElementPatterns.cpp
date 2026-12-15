@@ -710,7 +710,7 @@ HRESULT ElementProvider::SetScrollPercent(double h, double v) noexcept {
         if (!element->scrollLimit_) {
             return UIA_E_INVALIDOPERATION;
         }
-        element->set_scroll_offset(float(p * element->scrollLimit_ / 100));
+        element->set_scroll_offset(p * element->scrollLimit_ / 100);
         window.elements().update_layout();
         return S_OK;
     }
@@ -747,7 +747,7 @@ HRESULT ElementProvider::Scroll(ScrollAmount h, ScrollAmount v) noexcept {
         if (!element->scrollLimit_) {
             return UIA_E_INVALIDOPERATION;
         }
-        element->set_scroll_offset(std::clamp(element->scroll_offset() + delta, 0.f, element->scrollLimit_));
+        element->set_scroll_offset(std::clamp(element->scroll_offset() + delta, 0.0, element->scrollLimit_));
         window.elements().update_layout();
         return S_OK;
     }

@@ -89,9 +89,9 @@ public:
     // Notify UI Automation after a model-backed container has updated its selection.
     void notify_selection_changed();
     // Scroll containers have at most one child. Scroll distance is clamped during layout.
-    void set_scroll_offset(float);
-    [[nodiscard]] float scroll_offset() const noexcept { return scrollOffset_; }
-    [[nodiscard]] float scroll_limit() const noexcept { return scrollLimit_; }
+    void set_scroll_offset(double);
+    [[nodiscard]] double scroll_offset() const noexcept { return scrollOffset_; }
+    [[nodiscard]] double scroll_limit() const noexcept { return scrollLimit_; }
     [[nodiscard]] bool focused() const noexcept;
     // Focused, and the window shows keyboard focus (Window::focus_visible): draw a focus ring.
     [[nodiscard]] bool focus_visible() const noexcept;
@@ -131,7 +131,15 @@ protected:
     // ElementWindow runs layout before it opens its surface for a paint or a snapshot, so the
     // callback may draw surfaces of its own.
     void observe_layout(bool value = true) noexcept { observeLayout_ = value; }
+    [[nodiscard]] bool layout_pending() const noexcept { return arrangeDirty_; }
     virtual void on_layout_updated() {}
+    // A virtualized scroller can lay out its children near the viewport. The extent and the
+    // content coordinate at the child's origin stay precise even for a very long document.
+    struct ScrollLayout { double extent, origin; };
+    virtual ScrollLayout scroll_layout(float length) const noexcept { return {length, 0}; }
+    // When revealing a descendant, a virtualized item can give its position directly in the
+    // scroller, before the intermediate layout containers clip it to their current window.
+    virtual std::optional<double> scroll_item_start() const noexcept { return {}; }
     // Host lifecycle hooks may invalidate paint. Leave tree structure and focus unchanged.
     virtual void on_focus_changed(bool) {}
     virtual void on_detaching() noexcept {}
@@ -191,7 +199,8 @@ private:
     std::optional<layout::Rect> clip_;
     layout::Size preferred_{}, desired_{}, constraint_{};
     layout::Point offset_{};
-    float grow_{}, basis_{}, basisCross_{}, scrollOffset_{}, scrollLimit_{};
+    float grow_{}, basis_{}, basisCross_{};
+    double scrollOffset_{}, scrollLimit_{};
     int z_{};
     bool measureDirty_{true}, arrangeDirty_{true}, orderDirty_{true}, orderedBands_{}, focusable_{}, enabled_{true}, detaching_{};
     bool focusOnPress_{true};

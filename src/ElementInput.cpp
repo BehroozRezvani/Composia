@@ -74,7 +74,7 @@ bool ElementTree::pointer(PointerEvent event) {
             const float page = event.wheelAxis == layout::Axis::vertical ? element.bounds_.height - p.top - p.bottom
                                                                          : element.bounds_.width - p.left - p.right;
             const float step = event.wheelPages ? std::max(line, page) : event.wheelLines * line;
-            const float offset = std::clamp(element.scrollOffset_ - event.wheelDelta * step, 0.0f, element.scrollLimit_);
+            const auto offset = std::clamp(element.scrollOffset_ - double(event.wheelDelta) * step, 0.0, element.scrollLimit_);
             if (offset != element.scrollOffset_) {
                 element.set_scroll_offset(offset);
                 return true;

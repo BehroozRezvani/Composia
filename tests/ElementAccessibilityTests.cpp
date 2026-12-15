@@ -227,13 +227,13 @@ void provider_contracts(Controls& f) {
     require(FAILED(scroll->Scroll(ScrollAmount_SmallIncrement, ScrollAmount_NoAmount)) &&
             FAILED(scroll->SetScrollPercent(UIA_ScrollPatternNoScroll, 101)) && !f.list->scroll_offset(),
             "An invalid scroll moved the list");
-    const auto step = [&](ScrollAmount amount, float expected) {
+    const auto step = [&](ScrollAmount amount, double expected) {
         THROW_IF_FAILED(scroll->Scroll(ScrollAmount_NoAmount, amount));
         require(f.list->scroll_offset() == expected, "Automation scrolled by the wrong amount");
     };
     step(ScrollAmount_SmallIncrement, 16);
     step(ScrollAmount_SmallDecrement, 0);
-    step(ScrollAmount_LargeIncrement, std::min(f.list->bounds().height, f.list->scroll_limit()));
+    step(ScrollAmount_LargeIncrement, std::min(double(f.list->bounds().height), f.list->scroll_limit()));
     step(ScrollAmount_LargeDecrement, 0);
 
     // A client can keep a pattern while its metadata and editability change.

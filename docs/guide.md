@@ -498,9 +498,10 @@ heights throw `std::invalid_argument` and leave the old geometry in place.
 When constructing a row the list queries its label, content, command and
 metadata. Keep the model and the list intact until those queries finish.
 
-`set_overlay` lays a `HostedVisual` over all the rows: it scrolls with them, and `row_bounds`
+`set_overlay` lays a `HostedVisual` over all the rows. It scrolls with them, and `row_bounds`
 gives each row's place in it, so an application can glide an indicator from row to row with a
-compositor animation on its own visual.
+compositor animation on its own visual. These document coordinates are floats. For exact
+alignment far down a long list, put a visual in the row's `Items::content`.
 
 For large lists, supply an `Items` count and indexed label callback. The list realizes
 the rows covering the viewport, including partially visible rows. A single-selection list also

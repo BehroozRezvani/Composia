@@ -15,6 +15,12 @@ namespace composia::controls {
 namespace {
 namespace interactions = winrt::Windows::UI::Composition::Interactions;
 
+// Between changes of origin the rows move together. Keep the whole first row on the canvas.
+double canvas_origin(double first) noexcept {
+    constexpr double block = 4096;
+    return std::floor(first / block) * block;
+}
+
 bool selection_required(const List& list) {
     const auto* state = list.accessibility();
     return state && state->selection && state->selection->required;
@@ -92,6 +98,10 @@ public:
         if (list.items_.content) {
             if (auto content = list.items_.content(i)) { add(std::move(content)); }
         }
+    }
+    std::optional<double> scroll_item_start() const noexcept override {
+        if (owner) { return owner->top(index); }
+        return {};
     }
     bool automation_focusable() const noexcept override {
         return owner && !separator && owner->focusable() && !(owner->animation_ && owner->animation_->hiding(index));
@@ -533,11 +543,13 @@ bool List::discard_row(std::shared_ptr<Element> child) {
     return *alive;
 }
 void List::position_row(Row& row) {
-    const auto box = row_bounds(row.index);
+    const auto y = top(row.index);
+    const auto visible = static_cast<float>(top(row.index + 1) - y);
+    const auto width = row_width();
     const auto height = row_height(row.index);
-    row.set_offset({0, box.y});
-    row.set_preferred_size({box.width, height});
-    row.set_clip(box.height < height ? std::optional{layout::Rect{0, 0, box.width, box.height}} : std::nullopt);
+    row.set_offset({0, static_cast<float>(y - origin_)});
+    row.set_preferred_size({width, height});
+    row.set_clip(visible < height ? std::optional{layout::Rect{0, 0, width, visible}} : std::nullopt);
 }
 
 void List::show_range(double extent) {
@@ -629,6 +641,12 @@ void List::on_layout_updated() {
     if (bounds().width > 0 && bounds().height > 0) {
         if (const auto start = row_at(offset)) { range = {*start, rows_before(offset + bounds().height)}; }
     }
+    const auto origin = canvas_origin(top(range.first));
+    if (origin != origin_) {
+        origin_ = origin;
+        if (overlayFrame_) { overlayFrame_->set_offset({0, -static_cast<float>(origin_)}); }
+        invalidate_measure();
+    }
     for (auto n = realized_count(); n > 0; --n) {
         auto& row = static_cast<Row&>(*rows_->children()[n - 1]);
         if ((multiple_ || selected() != row.index) && current_ != row.index && (row.index < range.first || row.index >= range.end || top(row.index) == top(row.index + 1))) {
@@ -639,8 +657,12 @@ void List::on_layout_updated() {
         if (animation_ && i < animation_->range.end && top(i) == top(i + 1)) { i = animation_->range.end; }
         else { realize(i++); }
     }
-    // Both notifications see the rows of the new position realized.
-    if (std::exchange(visible_, range) != range) { visibleChanged_.emit(range); }
+    // Let new rows and a changed canvas origin settle before observers hit-test them.
+    if (layout_pending()) { return; }
+    if (std::exchange(visible_, range) != range) {
+        visibleChanged_.emit(range);
+        if (layout_pending()) { return; }
+    }
     ScrollView::on_layout_updated();
 }
 bool List::on_context_menu(const ContextMenuEvent& e) {
@@ -745,10 +767,11 @@ bool List::refresh_heights(RowRange range) {
     if (first) {
         const auto start = top(*first);
         const auto bottom = top(*first + 1);
-        auto offset = static_cast<float>(std::min(start + inset, bottom));
-        if (offset < start) { offset = std::nextafter(offset, std::numeric_limits<float>::max()); }
-        if (offset >= bottom) { offset = std::nextafter(offset, 0.f); }
-        set_scroll_offset(offset);
+        // If the row shrank past the inset, leave part of it visible even after the canvas
+        // translation rounds to a float.
+        const auto origin = canvas_origin(start);
+        const auto last = std::nextafter(static_cast<float>(bottom - origin), 0.f);
+        set_scroll_offset(std::clamp(start + inset, start, std::max(start, origin + last)));
     }
     rows_->set_preferred_size({0, static_cast<float>(top(items_.count))});
     invalidate_measure();   // A batch can move rows without changing the total extent.
@@ -756,10 +779,20 @@ bool List::refresh_heights(RowRange range) {
 }
 void List::set_overlay(std::shared_ptr<HostedVisual> overlay) {
     if (overlay == overlay_) { return; }
-    if (overlay) { validate_child(overlay.get()); }
-    if (overlay_) { content_->remove(*overlay_); }
+    std::shared_ptr<Element> frame;
+    if (overlay) {
+        validate_child(overlay.get());
+        // The visual spans the document. Its frame moves independently of the rows and
+        // stays behind them for hit testing. Composition paints the visual above both.
+        frame = std::make_shared<Element>();
+        frame->set_z_index(-1);
+        frame->set_offset({0, -static_cast<float>(origin_)});
+        frame->add(overlay);
+        content_->add(frame);
+    }
+    if (overlayFrame_) { content_->remove(*overlayFrame_); }
+    overlayFrame_ = std::move(frame);
     overlay_ = std::move(overlay);
-    if (overlay_) { content_->add(overlay_); }
 }
 float List::row_width() const noexcept {
     return std::max(0.f, bounds().width - (reserveGutter_ ? scrollbar_gutter() : 0));
@@ -770,11 +803,11 @@ layout::Rect List::row_bounds(std::size_t index) const {
 }
 void List::reveal(std::size_t index) {
     if (index >= items_.count) { throw std::out_of_range("Invalid list index"); }
-    const auto y = static_cast<float>(top(index));
-    const auto height = static_cast<float>(top(index + 1) - top(index));
+    const auto y = top(index);
+    const auto height = top(index + 1) - y;
     if (y < scroll_offset()) { set_scroll_offset(y); }
     else if (y + height > scroll_offset() + bounds().height) {
-        set_scroll_offset(y + std::min(height, bounds().height) - bounds().height);
+        set_scroll_offset(y + std::min(height, double(bounds().height)) - bounds().height);
     }
 }
 bool List::activate_selected() {
@@ -921,7 +954,7 @@ bool List::navigate(const KeyEvent& e) {
                     // Keep the separator above a group with its first item when both fit.
                     auto first = candidate;
                     while (first && separator(first - 1) && top(candidate + 1) - top(first - 1) <= bounds().height) { --first; }
-                    if (top(first) < scroll_offset()) { set_scroll_offset(static_cast<float>(top(first))); }
+                    if (top(first) < scroll_offset()) { set_scroll_offset(top(first)); }
                 }
             }
             return true;

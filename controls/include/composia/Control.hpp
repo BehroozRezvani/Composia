@@ -138,7 +138,8 @@ public:
 
     // Where the view is scrolled to, how far it can scroll, and how long its viewport is, in DIPs.
     struct ScrollPosition {
-        float offset{}, limit{}, viewport{};
+        double offset{}, limit{};
+        float viewport{};
         bool operator==(const ScrollPosition&) const = default;
     };
 

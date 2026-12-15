@@ -172,9 +172,10 @@ Size Element::layout_children(Size available, bool arranging, layout::Point orig
         auto& child = *children_.front();
         const auto extent = child.measure(intrinsic);
         if (arranging) {
-            scrollLimit_ = std::max(0.0f, main(extent) - main(available));
+            const auto range = scroll_layout(main(extent));
+            scrollLimit_ = std::max(0.0, range.extent - main(available));
             scrollOffset_ = std::min(scrollOffset_, scrollLimit_);
-            place(child, -scrollOffset_, std::max(main(extent), main(available)));
+            place(child, static_cast<float>(range.origin - scrollOffset_), std::max(main(extent), main(available)));
         }
         return layout_.viewportLength ? size(*layout_.viewportLength, cross(extent)) : extent;
     }

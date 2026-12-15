@@ -128,7 +128,8 @@ public:
     // spans the whole list, for decorations across rows, such as an indicator that glides from
     // row to row. Null removes it.
     void set_overlay(std::shared_ptr<HostedVisual>);
-    // Where a row is in the overlay's coordinates, realized or not.
+    // Where a row is in the overlay's coordinates, realized or not. At large document
+    // offsets these float coordinates can lose detail. Put precise decorations in the row.
     [[nodiscard]] layout::Rect row_bounds(std::size_t) const;
     bool navigate(const KeyEvent&);
     bool type_ahead(std::wstring_view);
@@ -164,6 +165,7 @@ private:
     void show_range(double);
     // Where row i starts in the content, and how tall it is, in DIPs; top(count) is the extent.
     [[nodiscard]] double top(std::size_t) const noexcept;
+    ScrollLayout scroll_layout(float) const noexcept override { return {top(items_.count), origin_}; }
     [[nodiscard]] float row_height(std::size_t) const noexcept;
     // How many rows start before the content offset y.
     [[nodiscard]] std::size_t rows_before(double y) const noexcept;
@@ -212,6 +214,8 @@ private:
     std::shared_ptr<Element> content_, rows_;   // The rows, under the overlay.
     bool discardingRow_{};
     std::shared_ptr<HostedVisual> overlay_;
+    std::shared_ptr<Element> overlayFrame_;
+    double origin_{};   // Document position at the top of the rows' canvas.
     Items items_;
     class Heights;
     std::unique_ptr<Heights> heights_;   // Only for variable heights or separators.
