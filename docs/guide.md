@@ -556,9 +556,14 @@ false. An invalid range throws `std::out_of_range`. Nonpositive or nonfinite
 heights throw `std::invalid_argument` and leave the old geometry in place.
 When constructing a row the list queries its label, content, command and
 metadata. Keep the model and the list intact until those queries finish.
-For a tree, a screen reader or a call to `Element::position_in_set()` can ask for
-the levels of rows outside the viewport. Keep the old model's levels available
-until `set_items` or `replace_items` finishes replacing its rows.
+
+For a tree, the first request for a row's position or set size reads levels
+up to the nearest shallower row in each direction. For a top-level row this
+can scan the entire model on the UI thread. Screen readers and callers of
+`Element::position_in_set()` share the result for all siblings. Keep `level`
+cheap and the old model's levels available until `set_items` or `replace_items`
+finishes replacing its rows. A tree with `expanded` and only top-level rows
+can omit `level` to avoid the scan.
 
 `set_overlay` lays a `HostedVisual` over all the rows. It scrolls with them, and `row_bounds`
 gives each row's place in it, so an application can glide an indicator from row to row with a
