@@ -42,6 +42,8 @@ public:
     explicit TextBox(Options, std::wstring_view initialText = {}, Painter = {});
     ~TextBox() override;
     [[nodiscard]] std::wstring text() const;
+    // Leave the keyboard with the input method while it is composing text.
+    [[nodiscard]] bool composing() const;
     void set_text(std::wstring_view); // Replaces the document and resets undo history.
     [[nodiscard]] bool modified() const; // Rich Edit's modification flag, available during input dispatch.
     void mark_saved();

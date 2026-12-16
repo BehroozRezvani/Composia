@@ -593,6 +593,131 @@ bool pump_until(const std::function<bool()>& condition) {
     return true;
 }
 
+int auto_suggest(const testing::Options& options) {
+    testing::reset_keyboard();
+    Application app(options.warp);
+    using Suggest = controls::AutoSuggest;
+    auto root = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+    auto editor = std::make_shared<TextBox>(TextBox::Options{.name = L"City"});
+    auto other = std::make_shared<controls::Toggle>(L"Nearby");
+    root->add(editor);
+    root->add(other);
+    ElementWindow window(app, L"Suggestions", 240, 120, root);
+    window.show(SW_SHOWNORMAL);
+    flush(window);
+    require(window.focus_element(*editor), "The editor did not take focus");
+    std::vector<Suggest::Reply> replies;
+    auto query = [&](std::wstring text, Suggest::Reply reply) {
+        require(text == editor->text(), "The query missed the current text");
+        replies.push_back(std::move(reply));
+    };
+    require(testing::throws<std::invalid_argument>([&] { Suggest missing(window, {}, query); }) &&
+        testing::throws<std::invalid_argument>([&] { Suggest missing(window, editor, {}); }) &&
+        testing::throws<std::invalid_argument>([&] { Suggest shortList(window, editor, query, 24, 0); }) &&
+        testing::throws<std::invalid_argument>([&] {
+            Suggest secret(window, std::make_shared<TextBox>(TextBox::Options{.name = L"Secret", .passwordChar = L'*'}), query);
+        }), "Suggestions accepted an invalid editor, query or popup height");
+    editor->set_accessibility({.automationId = L"city", .controlType = UIA_EditControlTypeId, .controllerFor = {other}});
+    auto suggest = std::make_unique<Suggest>(window, editor, query, 24, 72);
+    std::vector<std::size_t> chosen;
+    auto watch = suggest->on_accept([&](std::size_t i) {
+        require(!suggest->expanded() && editor->focused(), "Accepting left the popup open or took focus");
+        chosen.push_back(i);
+    });
+    const auto edit = [&](std::wstring_view text) {
+        const auto before = replies.size();
+        editor->select(0, -1);
+        editor->replace_selection(text);
+        require(pump_until([&] { return replies.size() > before; }), "An edit did not ask for suggestions");
+    };
+    // Preview runs in the application loop, before Rich Edit sees the key.
+    const auto press = [&](unsigned key) {
+        THROW_IF_WIN32_BOOL_FALSE(PostMessageW(window.hwnd(), WM_KEYDOWN, key, 1));
+        PostQuitMessage(0);
+        app.run();
+    };
+    edit(L"B");
+    edit(L"Be");
+    replies[0]({L"Bonn"});
+    require(!suggest->expanded(), "A late answer opened the popup");
+    replies[1]({L"Bern", L"Berlin"});
+    require(suggest->expanded() && editor->focused() && GetFocus() == window.hwnd(), "Suggestions took the keyboard");
+    replies[1]({L"Belgrade"});
+    const auto* a = editor->accessibility();
+    require(a->automationId == L"city" && a->controllerFor.size() == 2 &&
+        a->controllerFor.back().lock().get() == &suggest->popup(), "The editor did not point to the suggestions");
+    RECT popupBox{};
+    THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(suggest->popup_window()->hwnd(), &popupBox));
+    require(std::abs(popupBox.right - popupBox.left - std::lround(editor->bounds().width * window.scale())) <= 1,
+        "The popup did not match the editor width");
+    press(VK_DOWN);
+    press(VK_DOWN);
+    require(suggest->popup().current() == 1 && editor->text() == L"Be", "A preview edited the text");
+    press(VK_RETURN);
+    require(editor->text() == L"Berlin" && chosen == std::vector<std::size_t>{1}, "Enter missed the suggestion");
+    require(editor->undo() && editor->text() == L"Be", "Accepting a suggestion lost the edit history");
+    require(pump_until([&] { return replies.size() == 3; }), "Undo did not start a new query");
+    replies[2]({L"Bern"});
+    press(VK_ESCAPE);
+    require(!suggest->expanded() && editor->text() == L"Be" && chosen.size() == 1, "Escape committed a suggestion");
+    edit(L"Lo");
+    replies.back()({L"London", L"Lodz"});
+    const auto popup = suggest->popup_window()->hwnd();
+    SendMessageW(popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(8, 8));
+    SendMessageW(popup, WM_LBUTTONUP, 0, MAKELPARAM(8, 8));
+    require(editor->text() == L"London" && chosen == std::vector<std::size_t>{1, 0}, "Click missed the suggestion");
+    edit(L"Lu");
+    require(window.focus_element(*other), "Could not leave the editor");
+    replies.back()({L"Luton"});
+    require(!suggest->expanded(), "A late answer followed the focus");
+    editor->set_text(L"");
+    require(window.focus_element(*editor), "Could not return to the editor");
+    edit(L"Lu");
+    replies.back()({L"Luton"});
+    SendMessageW(suggest->popup_window()->hwnd(), WM_CANCELMODE, 0, 0);
+    require(!suggest->expanded() && editor->accessibility()->controllerFor.size() == 1 &&
+        editor->accessibility()->controllerFor.front().lock() == other, "Dismissal changed the editor's other links");
+    edit(L"Ly");
+    press(VK_ESCAPE);
+    replies.back()({L"Lyon"});
+    require(!suggest->expanded(), "Escape let a pending answer open the popup");
+    edit(L"Ma");
+    replies.back()({});
+    require(!suggest->expanded(), "An empty reply opened the popup");
+    edit(L"Mi");
+    replies.back()({L"Milan"});
+    press(VK_RETURN);
+    require(!suggest->expanded() && editor->text() == L"Mi", "Enter accepted without a preview");
+    edit(L"Mo");
+    replies.back()({L"Monaco"});
+    press(VK_TAB);
+    require(!suggest->expanded() && other->focused() && editor->text() == L"Mo", "Tab without a preview took focus");
+    require(window.focus_element(*editor), "Could not focus the field after Tab");
+    edit(L"Mu");
+    replies.back()({L"Munich"});
+    press(VK_DOWN);
+    // The queued Tab reaches preview before the edit's posted notification.
+    THROW_IF_WIN32_BOOL_FALSE(PostMessageW(window.hwnd(), WM_KEYDOWN, VK_TAB, 1));
+    editor->replace_selection(L"x");
+    PostQuitMessage(0);
+    app.run();
+    require(other->focused() && editor->text() != L"Munich", "An obsolete preview swallowed Tab");
+    require(window.focus_element(*editor), "Could not focus the field after an edit");
+    edit(L"Li");
+    suggest.reset();
+    replies.back()({L"Lima"});
+    require(editor->text() == L"Li", "A late answer changed the released editor");
+    suggest = std::make_unique<Suggest>(window, editor, [](std::wstring, Suggest::Reply reply) { reply({L"Paris"}); });
+    auto release = suggest->on_accept([&](std::size_t) { suggest.reset(); });
+    editor->select(0, -1);
+    editor->replace_selection(L"Pa");
+    require(pump_until([&] { return suggest->expanded(); }), "A synchronous answer was lost");
+    press(VK_DOWN);
+    press(VK_TAB);
+    require(!suggest && editor->focused() && editor->text() == L"Paris", "Tab did not accept the preview");
+    return 0;
+}
+
 // Without a PopupHost, a dropdown's list shows in a popup window below the trigger, as wide as
 // it, while the trigger keeps the keyboard.
 int dropdown_window(const testing::Options& options) {
@@ -1012,5 +1137,6 @@ int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"interaction", interaction}, {"fixture", fixture}, {"tokens", tokens}, {"scrollbar-drawing", scrollbar},
         {"separator-drawing", separator_drawing}, {"menu-states", menu_states},
         {"dropdown-window", dropdown_window}, {"menu-window", menu_window}, {"context-menu", context_menu},
+        {"auto-suggest", auto_suggest},
         {"overlay", overlay}, {"live-rows", live_rows}, {"selection-providers", selection_providers}, {"row-drag", row_drag}});
 }

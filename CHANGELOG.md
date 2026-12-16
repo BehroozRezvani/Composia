@@ -17,6 +17,9 @@ an intermediate checkout should assign the wheel fields by name.
   `Element::on_enabled_changed` observes changes to an element's own enabled flag.
 - `Splitter` reports pane sizes during a drag and when it ends, and supports the keyboard
   and UI Automation RangeValue on either axis.
+- `AutoSuggest` shows suggestions for a single-line `TextBox`. Answers can arrive later
+  without replacing the suggestions for a newer edit. `TextBox::composing()` reports
+  whether an input method is composing text.
 
 - `List::refresh_heights` updates a range without rebuilding the view. Lists share
   selection state across keyboard, pointer and UI Automation requests.

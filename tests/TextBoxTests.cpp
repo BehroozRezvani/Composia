@@ -405,7 +405,7 @@ int composition_input(const testing::Options& options) {
         client.join();
         if (inputError) { std::rethrow_exception(inputError); }
         if (clientError) { std::rethrow_exception(clientError); }
-        require(box->text() == L"にほん", "TSF preedit did not appear in the editor");
+        require(box->composing() && !first->composing() && box->text() == L"にほん", "TSF preedit did not appear in the editor");
         wil::com_ptr<ITextRangeProvider> span;
         THROW_IF_FAILED(peer->GetActiveComposition(span.put()));
         require(span && range_text(*span) == L"にほん", "The reader lost the composing text");
@@ -415,7 +415,7 @@ int composition_input(const testing::Options& options) {
         require(box->text() == L"日本" && first->text() == L"Draft",
                 "TSF commit reached the wrong field or lost preedit");
         THROW_IF_FAILED(peer->GetActiveComposition(span.put()));
-        require(!span, "A committed composition was still active");
+        require(!span && !box->composing(), "A committed composition was still active");
     }
     app.close();
     return 0;

@@ -24,7 +24,7 @@ static wil::com_ptr<ITfThreadMgr> thread_manager() {
     THROW_IF_FAILED(CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(manager.put())));
     return manager;
 }
-wil::com_ptr<ITfContext> TextBox::Host::Peer::focused_context(ITfContext* popping) const {
+static wil::com_ptr<ITfContext> editor_context(HWND window, ITfContext* popping = nullptr) {
     auto manager = thread_manager();
     wil::com_ptr<ITfDocumentMgr> focused;
     THROW_IF_FAILED(manager->GetFocus(focused.put()));
@@ -40,8 +40,26 @@ wil::com_ptr<ITfContext> TextBox::Host::Peer::focused_context(ITfContext* poppin
     wil::com_ptr<ITfContextView> view;
     THROW_IF_FAILED(context->GetActiveView(view.put()));
     HWND hwnd{};
-    if (!view || FAILED(view->GetWnd(&hwnd)) || hwnd != host->hwnd()) { return {}; }
+    if (!view || FAILED(view->GetWnd(&hwnd)) || hwnd != window) { return {}; }
     return context;
+}
+wil::com_ptr<ITfContext> TextBox::Host::Peer::focused_context(ITfContext* popping) const {
+    return editor_context(host->hwnd(), popping);
+}
+bool TextBox::composing() const {
+    if (!focused() || !host_->active) { return false; }
+    const auto window = host_->hwnd();
+    if (!window || GetFocus() != window) { return false; }
+    if (const auto input = ImmGetContext(window)) {
+        const auto length = ImmGetCompositionStringW(input, GCS_COMPSTR, nullptr, 0);
+        ImmReleaseContext(window, input);
+        if (length > 0) { return true; }
+    }
+    // Rich Edit can still accept ordinary input when text services are unavailable.
+    try {
+        const auto context = editor_context(window);
+        return context && active_composition(*context);
+    } catch (const wil::ResultException&) { return false; }
 }
 struct TextBox::Host::Peer::Subscription {
     Peer* owner{}; // Inert until registration succeeds and again before UnadviseSink.

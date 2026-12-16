@@ -388,6 +388,7 @@ auto follow = app.on_appearance_changed([&](const composia::Appearance& appearan
 | Slider | Drag on either axis, including past its ends. Arrows, Home, End and Page Up/Down adjust the same value exposed by RangeValue. Vertical sliders increase upwards. |
 | Splitter | Drag to size the pane before the divider, keeping the keyboard where it was. Tab reaches the divider for arrows, Home, End and Page Up/Down. The axis is the direction of travel. Right, Down and Page Down increase the size. |
 | TextBox | The retained editor handles text selection, clipboard, undo, IME and UIA Text. |
+| AutoSuggest | Connect a single-line editor to a query. Up, Down and Page Up/Down preview results. Enter, Tab or a click accepts a choice. Escape dismisses the suggestions. |
 | ScrollView | Set its content, axis and preferred viewport length. Wheel, arrows, paging and UIA Scroll share its offset. While the content overflows, a scrollbar over the far edge widens under the pointer; drag its thumb, or press its track to page. `set_scrollbar_renderer` draws it from its track, thumb and state, instead of the thin bar in the foreground color. `set_scrollbar(false)` hides it. |
 | List | One tab stop supports arrows, paging, Home/End, prefix search and single or multiple selection. Double-click or Enter activates the current row. Headings can be current without being selected. In multiple selection, Ctrl+Up and Ctrl+Down move the current row independently. Shift+Up and Shift+Down extend the range. A right click moves to the row under it before `on_context_requested` runs. A keyboard request appears below the current row. |
 | Dropdown | Without a `PopupHost` above it, the list shows in a `PopupWindow` below the trigger and as wide as it, which can reach past the window's edges; the trigger keeps the keyboard either way. Open with a press, Enter, Space, F4 or an arrow. Preview with arrows or typing. Click or Enter commits. Escape discards the preview. A row that cannot be selected, such as a heading, is never committed: choosing it leaves the popup open. |
@@ -412,6 +413,29 @@ the size in DIPs and a flag. Size the pane on each change and save the size when
 is true, on release, a key or an automation request. If capture is lost, the last size
 stands without a final notification. When the window changes size,
 `set_range(minimum, maximum, value)` updates the limits and size silently.
+
+`AutoSuggest` keeps the keyboard in an existing `TextBox`. Give it the editor's
+`ElementWindow`, the editor and a query. It asks for suggestions on a nonempty edit
+while the editor has focus. Answer once with the labels in display order. An empty
+answer leaves the popup closed. The application chooses how to search.
+
+```cpp
+ui::AutoSuggest cities(window, editor, [&](std::wstring text, ui::AutoSuggest::Reply reply) {
+    reply(matchingCities(text));
+});
+cities.set_row_renderer(drawCity);
+auto picked = cities.on_accept([&](std::size_t) { rememberCity(editor->text()); });
+```
+
+For a search off the UI thread, post the reply back with `Application::post`.
+Answers for an older edit, a closed popup or a released controller do nothing.
+Keep the controller for as long as the field needs suggestions and destroy it before
+its window. The popup uses the list renderer and a window of its own. Accepting a
+suggestion replaces the editor's text in one undoable edit. With no preview, Tab
+continues to the next control. Password fields never take suggestions. While the
+input method is composing text, it keeps its navigation and acceptance keys.
+UI Automation links the editor to the open list. Use `set_tokens` to match the
+window's theme and call `close()` if layout moves the editor within the window.
 
 Wrap the window content in one `PopupHost` to host dropdowns and menus above sibling
 controls. It places each popup below or above its trigger according to the available

@@ -1,4 +1,5 @@
 #include <composia/Picker.hpp>
+#include <composia/TextBox.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -275,14 +276,17 @@ bool Picker::open() {
     if (*alive) { update_host_layout(); }
     return *alive && expanded();
 }
-RECT Picker::screen_anchor(const ElementWindow& owner) const {
-    const auto box = viewport_bounds(true);
+namespace {
+RECT screen_rect(const ElementWindow& owner, const Element& anchor) {
+    const auto box = anchor.viewport_bounds(true);
     const float scale = owner.scale();
     RECT rect{std::lround(box.x * scale), std::lround(box.y * scale), std::lround((box.x + box.width) * scale),
         std::lround((box.y + box.height) * scale)};
     MapWindowPoints(owner.hwnd(), nullptr, reinterpret_cast<POINT*>(&rect), 2);
     return rect;
 }
+}
+RECT Picker::screen_anchor(const ElementWindow& owner) const { return screen_rect(owner, *this); }
 bool Picker::open_window(ElementWindow& owner) {
     const auto box = viewport_bounds(true);
     if (box.width <= 0 || box.height <= 0) { return false; }
@@ -430,4 +434,138 @@ bool Picker::on_key(const KeyEvent& e) {
     if (e.down && !e.alt && (e.key == VK_DOWN || e.key == VK_UP)) { return open(); }
     return Pressable::on_key(e);
 }
+
+AutoSuggest::AutoSuggest(ElementWindow& owner, std::shared_ptr<TextBox> editor, Query query, float rowHeight, float maxHeight)
+    : owner_(owner), editor_(std::move(editor)), query_(std::move(query)),
+      list_(std::make_shared<List>(editor_ ? editor_->options().name : L"", Items{}, rowHeight, maxHeight)), maxHeight_(maxHeight) {
+    if (!editor_ || editor_->options().multiline || editor_->options().passwordChar || !query_ ||
+        !std::isfinite(maxHeight) || maxHeight <= 0) {
+        throw std::invalid_argument("Expected a single-line editor, a query and a positive popup height");
+    }
+    list_->set_focusable(false);
+    list_->popupFocus_ = true;
+    list_->cueWindow_ = &owner_;
+    text_ = editor_->text();
+    textChanged_ = editor_->on_text_changed([this] { changed(); });
+    focus_ = editor_->on_focus([this](bool focused) {
+        if (focused) { text_ = editor_->text(); } else { close(); }
+    });
+    keys_ = owner_.on_key_preview([this](const KeyEvent& e) { return key(e); });
+    activation_ = list_->on_activate([this](std::size_t index) { accept(index); });
+}
+AutoSuggest::~AutoSuggest() {
+    lifetime_.end();
+    keys_.disconnect();
+    textChanged_.disconnect();
+    focus_.disconnect();
+    activation_.disconnect();
+    list_->cueWindow_ = nullptr;
+    if (!window_) { return; }
+    try {
+        closed_.disconnect();
+        link_popup(false);
+        window_->close();
+        owner_.application().retire(std::move(window_));
+    } catch (...) { LOG_CAUGHT_EXCEPTION(); }
+}
+void AutoSuggest::set_tokens(std::optional<StyleTokens> tokens) {
+    list_->set_tokens(tokens);
+    if (window_) { style_popup(*window_, list_->tokens()); }
+}
+bool AutoSuggest::editing() const {
+    return owner_.hwnd() && owner_.focused() && owner_.elements().focused() == editor_.get() &&
+        editor_->interactive() && !editor_->options().readOnly;
+}
+void AutoSuggest::link_popup(bool open) {
+    const auto* info = editor_->accessibility();
+    const auto linked = [this](const auto& target) { return target.lock() == list_; };
+    if (open == (info && std::ranges::any_of(info->controllerFor, linked))) { return; }
+    auto a = info ? *info : ElementAccessibility{.controlType = UIA_EditControlTypeId};
+    if (open) { a.controllerFor.push_back(list_); }
+    else { std::erase_if(a.controllerFor, linked); }
+    editor_->set_accessibility(std::move(a));
+}
+void AutoSuggest::close() {
+    ++generation_;
+    if (expanded()) { window_->close(); }
+}
+void AutoSuggest::changed() {
+    if (!editing()) { text_ = editor_->text(); close(); return; }
+    if (editor_->composing()) { close(); return; }
+    const auto alive = lifetime_.watch();
+    auto text = editor_->text();
+    if (text == text_) { return; }
+    text_ = text;
+    close();
+    if (!alive() || text.empty() || text_ != text) { return; }
+    // A query may answer synchronously or keep the reply. The editor can already
+    // contain another edit when its coalesced change notification is still queued.
+    auto reply = lifetime_.guard([this, generation = generation_](std::vector<std::wstring> labels) {
+        if (generation != generation_ || !editing() || text_ != editor_->text()) { return; }
+        ++generation_;
+        if (!labels.empty()) { present(std::move(labels)); }
+    });
+    auto query = query_;
+    query(std::move(text), std::move(reply));
+}
+void AutoSuggest::present(std::vector<std::wstring> labels) {
+    const auto alive = lifetime_.watch();
+    const auto generation = generation_;
+    owner_.elements().update_layout();
+    if (!alive() || generation_ != generation || !editing() || editor_->composing() || text_ != editor_->text()) { return; }
+    const auto anchor = screen_rect(owner_, *editor_);
+    if (IsRectEmpty(&anchor)) { return; }
+    if (window_ && (!window_->hwnd() || window_->owner_hwnd() != GetAncestor(owner_.hwnd(), GA_ROOT))) {
+        closed_.disconnect();
+        window_->set_content({});
+        owner_.application().retire(std::move(window_));
+    }
+    list_->set_items(Items::strings(std::move(labels)));
+    const auto height = static_cast<float>(std::min(double(maxHeight_), list_->top(list_->items().count)));
+    list_->set_layout({ElementLayout::Kind::scroll, layout::Axis::vertical, 0, 1, height});
+    if (!window_) {
+        PopupWindow::Options options;
+        options.activation = PopupWindow::Activation::keep_owner_focus;
+        options.consumeAnchorPress = false;
+        window_ = std::make_unique<PopupWindow>(owner_, list_, list_->name(), options);
+        closed_ = window_->on_closed(lifetime_.guard([this](PopupWindow::CloseReason) {
+            if (!expanded()) { link_popup(false); }
+        }));
+        style_popup(*window_, list_->tokens());
+    }
+    window_->show_below(anchor, {editor_->bounds().width, height}, PopupWindow::Below::match_width);
+    if (alive() && expanded()) { link_popup(true); }
+}
+bool AutoSuggest::key(const KeyEvent& e) {
+    if (!e.down || e.alt || e.control || e.shift || (!expanded() && e.key != VK_ESCAPE)) { return false; }
+    switch (e.key) {
+    case VK_UP: case VK_DOWN: case VK_PRIOR: case VK_NEXT: case VK_RETURN: case VK_TAB: case VK_ESCAPE: break;
+    default: return false;
+    }
+    if (!editing() || editor_->composing()) { close(); return false; }
+    if (e.key == VK_ESCAPE) {
+        const bool open = expanded();
+        close();
+        return open;
+    }
+    // Rich Edit can already have the next edit before it posts the change.
+    if (editor_->text() != text_) { close(); return false; }
+    if (e.key != VK_RETURN && e.key != VK_TAB) { return list_->navigate(e); }
+    if (!list_->current()) { close(); return false; }
+    return (e.keyData & (1L << 30)) || list_->activate_selected();
+}
+void AutoSuggest::accept(std::size_t index) {
+    if (!expanded() || !editing() || editor_->composing() || editor_->text() != text_) { close(); return; }
+    const auto alive = lifetime_.watch();
+    const auto editor = editor_;
+    auto label = list_->items().label(index);
+    close();
+    if (!alive() || !editing() || editor->text() != text_) { return; }
+    editor->select(0, -1);
+    editor->replace_selection(label);
+    if (!alive()) { return; }
+    text_ = editor->text();
+    accepted_.emit(index);
+}
+
 }

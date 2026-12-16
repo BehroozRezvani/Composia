@@ -1,5 +1,6 @@
 #pragma once
 #include <composia/List.hpp>
+#include <composia/Lifetime.hpp>
 #include <composia/PopupWindow.hpp>
 
 namespace composia::controls {
@@ -114,6 +115,45 @@ private:
     Signal<std::size_t> activated_;
     Signal<PopupWindow::CloseReason> closed_;
     Connection activation_, windowClosed_;
+};
+
+// Suggestions for a single-line editor. Keep the owner window alive while using the
+// controller. Answer a query on the UI thread, now or later. A late answer is ignored.
+class AutoSuggest final {
+public:
+    using Reply = std::function<void(std::vector<std::wstring>)>;
+    using Query = std::function<void(std::wstring, Reply)>;
+    AutoSuggest(ElementWindow& owner, std::shared_ptr<TextBox> editor, Query,
+                float rowHeight = 32, float maxPopupHeight = 192);
+    ~AutoSuggest();
+    AutoSuggest(const AutoSuggest&) = delete;
+    AutoSuggest& operator=(const AutoSuggest&) = delete;
+    void close();
+    [[nodiscard]] bool expanded() const noexcept { return window_ && window_->is_open(); }
+    [[nodiscard]] const List& popup() const noexcept { return *list_; }
+    [[nodiscard]] PopupWindow* popup_window() const noexcept { return window_.get(); }
+    void set_row_renderer(List::RowRenderer renderer) { list_->set_row_renderer(std::move(renderer)); }
+    void set_tokens(std::optional<StyleTokens>);
+    // After the suggestion replaces the text. The editor keeps focus and undo history.
+    Connection on_accept(std::function<void(std::size_t)> f) { return accepted_.connect(std::move(f)); }
+private:
+    void changed();
+    void present(std::vector<std::wstring>);
+    void link_popup(bool);
+    bool key(const KeyEvent&);
+    void accept(std::size_t);
+    [[nodiscard]] bool editing() const;
+    ElementWindow& owner_;
+    std::shared_ptr<TextBox> editor_;
+    Query query_;
+    std::shared_ptr<List> list_;
+    std::unique_ptr<PopupWindow> window_;
+    float maxHeight_;
+    std::wstring text_;
+    std::size_t generation_{};
+    Lifetime lifetime_;
+    Signal<std::size_t> accepted_;
+    Connection textChanged_, focus_, keys_, activation_, closed_;
 };
 
 class Dropdown final : public Picker {

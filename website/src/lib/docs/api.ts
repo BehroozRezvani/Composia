@@ -352,6 +352,7 @@ const topics: Record<string, Record<string, string>> = {
   Picker: {
     'class Picker :': 'Picker',
     'class ContextMenu': 'ContextMenu',
+    'class AutoSuggest final': 'AutoSuggest',
     'class Dropdown final': 'Dropdown',
     'class Menu final': 'Menu',
   },

@@ -152,6 +152,7 @@ public:
     Connection on_expand(std::function<void(std::size_t, bool)> f) { return expand_.connect(std::move(f)); }
 private:
     friend class Picker;
+    friend class AutoSuggest;
     friend class PopupHost;
     friend class ContextMenu;
     class Row;
