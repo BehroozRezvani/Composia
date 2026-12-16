@@ -34,7 +34,7 @@ check_layer(src/ElementLayout.cpp composia/Element.hpp)
 check_layer(controls/include/composia/Command.hpp composia/Signal.hpp)
 check_layer(controls/include/composia/Control.hpp composia/Appearance.hpp composia/Command.hpp composia/Element.hpp)
 check_layer(controls/include/composia/List.hpp composia/Control.hpp composia/ElementAccessibility.hpp)
-check_layer(controls/include/composia/Picker.hpp composia/List.hpp composia/PopupWindow.hpp)
+check_layer(controls/include/composia/Picker.hpp composia/List.hpp composia/Lifetime.hpp composia/PopupWindow.hpp)
 
 # On the Ninja presets, also check what the compiler actually included, including
 # indirect and macro-expanded paths. Keep the source checks usable before building.
