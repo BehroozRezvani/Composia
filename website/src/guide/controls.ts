@@ -18,7 +18,11 @@ void caption(ScopedSurfaceDraw& d, std::wstring_view value, float x, float width
     auto* layout = t.layout().get();
     THROW_IF_FAILED(layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
     THROW_IF_FAILED(layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER));
-    d.context()->DrawTextLayout({x, 0}, layout, d.solid_brush(rgb), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    auto* dc = d.context().get();
+    auto brush = d.solid_brush(rgb);
+    dc->PushAxisAlignedClip({x, 0, x + width, height}, D2D1_ANTIALIAS_MODE_ALIASED);
+    dc->DrawTextLayout({x, 0}, layout, brush);
+    dc->PopAxisAlignedClip();
 }`
 const host = (root: string) => `ElementWindow window{app, L"Composia", 420, 220, ${root}};
 window.elements().set_background(0xffffff);`

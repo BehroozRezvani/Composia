@@ -363,6 +363,13 @@ preferred size for your design. Focus, hover, press, selected state and disabled
 are available on every `Control`. The retained textbox keeps its Rich Edit painter and
 text operations. Use `state_of(box)` in that painter and call `draw_text` and `draw_caret`.
 
+An element already clips its renderer to its bounds. To clip a label to a smaller box,
+call `PushAxisAlignedClip` with `D2D1_ANTIALIAS_MODE_ALIASED`, draw the label with
+`DrawTextLayout` and call `PopAxisAlignedClip`. Only the clip edges snap to pixels.
+The glyphs keep their smoothing. On Intel HD Graphics 5500, `D2D1_DRAW_TEXT_OPTIONS_CLIP`
+can leave gaps in later fills when an edge falls between pixels. At 125% scale, for
+example, 10 DIPs span 12.5 pixels.
+
 Composia draws nothing for a control without a renderer. The tokens hold the colors for the
 foreground, background, accent and the text on it, hover, pressed, border, focus ring and
 disabled content, with padding, corner radius and font size. A control passes its renderer
