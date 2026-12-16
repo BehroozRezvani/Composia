@@ -140,6 +140,28 @@ private:
     Signal<double> changed_;
 };
 
+// A divider that moves along the given axis. Its value is the size of the pane before it.
+class Splitter final : public Control {
+public:
+    Splitter(std::wstring name, double minimum, double maximum, double value,
+             layout::Axis = layout::Axis::horizontal, double step = 16);
+    [[nodiscard]] double value() const noexcept;
+    [[nodiscard]] layout::Axis axis() const noexcept { return axis_; }
+    // Reflect the space available and the size the pane took, without raising on_resize.
+    void set_range(double minimum, double maximum, double value);
+    // The size in DIPs and whether to keep it. A drag reports changes, then its final
+    // size on release. Losing capture cancels the final notification.
+    Connection on_resize(std::function<void(double, bool)> f) { return resized_.connect(std::move(f)); }
+private:
+    bool on_pointer(const PointerEvent&) override;
+    bool on_key(const KeyEvent&) override;
+    void resize(double);
+    layout::Axis axis_;
+    double offset_{}, last_{};
+    bool moved_{};
+    Signal<double, bool> resized_;
+};
+
 // Scrolls its content on one axis. While the content overflows, a scrollbar lies over its far
 // edge: it widens under the pointer, its thumb can be dragged, and a press on its track pages
 // towards the press. A scrollbar renderer draws it; without one it is a thin bar in the

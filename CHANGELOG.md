@@ -15,6 +15,8 @@ an intermediate checkout should assign the wheel fields by name.
 
 - `RadioGroup` gives a set of radio buttons one selection, one Tab stop and arrow navigation.
   `Element::on_enabled_changed` observes changes to an element's own enabled flag.
+- `Splitter` reports pane sizes during a drag and when it ends, and supports the keyboard
+  and UI Automation RangeValue on either axis.
 
 - `List::refresh_heights` updates a range without rebuilding the view. Lists share
   selection state across keyboard, pointer and UI Automation requests.

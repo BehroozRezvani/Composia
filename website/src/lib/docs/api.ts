@@ -333,6 +333,7 @@ const topics: Record<string, Record<string, string>> = {
     'class Toggle final': 'Toggle',
     'class RadioGroup final': 'RadioGroup',
     'class Slider final': 'Slider',
+    'class Splitter final': 'Splitter',
     'class ScrollView :': 'ScrollView',
     'explicit ScrollView(': 'Scrolling and scrollbars',
   },

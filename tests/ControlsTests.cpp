@@ -55,8 +55,100 @@ void radio_group() {
     require(testing::throws<std::out_of_range>([&] { group->select(3); }), "A missing radio option could be selected");
 }
 
+void splitter() {
+    using Axis = layout::Axis;
+    using Kind = PointerEvent::Kind;
+    using Mouse = PointerEvent::Button;
+    require(testing::throws<std::invalid_argument>([] { ui::Splitter bad(L"Size", 80, 40, 60); }),
+        "A splitter accepted reversed limits");
+    require(testing::throws<std::invalid_argument>([] { ui::Splitter bad(L"Size", 0, 40, 0, Axis::vertical, 0); }),
+        "A splitter accepted a zero step");
+    for (auto axis : {Axis::horizontal, Axis::vertical}) {
+        const bool across = axis == Axis::horizontal;
+        auto root = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack, axis});
+        auto pane = std::make_shared<Element>();
+        pane->set_focusable(true);
+        auto divider = std::make_shared<ui::Splitter>(L"Pane size", 40, 120, 60, axis, 5);
+        const auto place = [&](double v) {
+            const auto length = static_cast<float>(v);
+            pane->set_preferred_size(across ? layout::Size{length, 0} : layout::Size{0, length});
+        };
+        place(60);
+        root->add(pane);
+        root->add(divider);
+        ElementTree tree(root);
+        tree.set_viewport({200, 200});
+        std::vector<double> changes;
+        unsigned finished{};
+        auto watch = divider->on_resize([&](double v, bool done) {
+            place(v);
+            changes.push_back(v);
+            if (done) { ++finished; }
+        });
+        const auto at = [&](float v) { return across ? layout::Point{v, 10} : layout::Point{10, v}; };
+        require(pane->request_focus(), "The pane did not take focus");
+        tree.pointer({Kind::down, at(62), Mouse::left});
+        tree.pointer({Kind::up, at(62), Mouse::left});
+        require(changes.empty(), "A click resized the pane");
+        tree.pointer({Kind::down, at(62), Mouse::left});
+        tree.pointer({Kind::move, at(72)});
+        tree.pointer({Kind::up, at(72), Mouse::right});
+        tree.pointer({Kind::move, at(82)});
+        require(pane->focused() && divider->state().pressed && divider->value() == 80 && !finished,
+            "A moving splitter lost its grip or took focus");
+        tree.pointer({Kind::move, at(190)});
+        tree.pointer({Kind::move, at(180)});
+        tree.pointer({Kind::up, at(180), Mouse::left});
+        require(changes == std::vector<double>{70, 80, 120, 120} && finished == 1 && !divider->state().pressed,
+            "The splitter repeated a limit or missed the release");
+        tree.pointer({Kind::down, at(122), Mouse::left});
+        tree.pointer({Kind::move, at(0)});
+        divider->set_enabled(false);
+        divider->set_enabled(true);
+        tree.pointer({Kind::up, at(90), Mouse::left});
+        require(divider->value() == 40 && finished == 1, "Lost capture committed the drag");
+        divider->set_range(20, 150, 80);
+        require(testing::throws<std::invalid_argument>([&] { divider->set_range(20, 150, 151); }),
+            "The splitter took a size outside the range");
+        require(changes.size() == 5 && divider->request_focus(), "Layout raised a resize or the splitter refused focus");
+        tree.key({static_cast<unsigned>(across ? VK_RIGHT : VK_DOWN), true});
+        require(divider->value() == 85 && finished == 2, "A splitter key moved the wrong way");
+        tree.key({VK_NEXT, true});
+        require(divider->value() == 105, "Page Down moved against the arrow");
+        tree.key({VK_PRIOR, true});
+        require(divider->value() == 85, "Page Up did not restore the pane size");
+        tree.key({VK_END, true});
+        tree.key({VK_END, true});
+        require(divider->value() == 150 && finished == 5, "End missed or repeated the new limit");
+        tree.key({static_cast<unsigned>(across ? VK_LEFT : VK_UP), true});
+        require(divider->value() == 145, "The splitter did not step back");
+        tree.key({VK_HOME, true});
+        require(divider->value() == 20, "Home missed the new minimum");
+        tree.pointer({Kind::down, at(22), Mouse::left});
+        tree.pointer({Kind::move, at(48), Mouse::left});
+        divider->set_range(20, 44, 44);
+        place(44);
+        tree.pointer({Kind::up, at(48), Mouse::left});
+        require(changes.back() == 44 && finished == 8, "Release overwrote the size taken by the pane");
+        tree.pointer({Kind::down, at(46), Mouse::left});
+        tree.pointer({Kind::move, at(36)});
+        tree.key({VK_HOME, true});
+        require(!divider->state().pressed && divider->value() == 20 && finished == 9, "A key left the drag active");
+        tree.pointer({Kind::down, at(22), Mouse::left});
+        tree.pointer({Kind::move, at(70)});
+        tree.key({VK_END, true});
+        tree.pointer({Kind::up, at(70), Mouse::left});
+        require(!divider->state().pressed && divider->value() == 44 && finished == 10, "End lost the final drag size");
+        tree.pointer({Kind::down, at(46), Mouse::left});
+        tree.pointer({Kind::move, at(32)});
+        root->remove(*divider);
+        require(!divider->state().pressed && divider->value() == 30 && finished == 10, "Detaching committed a drag");
+    }
+}
+
 int behaviour(const testing::Options&) {
     radio_group();
+    splitter();
     ui::Observable<int> number{0};
     std::vector<int> changes;
     auto watch = number.on_change([&](int value) { changes.push_back(value); });

@@ -386,6 +386,7 @@ auto follow = app.on_appearance_changed([&](const composia::Appearance& appearan
 | Toggle | Pointer release, Space, Enter or UIA Toggle changes the checked state. `on_change` also observes programmatic changes. |
 | RadioGroup | One Tab stop for a fixed set of choices. Arrows wrap past disabled options, Home and End go to the first and last enabled options. A press, `select` or UIA SelectionItem makes the same choice. `on_selection` runs once per change. |
 | Slider | Drag on either axis, including past its ends. Arrows, Home, End and Page Up/Down adjust the same value exposed by RangeValue. Vertical sliders increase upwards. |
+| Splitter | Drag to size the pane before the divider, keeping the keyboard where it was. Tab reaches the divider for arrows, Home, End and Page Up/Down. The axis is the direction of travel. Right, Down and Page Down increase the size. |
 | TextBox | The retained editor handles text selection, clipboard, undo, IME and UIA Text. |
 | ScrollView | Set its content, axis and preferred viewport length. Wheel, arrows, paging and UIA Scroll share its offset. While the content overflows, a scrollbar over the far edge widens under the pointer; drag its thumb, or press its track to page. `set_scrollbar_renderer` draws it from its track, thumb and state, instead of the thin bar in the foreground color. `set_scrollbar(false)` hides it. |
 | List | One tab stop supports arrows, paging, Home/End, prefix search and single or multiple selection. Double-click or Enter activates the current row. Headings can be current without being selected. In multiple selection, Ctrl+Up and Ctrl+Down move the current row independently. Shift+Up and Shift+Down extend the range. A right click moves to the row under it before `on_context_requested` runs. A keyboard request appears below the current row. |
@@ -405,6 +406,12 @@ for (std::size_t i = 0; i < order->children().size(); ++i) {
 }
 auto changed = order->on_selection([&](std::size_t i) { sortByDate(i == 0); });
 ```
+
+Put a `Splitter` between the panes in a row or column. Its `on_resize` handler receives
+the size in DIPs and a flag. Size the pane on each change and save the size when the flag
+is true, on release, a key or an automation request. If capture is lost, the last size
+stands without a final notification. When the window changes size,
+`set_range(minimum, maximum, value)` updates the limits and size silently.
 
 Wrap the window content in one `PopupHost` to host dropdowns and menus above sibling
 controls. It places each popup below or above its trigger according to the available

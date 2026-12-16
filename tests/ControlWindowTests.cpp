@@ -385,6 +385,22 @@ int selection_providers(const testing::Options& options) {
     flush(window);
     SendMessageW(window.hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
     radio_selection(window);
+    auto divider = std::make_shared<ui::Splitter>(L"Pane width", 40, 120, 60);
+    root->add(divider);
+    auto range = automation_peer(*divider).query<IRangeValueProvider>();
+    bool finished{};
+    auto resized = divider->on_resize([&](double value, bool done) { finished = done && value == 72.5; });
+    THROW_IF_FAILED(range->SetValue(72.5));
+    require(finished && divider->value() == 72.5 && range->SetValue(130) == E_INVALIDARG,
+        "Automation did not resize the pane within its limits");
+    double step{}, page{};
+    THROW_IF_FAILED(range->get_SmallChange(&step));
+    THROW_IF_FAILED(range->get_LargeChange(&page));
+    divider->set_enabled(false);
+    require(step == 16 && page == 64 && divider->accessibility()->controlType == UIA_ThumbControlTypeId &&
+        range->SetValue(90) == static_cast<HRESULT>(UIA_E_ELEMENTNOTENABLED) && divider->value() == 72.5,
+        "Automation missed the splitter steps or ignored its disabled state");
+    root->remove(*divider);
     provider_lifetime(window, ui::ListSelection::single);
     provider_lifetime(window, ui::ListSelection::multiple);
     tree_positions(window);

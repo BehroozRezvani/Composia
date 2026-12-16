@@ -303,6 +303,87 @@ bool Slider::on_pointer(const PointerEvent& e) {
     return true;
 }
 
+Splitter::Splitter(std::wstring name, double minimum, double maximum, double value, layout::Axis axis, double step)
+    : Control(std::move(name), UIA_ThumbControlTypeId), axis_(axis) {
+    if (step <= 0) { throw std::invalid_argument("A splitter needs a positive step"); }
+    const bool across = axis == layout::Axis::horizontal;
+    set_preferred_size(across ? layout::Size{9, 0} : layout::Size{0, 9});
+    set_cursor(across ? Cursor::resize_horizontal : Cursor::resize_vertical);
+    set_focus_on_press(false);
+    auto a = *accessibility();
+    a.value = ElementAccessibility::RangeValue{value, minimum, maximum, step, step * 4,
+                                              [this](double v) { resize(v); }};
+    set_accessibility(std::move(a));
+}
+double Splitter::value() const noexcept { return std::get<ElementAccessibility::RangeValue>(accessibility()->value).value; }
+void Splitter::set_range(double minimum, double maximum, double value) {
+    const auto& range = std::get<ElementAccessibility::RangeValue>(accessibility()->value);
+    if (minimum == range.minimum && maximum == range.maximum) {
+        if (range.value != value) { set_accessible_value(value); }
+        return;
+    }
+    auto a = *accessibility();
+    auto& r = std::get<ElementAccessibility::RangeValue>(a.value);
+    r.minimum = minimum;
+    r.maximum = maximum;
+    r.value = value;
+    set_accessibility(std::move(a));
+}
+void Splitter::resize(double next) {
+    const bool dragging = state().pressed;
+    if (dragging) { release_pointer(); }
+    if (value() == next && !(dragging && moved_)) { return; }
+    set_accessible_value(next);
+    resized_.emit(next, true);
+}
+bool Splitter::on_key(const KeyEvent& e) {
+    // RangeValue increases upwards. A splitter follows the pointer down the page.
+    if (!focused() || !e.down || e.alt || e.control || e.shift) { return false; }
+    const auto& r = std::get<ElementAccessibility::RangeValue>(accessibility()->value);
+    double next = r.value;
+    switch (e.key) {
+    case VK_UP: next -= r.smallChange; break;
+    case VK_DOWN: next += r.smallChange; break;
+    case VK_PRIOR: next -= r.largeChange; break;
+    case VK_NEXT: next += r.largeChange; break;
+    default: return false;
+    }
+    resize(std::clamp(next, r.minimum, r.maximum));
+    return true;
+}
+bool Splitter::on_pointer(const PointerEvent& e) {
+    using Kind = PointerEvent::Kind;
+    if (e.kind != Kind::move && e.button != PointerEvent::Button::left) { return false; }
+    if (e.kind == Kind::down ? state().pressed : !state().pressed) { return false; }
+    if (e.kind != Kind::down && e.kind != Kind::move && e.kind != Kind::up) { return false; }
+    // The splitter itself moves during the drag. Keep the grab point in the viewport.
+    const auto box = viewport_bounds();
+    const double at = axis_ == layout::Axis::horizontal ? box.x + e.position.x : box.y + e.position.y;
+    if (e.kind == Kind::down) {
+        if (!capture_pointer()) { return false; }
+        offset_ = value() - at;
+        last_ = at;
+        moved_ = false;
+        set_pressed(true);
+        return true;
+    }
+    const auto& r = std::get<ElementAccessibility::RangeValue>(accessibility()->value);
+    // Layout may have rounded or clamped the size since the last move.
+    const auto next = at == last_ ? r.value : std::clamp(offset_ + at, r.minimum, r.maximum);
+    last_ = at;
+    const bool changed = next != r.value;
+    if (changed) {
+        moved_ = true;
+        set_accessible_value(next);
+        if (!state().pressed) { return true; }
+    }
+    if (e.kind == Kind::up) {
+        release_pointer();
+        if (moved_) { resized_.emit(value(), true); }
+    } else if (changed) { resized_.emit(value(), false); }
+    return true;
+}
+
 ScrollView::ScrollView(std::wstring name, layout::Axis axis, float viewportLength)
     : Control(std::move(name), UIA_PaneControlTypeId, {ElementLayout::Kind::scroll, axis, 0, 1, viewportLength}), axis_(axis) {
     set_preferred_size(axis == layout::Axis::vertical ? layout::Size{96, viewportLength} : layout::Size{viewportLength, 32});
