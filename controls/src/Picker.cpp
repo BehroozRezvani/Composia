@@ -561,11 +561,19 @@ void AutoSuggest::accept(std::size_t index) {
     auto label = list_->items().label(index);
     close();
     if (!alive() || !editing() || editor->text() != text_) { return; }
+    // Rich Edit lets a replacement exceed the typing limit and can stop at a line break.
+    const auto limit = editor->options().maxLength;
+    const auto invalid = [](wchar_t c) {
+        return c == L'\0' || c == L'\r' || c == L'\n' || c == L'\v' || c == L'\f' ||
+            c == L'\x85' || c == L'\u2028' || c == L'\u2029';
+    };
+    if ((limit > 0 && label.size() > static_cast<std::size_t>(limit)) || label.size() >= LONG_MAX ||
+        std::ranges::any_of(label, invalid)) { return; }
     editor->select(0, -1);
     editor->replace_selection(label);
     if (!alive()) { return; }
     text_ = editor->text();
-    accepted_.emit(index);
+    if (text_ == label) { accepted_.emit(index); }
 }
 
 }

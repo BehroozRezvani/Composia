@@ -438,9 +438,14 @@ For a search off the UI thread, post the reply back with `Application::post`.
 Answers for an older edit, a closed popup or a released controller do nothing.
 Keep the controller for as long as the field needs suggestions and destroy it before
 its window. The popup uses the list renderer and a window of its own. Accepting a
-suggestion replaces the editor's text in one undoable edit. With no preview, Tab
-continues to the next control. Password fields never take suggestions. While the
-input method is composing text, it keeps its navigation and acceptance keys.
+suggestion replaces the editor's text in one undoable edit. `on_accept` receives
+the index in the reply only if the editor contains the whole label. A line break,
+an embedded null or a label longer than the current limit closes the popup
+without changing the text. `maxLength` counts UTF-16 code units. Zero means no limit.
+
+With no preview, Tab continues to the next control. Password fields never take
+suggestions. While the input method is composing text, it keeps its navigation
+and acceptance keys.
 UI Automation links the editor to the open list. Use `set_tokens` to match the
 window's theme and call `close()` if layout moves the editor within the window.
 

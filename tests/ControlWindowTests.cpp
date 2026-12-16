@@ -703,6 +703,36 @@ int auto_suggest(const testing::Options& options) {
     app.run();
     require(other->focused() && editor->text() != L"Munich", "An obsolete preview swallowed Tab");
     require(window.focus_element(*editor), "Could not focus the field after an edit");
+
+    const auto accepted = chosen.size();
+    edit(L"Be");
+    replies.back()({L"Berlin"});
+    press(VK_DOWN);
+    editor->set_max_length(3);
+    press(VK_RETURN);
+    require(!suggest->expanded() && editor->text() == L"Be" && chosen.size() == accepted,
+        "A suggestion bypassed a limit set during preview");
+    edit(L"B");
+    replies.back()({L"Berlin", L"Ber"});
+    press(VK_DOWN);
+    press(VK_DOWN);
+    press(VK_RETURN);
+    require(editor->text() == L"Ber" && chosen.size() == accepted + 1 && chosen.back() == 1,
+        "A suggestion at the limit lost its place in the reply");
+    editor->set_max_length(0);
+    for (const auto c : {L'\n', L'\r', L'\v', L'\f', L'\x85', L'\u2028', L'\u2029', L'\0'}) {
+        const auto text = editor->text() == L"Be" ? L"B" : L"Be";
+        edit(text);
+        editor->select(0, 1);
+        replies.back()({std::wstring{L"Berlin"} + c + L"Germany"});
+        require(suggest->expanded(), "Missing suggestion to click");
+        SendMessageW(popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(8, 8));
+        SendMessageW(popup, WM_LBUTTONUP, 0, MAKELPARAM(8, 8));
+        const auto selection = editor->selection();
+        require(!suggest->expanded() && editor->text() == text && selection.start == 0 && selection.end == 1 &&
+            chosen.size() == accepted + 1, "Clicking an invalid suggestion changed the editor or accepted the label");
+    }
+
     edit(L"Li");
     suggest.reset();
     replies.back()({L"Lima"});
