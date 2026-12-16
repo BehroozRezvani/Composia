@@ -304,8 +304,10 @@ action can destroy the control. Destroying the window or the tree from inside it
 not safe: post the destruction (`Application::post`) instead. `post()` callbacks and `Timer`s
 also run inside modal loops, such as a native menu's or a dialog's, so a callback can find its
 window disabled or gone. `measure_content`, `arrange` and `paint` must leave tree properties and
-structure alone. An element that calls `observe_layout()` hears of each layout in
-`on_layout_updated`, once its bounds are final: it may change the layout there (another pass
+structure alone. An element that calls `observe_layout()` hears of its own layout in
+`on_layout_updated`, once its bounds are final. Moving an ancestor can leave the element's
+own layout unchanged. To place a window over a pane, observe the container that moves the
+pane. The hook may change the layout (another pass
 follows, up to a limit that keeps a hook from looping for ever), and a focus move it asks for
 happens once layout has settled. Removing a focused element there clears the focus as anywhere
 else. An `ElementWindow` lays its tree out before it opens its surface to paint or take a

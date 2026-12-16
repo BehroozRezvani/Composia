@@ -42,6 +42,7 @@ void Element::set_layout(ElementLayout value) {
         mark_layout(false);
         return;
     }
+    if (layout_.kind != value.kind || layout_.axis != value.axis) { basisCross_ = -1; }
     layout_ = value;
     orderDirty_ = true;
     scrollOffset_ = scrollLimit_ = 0;
@@ -93,7 +94,7 @@ void Element::arrange(layout::Rect box) {
     if (notify) { tree_->layoutCallbacks_.push_back(tree_->reference(this)); }
 }
 
-Size Element::layout_children(Size available, bool arranging, layout::Point origin) {
+Size Element::layout_children(Size available, bool arranging, layout::Point origin) try {
     if (children_.empty()) {
         scrollLimit_ = 0;
         if (arranging) { scrollOffset_ = 0; }
@@ -181,20 +182,23 @@ Size Element::layout_children(Size available, bool arranging, layout::Point orig
     }
 
     const double gaps = static_cast<double>(children_.size() - 1) * gap;
+    const double room = std::max(0.0, static_cast<double>(main(available)) - gaps);
+    const bool allocate = arranging || (kind == flex && std::isfinite(room));
+    // A bounded flex measures at the allocated length below. Reuse the intrinsic length
+    // of a clean child so that an unchanged allocation keeps its whole subtree measured.
+    // Without an allocation we need the intrinsic breadth too.
+    const bool reuse = kind == flex && allocate && cross(available) == basisCross_;
     double bases{}, weights{};
     float breadth{};
     for (auto& child : children_) {
-        // Flex children can be remeasured at their allocated length. The original basis
-        // survives that second pass and is valid for arrangement at the same cross size.
-        if (!(kind == flex && arranging && cross(available) == basisCross_)) {
+        if (!reuse || child->measureDirty_ || child->basis_ < 0) {
             child->basis_ = main(child->measure(intrinsic));
         }
         bases += child->basis_;
         weights += child->grow_;
-        breadth = std::max(breadth, cross(child->desired_));
+        if (!allocate) { breadth = std::max(breadth, cross(child->desired_)); }
     }
     basisCross_ = cross(available);
-    const double room = std::max(0.0, static_cast<double>(main(available)) - gaps);
     const double free = room - bases;
     float start{};
     // Room the children leave (no flex weight takes it) goes before them, around them, or after them.
@@ -202,8 +206,7 @@ Size Element::layout_children(Size available, bool arranging, layout::Point orig
         if (layout_.mainAlign == layout::Align::center) { start = static_cast<float>(free / 2); }
         else if (layout_.mainAlign == layout::Align::end) { start = static_cast<float>(free); }
     }
-    if (arranging || (kind == flex && std::isfinite(room))) {
-        breadth = 0;
+    if (allocate) {
         for (auto& child : children_) {
             double length = child->basis_;
             if (kind == flex) {
@@ -218,6 +221,12 @@ Size Element::layout_children(Size available, bool arranging, layout::Point orig
         }
     }
     return size(static_cast<float>(bases + gaps), breadth);
+} catch (...) {
+    // A child can fail even during arrangement. Retry the measure up the whole path:
+    // some bases may be from the old cross size and others from the new one.
+    measureDirty_ = true;
+    basisCross_ = -1;
+    throw;
 }
 
 }

@@ -89,6 +89,7 @@ void Element::insert(std::size_t index, std::shared_ptr<Element> child) {
     children_.insert(children_.begin() + index, child);
     for (auto i = index; i < children_.size(); ++i) { children_[i]->siblingIndex_ = i; }
     child->parent_ = this;
+    child->basis_ = -1; // A previous parent may have measured along the other axis.
     child->attach(tree_);
     orderDirty_ = true;
     // A reattached subtree can already have the exact box it will receive in this parent.

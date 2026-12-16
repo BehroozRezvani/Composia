@@ -39,7 +39,46 @@ bool same(layout::Rect a, layout::Rect b) {
     return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
 }
 
+void flex_measurement() {
+    auto row = std::make_shared<Element>(ElementLayout{Kind::flex, Axis::horizontal});
+    auto sidebar = leaf(40, 20);
+    auto reader = std::make_shared<Element>(ElementLayout{Kind::scroll});
+    auto text = leaf(60, 180);
+    reader->add(text);
+    reader->set_flex_grow(1);
+    row->add(sidebar);
+    row->add(reader);
+    ElementTree tree(row);
+    tree.set_viewport({160, 160});
+    tree.update_layout();
+    text->measures = 0;
+    sidebar->set_preferred_size({40, 30});
+    tree.update_layout();
+    require(!text->measures && reader->bounds().width == 120, "Changing the sidebar remeasured the reader");
+    sidebar->set_preferred_size({50, 30});
+    tree.update_layout();
+    require(text->measures == 1 && text->bounds().width == 110, "The reader missed its new allocation");
+    text->set_preferred_size({200, 180});
+    tree.update_layout();
+    require(sidebar->bounds().width == 32 && reader->bounds().width == 128, "Flex kept a dirty child's old basis");
+
+    // Both containers have the same cross size, but one wants a width and the other a height.
+    auto column = std::make_shared<Element>(ElementLayout{Kind::flex, Axis::vertical});
+    column->add(leaf(10, 10));
+    ElementTree other(column);
+    other.set_viewport({160, 160});
+    other.update_layout();
+    row->remove(*sidebar);
+    column->add(sidebar);
+    other.update_layout();
+    require(sidebar->bounds().height == 30, "Reparenting reused a width as a height");
+    column->set_layout({Kind::flex, Axis::horizontal});
+    other.update_layout();
+    require(sidebar->bounds().width == 50, "Turning a column into a row kept the old bases");
+}
+
 int arrangement(const testing::Options&) {
+    flex_measurement();
     auto root = std::make_shared<Element>(ElementLayout{Kind::stack, Axis::vertical, 4});
     auto flex = std::make_shared<Element>(ElementLayout{Kind::flex, Axis::horizontal, 4});
     auto grid = std::make_shared<Element>(ElementLayout{.kind = Kind::grid, .gap = 2, .columns = 2});
@@ -115,15 +154,25 @@ int arrangement(const testing::Options&) {
     wrapping.update_layout();
     require(same(wrap->bounds(), {0, 0, 80, 10}), "Parent retained stale wrapped height after resize");
 
+    // With no width limit the line needs its original height, before the text wrapped.
+    column->set_layout({Kind::overlay});
+    wrapping.set_viewport({80, 100});
+    wrapping.update_layout();
+    require(line->desired_size().height == 20, "Narrow row did not wrap");
+    column->set_layout({Kind::scroll, Axis::horizontal});
+    wrapping.update_layout();
+    require(line->desired_size().height == 10, "Unbounded flex kept the allocated breadth");
+
     class Fallible : public Element {
     public:
         mutable bool fail{};
         layout::Size measure_content(layout::Size available) const override {
             if (available.height == 30 && std::exchange(fail, false)) { throw std::runtime_error("measure"); }
-            return {40, 60};
+            return Element::measure_content(available);
         }
     };
     auto item = std::make_shared<Fallible>();
+    item->set_preferred_size({40, 60});
     auto panel = std::make_shared<Element>();
     panel->add(item);
     auto stack = std::make_shared<Element>(ElementLayout{Kind::stack});
@@ -136,6 +185,45 @@ int arrangement(const testing::Options&) {
     require(testing::throws<std::runtime_error>([&] { retry.update_layout(); }), "Custom measurement failure was lost");
     retry.update_layout();
     require(item->bounds().height == 30, "Retry skipped an interrupted arrange at the same size");
+
+    // A failure can leave the first child's basis measured for a different cross size.
+    class Square : public Element {
+        layout::Size measure_content(layout::Size available) const override {
+            return {available.height, available.height};
+        }
+    };
+    auto boxes = std::make_shared<Element>(ElementLayout{Kind::flex, Axis::horizontal});
+    auto square = std::make_shared<Square>();
+    auto fallible = std::make_shared<Fallible>();
+    fallible->set_preferred_size({40, 60});
+    boxes->add(square);
+    boxes->add(fallible);
+    ElementTree squares(boxes);
+    squares.set_viewport({120, 50});
+    squares.update_layout();
+    fallible->fail = true;
+    squares.set_viewport({120, 30});
+    require(testing::throws<std::runtime_error>([&] { squares.update_layout(); }), "Failed flex measurement was lost");
+    squares.set_viewport({120, 50});
+    squares.update_layout();
+    require(square->bounds().width == 50, "Flex reused a partial set of bases after a failed measure");
+
+    // The stack measures at the row's height, then arranges at its own. A failure there
+    // must leave the row ready to pick up a change inside the stack before the retry.
+    auto lineOfBoxes = std::make_shared<Element>(ElementLayout{Kind::flex, Axis::horizontal});
+    auto group = std::make_shared<Element>(ElementLayout{Kind::stack, Axis::horizontal});
+    group->set_align(layout::Align::start);
+    auto box = std::make_shared<Fallible>();
+    box->set_preferred_size({40, 30});
+    group->add(box);
+    lineOfBoxes->add(group);
+    ElementTree interrupted(lineOfBoxes);
+    interrupted.set_viewport({120, 50});
+    box->fail = true;
+    require(testing::throws<std::runtime_error>([&] { interrupted.update_layout(); }), "Nested arrange did not fail");
+    box->set_preferred_size({70, 30});
+    interrupted.update_layout();
+    require(group->bounds().width == 70, "Retry reused a basis from before a failed arrange");
 
     require(testing::throws<std::invalid_argument>([&] { grid->add(root); }), "Attached root accepted as a child");
     require(testing::throws<std::invalid_argument>([&] { root->add(b); }), "Child attached twice");
