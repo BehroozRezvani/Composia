@@ -178,13 +178,18 @@ HRESULT ElementAutomation::metadata(Element& e, PROPERTYID id, VARIANT* out) {
         return string_value(a.itemStatus, out);
     case UIA_LevelPropertyId:
     case UIA_PositionInSetPropertyId:
-    case UIA_SizeOfSetPropertyId:
-        if (const int number = id == UIA_LevelPropertyId ? a.level : id == UIA_PositionInSetPropertyId ? a.positionInSet : a.sizeOfSet;
-            number > 0) {
+    case UIA_SizeOfSetPropertyId: {
+        int number = a.level;
+        if (id != UIA_LevelPropertyId) {
+            const auto [position, size] = e.position_in_set();
+            number = id == UIA_PositionInSetPropertyId ? position : size;
+        }
+        if (number > 0) {
             out->vt = VT_I4;
             out->lVal = number;
         }
         return S_OK;
+    }
     case UIA_AcceleratorKeyPropertyId:
         return string_value(a.acceleratorKey, out);
     case UIA_LocalizedControlTypePropertyId:
@@ -232,11 +237,18 @@ HRESULT ElementProvider::GetPropertyValue(PROPERTYID id, VARIANT* out) noexcept 
         return UIA_E_ELEMENTNOTAVAILABLE;
     }
     try {
-        const auto& a = info();
+        // Counting siblings can call the model and detach this row.
+        const auto keep = id == UIA_PositionInSetPropertyId || id == UIA_SizeOfSetPropertyId
+            ? retain(window, *element) : nullptr;
         const HRESULT common = ElementAutomation::metadata(*element, id, out);
+        if (!element) {
+            VariantClear(out);
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        }
         if (common != S_FALSE) {
             return common;
         }
+        const auto& a = info();
         switch (id) {
         case UIA_ToggleToggleStatePropertyId:
             if (a.toggle) { out->vt = VT_I4; out->lVal = a.toggle->on ? ToggleState_On : ToggleState_Off; }

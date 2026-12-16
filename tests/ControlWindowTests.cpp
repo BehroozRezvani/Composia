@@ -289,6 +289,50 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
     require(detached->get_IsSelected(&on) == gone, "A selection provider survived its list");
 }
 
+void tree_positions(ElementWindow& window) {
+    auto& tree = window.elements();
+    auto list = std::make_shared<controls::List>(L"Folders", controls::Items{}, 24, 120);
+    tree.root().add(list);
+    std::size_t levels{};
+    controls::Items items{1000, [](std::size_t i) { return std::to_wstring(i); }};
+    items.level = [&](std::size_t i) { ++levels; return i ? 1u : 0u; };
+    list->replace_items(items, 500);
+    tree.update_layout();
+    auto row = list->accessibility()->selection->providers().front();
+    const auto property = [&](PROPERTYID id) {
+        wil::unique_variant value;
+        THROW_IF_FAILED(row->GetPropertyValue(id, value.addressof()));
+        require(value.vt == VT_I4, "Missing tree property");
+        return value.lVal;
+    };
+    require(property(UIA_LevelPropertyId) == 2 && levels == list->realized_count(),
+        "Reading a tree level counted the siblings");
+    levels = 0;
+    require(property(UIA_SizeOfSetPropertyId) == 999 && property(UIA_PositionInSetPropertyId) == 500 &&
+        levels == items.count - 1, "Automation missed a sibling or counted the same group twice");
+
+    // A level query on either side of the row can leave the provider detached.
+    enum class Change { replace, detach, release };
+    for (auto change : {Change::replace, Change::detach, Change::release}) {
+        items.level = [&, change](std::size_t i) {
+            if (change == Change::replace && i == 499) { list->set_items({}); }
+            if (change != Change::replace && i == 501) {
+                tree.root().remove(*list);
+                if (change == Change::release) { list.reset(); }
+            }
+            return 0u;
+        };
+        list->replace_items(items, 500);
+        tree.update_layout();
+        row = list->accessibility()->selection->providers().front();
+        wil::unique_variant value;
+        require(row->GetPropertyValue(UIA_PositionInSetPropertyId, value.addressof()) ==
+            static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE) && value.vt == VT_EMPTY,
+            "A position query survived removal of its tree");
+        if (change == Change::detach) { tree.root().add(list); }
+    }
+}
+
 struct RowFocus : winrt::implements<RowFocus, IUIAutomationFocusChangedEventHandler> {
     wil::unique_event reached;
     RowFocus() { reached.create(); }
@@ -316,6 +360,7 @@ int selection_providers(const testing::Options& options) {
     SendMessageW(window.hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
     provider_lifetime(window, ui::ListSelection::single);
     provider_lifetime(window, ui::ListSelection::multiple);
+    tree_positions(window);
     root->add(list);
     window.elements().update_layout();
     SendMessageW(window.hwnd(), WM_KEYDOWN, VK_F8, 0);

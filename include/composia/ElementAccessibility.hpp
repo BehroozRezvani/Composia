@@ -54,8 +54,8 @@ struct ElementAccessibility {
     int level{};
     // The keys that run the command without the UI showing, such as L"Ctrl+R" on a menu item.
     std::wstring acceleratorKey{};
-    // An item's place among its peers, from 1, and how many peers there are, itself included:
-    // what a virtualized list's realized items alone cannot tell a screen reader. 0 for none.
+    // An item's place among its peers, from 1, and how many peers there are, itself included.
+    // Zero leaves these unspecified. Use Element::position_in_set() to include computed positions.
     int positionInSet{}, sizeOfSet{};
     // A model-backed selection item can apply actions to its container's full selection.
     std::function<bool(SelectionAction)> select{};

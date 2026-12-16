@@ -84,6 +84,13 @@ bool Element::accessibility_key(const KeyEvent& key) {
     return false;
 }
 
+std::pair<int, int> Element::position_in_set() const {
+    if (!accessibility_) { return {}; }
+    const auto& a = *accessibility_;
+    if (a.positionInSet || a.sizeOfSet) { return {a.positionInSet, a.sizeOfSet}; }
+    return automation_position();
+}
+
 void Element::set_accessibility(ElementAccessibility value) {
     check_mutation();
     if (auto* r = std::get_if<Range>(&value.value);

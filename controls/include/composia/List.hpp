@@ -28,7 +28,8 @@ struct Items {
     std::function<bool(std::size_t)> selectable{};
     // Optional depth of each row in a tree, from 0 for the top level, with each row's children
     // after it. A list with levels or expansion states is a tree. Replace the items when
-    // levels change so the list can count siblings again.
+    // levels change so the list can count siblings again. A position query can read levels
+    // outside the viewport. Leave the list and its model intact until the query returns.
     std::function<std::size_t(std::size_t)> level{};
     // Optional: whether a row's children show (true), are folded away (false), or it has none.
     std::function<std::optional<bool>(std::size_t)> expanded{};

@@ -1326,7 +1326,7 @@ int positions(const testing::Options&) {
         const auto y = list->row_bounds(index).y - list->scroll_offset();
         for (const auto& row : list->children().front()->children().front()->children()) {
             if (row->viewport_bounds().y == y) {
-                return std::pair{row->accessibility()->positionInSet, row->accessibility()->sizeOfSet};
+                return row->position_in_set();
             }
         }
         return std::pair{-1, -1};
@@ -1350,9 +1350,10 @@ int positions(const testing::Options&) {
     for (const auto first : {4u, 9u, 11u}) {
         list->replace_items(branches, first);
         tree.update_layout();
+        const auto initial = place(first);
         require(place(1) == std::pair{1, 3} && place(2) == std::pair{0, 0} && place(4) == std::pair{2, 3} &&
             place(5) == std::pair{3, 3} && place(7) == std::pair{1, 1} && place(9) == std::pair{1, 1} &&
-            place(11) == std::pair{3, 3}, "A tree counted across a parent or missed a sibling");
+            place(11) == std::pair{3, 3} && initial == place(first), "A tree counted across a parent or missed a sibling");
     }
 
     branches.level = {};
@@ -1367,17 +1368,33 @@ int positions(const testing::Options&) {
     wide.level = [&](std::size_t) { ++levels; return 0u; };
     list->replace_items(wide, 50000);
     tree.update_layout();
-    require(levels <= wide.count + list->realized_count() && place(0) == std::pair{1, 100000} &&
-        place(50000) == std::pair{50001, 100000}, "Discovering siblings read their levels repeatedly");
+    require(levels == list->realized_count(), "Layout counted siblings outside the viewport");
+    levels = 0;
+    require(place(50000) == std::pair{50001, 100000} && levels == wide.count - 1,
+        "The first position query did not read each other level once");
+    levels = 0;
+    require(place(0) == std::pair{1, 100000} && !levels, "A second position query read the group again");
     levels = 0;
     list->reveal(99999);
     tree.update_layout();
-    require(levels <= list->realized_count() && place(99999) == std::pair{100000, 100000},
+    require(place(99999) == std::pair{100000, 100000} && levels <= list->realized_count(),
         "Visiting another sibling read the group again");
 
+    const auto last = list->children().front()->children().front()->children().back();
     list->set_items(ui::Items::strings({L"One", L"Two", L"Three"}));
     tree.update_layout();
-    require(place(2) == std::pair{3, 3}, "New rows kept the old count");
+    require(last->position_in_set() == std::pair{0, 0} && place(2) == std::pair{3, 3},
+        "A position query crossed a model replacement");
+
+    bool fail = true;
+    wide.level = [&](std::size_t i) {
+        if (i == 50000 && std::exchange(fail, false)) { throw std::runtime_error("Missing level"); }
+        return 0u;
+    };
+    list->set_items(wide);
+    tree.update_layout();
+    require(testing::throws<std::runtime_error>([&] { (void)place(0); }) && place(0) == std::pair{1, 100000},
+        "A failed position query left an incomplete sibling group");
 
     // A million rows: the last knows its place without the others being read.
     std::size_t reads{};

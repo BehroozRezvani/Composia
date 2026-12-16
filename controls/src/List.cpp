@@ -82,8 +82,8 @@ public:
         describe(a, list.menu_ ? std::nullopt : list.expansion(i),
             list.items_.checked ? list.items_.checked(i) : std::nullopt);
         if (list.items_.accelerator) { a.acceleratorKey = list.items_.accelerator(i); }
-        const auto depth = list.level(i);
-        std::tie(a.positionInSet, a.sizeOfSet) = list.place_in_set(i, depth);
+        depth = list.level(i);
+        if (!list.items_.level) { std::tie(a.positionInSet, a.sizeOfSet) = list.place_in_set(i, depth); }
         if (list.tree()) {
             a.level = static_cast<int>(std::min<std::size_t>(depth, INT_MAX - 1)) + 1;
         }
@@ -98,6 +98,10 @@ public:
         if (list.items_.content) {
             if (auto content = list.items_.content(i)) { add(std::move(content)); }
         }
+    }
+    std::pair<int, int> automation_position() const override {
+        if (!owner || separator) { return {}; }
+        return owner->place_in_set(index, depth);
     }
     std::optional<double> scroll_item_start() const noexcept override {
         if (owner) { return owner->top(index); }
@@ -208,9 +212,10 @@ public:
     }
     List* owner;
     const std::size_t index;
-    const bool separator;
+    std::size_t depth{};
     std::shared_ptr<Command> command;
     Connection availability;
+    const bool separator;
     bool doubleClick{};
     unsigned modifiers{};
     struct DragPress { layout::Point start; layout::Size distance; };
@@ -358,13 +363,17 @@ std::pair<int, int> List::place_in_set(std::size_t index, std::size_t depth) {
     }
     auto group = peerGroups_.lower_bound({depth, index});
     if (group == peerGroups_.end() || group->first.first != depth || group->second.front().first > index) {
-        // The first row realized can be anywhere in its group. Walk out from it to read each
+        // The first row queried can be anywhere in its group. Walk out from it to read each
         // level once, stopping at a shallower row even when that row is a separator.
+        const auto read = items_.level;
+        const auto alive = alive_;
+        const auto generation = generation_;
         std::vector<PeerRun> runs{{index, index, 0}};
         const auto next = std::ranges::lower_bound(separators_, index);
         auto gap = next;
         for (auto row = index; row > 0;) {
-            const auto d = level(--row);
+            const auto d = read(--row);
+            if (!*alive || generation != generation_) { return {}; }
             if (d < depth) { break; }
             if (gap != separators_.begin() && gap[-1] == row) { --gap; continue; }
             if (d != depth) { continue; }
@@ -374,7 +383,8 @@ std::pair<int, int> List::place_in_set(std::size_t index, std::size_t depth) {
         std::ranges::reverse(runs);
         gap = next;
         for (auto row = index + 1; row < items_.count; ++row) {
-            const auto d = level(row);
+            const auto d = read(row);
+            if (!*alive || generation != generation_) { return {}; }
             if (d < depth) { break; }
             if (gap != separators_.end() && *gap == row) { ++gap; continue; }
             if (d != depth) { continue; }

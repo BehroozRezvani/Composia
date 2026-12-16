@@ -141,6 +141,9 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Changed
 
+- A list with `Items::level` counts siblings when UI Automation or an application asks for
+  a row's position or set size. Use `Element::position_in_set()` to read both. Such rows
+  leave the two fields in `ElementAccessibility` at zero.
 - `Element::set_scroll_offset`, `scroll_offset`, `scroll_limit` and the offset and limit
   in `ScrollView::ScrollPosition` now use `double`. Small wheel steps and presses near row
   edges keep their precision in long lists. Whole-list overlays and `row_bounds()` still use

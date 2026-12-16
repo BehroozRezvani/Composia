@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace composia {
@@ -85,6 +86,9 @@ public:
     [[nodiscard]] std::optional<Cursor> cursor() const noexcept { return cursor_; }
     [[nodiscard]] const std::wstring& tooltip() const noexcept { return tooltip_; }
     [[nodiscard]] const ElementAccessibility* accessibility() const noexcept { return accessibility_.get(); }
+    // The item's one-based position and the size of its set, or {0, 0} for none. A virtualized
+    // tree can count siblings on the first request without reading them during layout.
+    [[nodiscard]] std::pair<int, int> position_in_set() const;
     bool select_item(SelectionAction);
     // Notify UI Automation after a model-backed container has updated its selection.
     void notify_selection_changed();
@@ -169,6 +173,7 @@ private:
     friend class HostedVisual;
     friend struct ElementAutomation;
     friend struct ElementProvider;
+    virtual std::pair<int, int> automation_position() const { return {}; }
     void attach(ElementTree*) noexcept;
     void check_mutation() const;
     bool accessibility_key(const KeyEvent&);

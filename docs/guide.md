@@ -497,6 +497,9 @@ false. An invalid range throws `std::out_of_range`. Nonpositive or nonfinite
 heights throw `std::invalid_argument` and leave the old geometry in place.
 When constructing a row the list queries its label, content, command and
 metadata. Keep the model and the list intact until those queries finish.
+For a tree, a screen reader or a call to `Element::position_in_set()` can ask for
+the levels of rows outside the viewport. Keep the old model's levels available
+until `set_items` or `replace_items` finishes replacing its rows.
 
 `set_overlay` lays a `HostedVisual` over all the rows. It scrolls with them, and `row_bounds`
 gives each row's place in it, so an application can glide an indicator from row to row with a
@@ -554,7 +557,7 @@ host window determine whether it can take focus or perform an action.
 | Value | Set `value` to an `ElementAccessibility::Value` containing its current text and an optional setter. |
 | RangeValue | Supply the current value, limits and small/large increments. Arrow keys, Page Up/Down and Home/End use the same setter as automation. |
 | Level | Set `level` to an item's depth in a tree or outline, from 1. |
-| Position in set | Set `positionInSet` and `sizeOfSet` to an item's place among its peers, from 1, and their number, for items that are not all realized. |
+| Position in set | Set `positionInSet` and `sizeOfSet` to an item's one-based place among its peers and their number. Read both with `Element::position_in_set()`. A tree row counts its siblings on the first request. |
 | Accelerator key | Set `acceleratorKey` to the keys that run the command, such as `Ctrl+R` on a menu item. |
 | Separator | Give an element the Separator control type; it is reported as a control but not as content. |
 | Selection and SelectionItem | Give a container a `Selection`, and give each item an initial `selected` state. Use `select_item` from pointer handlers. Space selects an item and Ctrl+Space adds or removes it. Selection operations enforce the container's single/multiple and required rules and call its `changed` callback. Nested selection containers manage their own items. |
