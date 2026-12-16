@@ -126,6 +126,8 @@ protected:
     void update_host_layout();
     // Additional enabled gate for controls bound to a command.
     void set_available(bool);
+    // A change to this element's own enabled flag, independent of its ancestors.
+    virtual void on_enabled_changed(bool) {}
     bool capture_pointer();
     void release_pointer() noexcept;
     virtual void on_capture_lost() noexcept {}

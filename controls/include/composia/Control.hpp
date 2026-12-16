@@ -108,6 +108,24 @@ private:
     Signal<bool> changed_;
 };
 
+// One Tab stop and one selection among a fixed set of radio buttons. Set a renderer,
+// size or enabled state on each option. Arrows wrap and pass disabled options.
+class RadioGroup final : public Control {
+public:
+    RadioGroup(std::wstring name, std::vector<std::wstring> labels, std::size_t selected = 0,
+               layout::Axis = layout::Axis::vertical);
+    [[nodiscard]] Control& option(std::size_t) const;
+    [[nodiscard]] std::size_t selected() const;
+    // False for a disabled option. Choosing the same option again raises nothing.
+    bool select(std::size_t);
+    Connection on_selection(std::function<void(std::size_t)> f) { return changed_.connect(std::move(f)); }
+private:
+    class Radio;
+    bool on_key(const KeyEvent&) override;
+    std::size_t disabled_{};
+    Signal<std::size_t> changed_;
+};
+
 class Slider final : public Control {
 public:
     Slider(std::wstring name, double minimum, double maximum, double value,

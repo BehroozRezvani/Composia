@@ -4,8 +4,10 @@
 #include <composia/TextBox.hpp>
 #include <composia/ScopedSurfaceDraw.hpp>
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace composia::controls {
 namespace {
@@ -179,6 +181,97 @@ void Toggle::set_checked(bool on) {
     changed_.emit(on);
 }
 void Toggle::activate() { set_checked(!checked()); }
+
+class RadioGroup::Radio final : public Pressable {
+public:
+    Radio(std::wstring label, bool selected, int position, int count)
+        : Pressable(std::move(label), UIA_RadioButtonControlTypeId) {
+        set_focusable(false);
+        auto a = *accessibility();
+        a.selected = selected;
+        a.positionInSet = position;
+        a.sizeOfSet = count;
+        set_accessibility(std::move(a));
+    }
+    State state() const override {
+        auto s = Pressable::state();
+        if (s.selected && !s.disabled && parent()) {
+            s.focused = parent()->focused();
+            s.focusVisible = parent()->focus_visible();
+        }
+        return s;
+    }
+private:
+    friend class RadioGroup;
+    bool requesting_{};
+    void activate() override { select_item(SelectionAction::select); }
+    void on_enabled_changed(bool enabled) override {
+        if (auto* group = dynamic_cast<RadioGroup*>(parent())) {
+            if (enabled) { --group->disabled_; } else { ++group->disabled_; }
+            group->set_available(group->disabled_ != group->children().size());
+            if (accessibility()->selected == true) { group->notify_current_changed(); }
+        }
+    }
+    bool automation_focusable() const noexcept override { return parent() && parent()->focusable(); }
+    bool request_automation_focus() override {
+        auto* group = parent();
+        // Taking focus can ask for the current item before the selection changes.
+        const auto previous = std::exchange(requesting_, true);
+        const auto reset = wil::scope_exit([&] { requesting_ = previous; });
+        return group && group->request_focus() && parent() == group && select_item(SelectionAction::select);
+    }
+};
+
+RadioGroup::RadioGroup(std::wstring name, std::vector<std::wstring> labels, std::size_t selected, layout::Axis axis)
+    : Control(std::move(name), UIA_GroupControlTypeId, {ElementLayout::Kind::flex, axis}) {
+    if (selected >= labels.size()) { throw std::invalid_argument("A radio group needs a selected option"); }
+    if (labels.size() > INT_MAX) { throw std::length_error("Too many radio options"); }
+    set_preferred_size({});
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+        add(std::make_shared<Radio>(std::move(labels[i]), i == selected, static_cast<int>(i + 1), static_cast<int>(labels.size())));
+    }
+    auto a = *accessibility();
+    a.selection = ElementAccessibility::Selection{false, true};
+    a.selection->changed = [this] {
+        notify_current_changed();
+        changed_.emit(this->selected());
+    };
+    a.selection->current = [this]() -> wil::com_ptr<IRawElementProviderSimple> {
+        Element* chosen{};
+        for (const auto& item : children()) {
+            const auto* radio = dynamic_cast<Radio*>(item.get());
+            if (!radio || !radio->enabled()) { continue; }
+            if (radio->requesting_) { return automation_peer(*item); }
+            if (radio->accessibility()->selected == true) { chosen = item.get(); }
+        }
+        return chosen ? automation_peer(*chosen) : nullptr;
+    };
+    set_accessibility(std::move(a));
+}
+Control& RadioGroup::option(std::size_t index) const {
+    if (index >= children().size()) { throw std::out_of_range("Invalid radio option"); }
+    return dynamic_cast<Control&>(*children()[index]);
+}
+std::size_t RadioGroup::selected() const {
+    const auto options = children();
+    const auto chosen = std::ranges::find_if(options, [](const auto& item) { return item->accessibility()->selected == true; });
+    return static_cast<std::size_t>(chosen - options.begin());
+}
+bool RadioGroup::select(std::size_t index) {
+    return option(index).select_item(SelectionAction::select);
+}
+bool RadioGroup::on_key(const KeyEvent& e) {
+    if (!focused() || !e.down || e.alt || e.control || e.shift) { return false; }
+    const auto count = children().size();
+    const bool back = e.key == VK_LEFT || e.key == VK_UP || e.key == VK_END;
+    if (!back && e.key != VK_RIGHT && e.key != VK_DOWN && e.key != VK_HOME) { return e.key == VK_SPACE; }
+    auto i = e.key == VK_HOME ? count - 1 : e.key == VK_END ? 0 : selected();
+    for (std::size_t n = 0; n < count; ++n) {
+        i = back ? (i ? i - 1 : count - 1) : (i + 1) % count;
+        if (select(i)) { break; }
+    }
+    return true;
+}
 
 Slider::Slider(std::wstring name, double minimum, double maximum, double value,
                double smallChange, double largeChange, layout::Axis axis)

@@ -384,6 +384,7 @@ auto follow = app.on_appearance_changed([&](const composia::Appearance& appearan
 | --- | --- |
 | Button | A left release over the pressed button, Space, Enter or UIA Invoke runs its command. Losing capture cancels a pointer press. |
 | Toggle | Pointer release, Space, Enter or UIA Toggle changes the checked state. `on_change` also observes programmatic changes. |
+| RadioGroup | One Tab stop for a fixed set of choices. Arrows wrap past disabled options, Home and End go to the first and last enabled options. A press, `select` or UIA SelectionItem makes the same choice. `on_selection` runs once per change. |
 | Slider | Drag on either axis, including past its ends. Arrows, Home, End and Page Up/Down adjust the same value exposed by RangeValue. Vertical sliders increase upwards. |
 | TextBox | The retained editor handles text selection, clipboard, undo, IME and UIA Text. |
 | ScrollView | Set its content, axis and preferred viewport length. Wheel, arrows, paging and UIA Scroll share its offset. While the content overflows, a scrollbar over the far edge widens under the pointer; drag its thumb, or press its track to page. `set_scrollbar_renderer` draws it from its track, thumb and state, instead of the thin bar in the foreground color. `set_scrollbar(false)` hides it. |
@@ -391,6 +392,19 @@ auto follow = app.on_appearance_changed([&](const composia::Appearance& appearan
 | Dropdown | Without a `PopupHost` above it, the list shows in a `PopupWindow` below the trigger and as wide as it, which can reach past the window's edges; the trigger keeps the keyboard either way. Open with a press, Enter, Space, F4 or an arrow. Preview with arrows or typing. Click or Enter commits. Escape discards the preview. A row that cannot be selected, such as a heading, is never committed: choosing it leaves the popup open. |
 | ContextMenu | A menu of commands at a point, in a `PopupWindow` that takes the keyboard, for a context menu request: `show` at a viewport point, or where a request on an element asks. A keyboard request makes the first enabled command current. A choice closes the menu, raises `on_activate`, then runs the row's command. |
 | Menu | The popup uses menu-item roles, skips disabled commands during navigation and dismisses before executing a choice. Every choice raises `on_selection`, the same row again included. A row whose `Items::staysOpen` is true, such as a checked option, toggles in place and leaves the popup open. |
+
+Give a radio group its labels and the index of the initial choice. Each option is a
+control. Its renderer sees the label in `name()` and the choice in `State::selected`.
+Disabling a choice keeps the selection. Tab skips a group with no enabled options.
+
+```cpp
+auto order = std::make_shared<ui::RadioGroup>(L"Order",
+    std::vector<std::wstring>{L"Newest first", L"Oldest first"}, 0, composia::layout::Axis::horizontal);
+for (std::size_t i = 0; i < order->children().size(); ++i) {
+    order->option(i).set_renderer(drawRadio);
+}
+auto changed = order->on_selection([&](std::size_t i) { sortByDate(i == 0); });
+```
 
 Wrap the window content in one `PopupHost` to host dropdowns and menus above sibling
 controls. It places each popup below or above its trigger according to the available

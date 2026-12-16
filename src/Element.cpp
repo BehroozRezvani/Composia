@@ -186,6 +186,7 @@ void Element::set_enabled(bool value) {
     if (enabled_ == value) { return; }
     enabled_ = value;
     enabled_changed();
+    on_enabled_changed(value);
 }
 void Element::set_available(bool value) {
     check_mutation();

@@ -8,7 +8,55 @@ namespace ui = composia::controls;
 using testing::require;
 
 namespace {
+void radio_group() {
+    using Group = ui::RadioGroup;
+    require(testing::throws<std::invalid_argument>([] { Group empty(L"Empty", {}); }) &&
+        testing::throws<std::invalid_argument>([] { Group missing(L"Order", {L"First"}, 1); }),
+        "A radio group accepted a missing choice");
+    auto root = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+    auto group = std::make_shared<Group>(L"Order", std::vector<std::wstring>{L"First", L"Second", L"Third"}, 2);
+    auto next = std::make_shared<ui::Toggle>(L"Reverse");
+    root->add(group);
+    root->add(next);
+    ElementTree tree(root);
+    tree.set_viewport({160, 140});
+    std::vector<std::size_t> seen;
+    auto watch = group->on_selection([&](std::size_t i) { seen.push_back(i); });
+    group->option(1).set_enabled(false);
+    require(tree.key({VK_TAB, true}) && group->option(2).state().focused && group->selected() == 2,
+        "Tab missed the chosen radio button");
+    require(!group->select(1) && group->select(2) && seen.empty(), "Disabled or repeated choice raised a change");
+    tree.key({VK_RIGHT, true});
+    require(group->selected() == 0 && !group->option(2).state().selected, "Right did not wrap");
+    tree.key({VK_DOWN, true});
+    tree.key({VK_UP, true});
+    require(seen == std::vector<std::size_t>{0, 2, 0}, "Arrows stopped on a disabled option");
+    tree.key({VK_END, true});
+    tree.key({VK_HOME, true});
+    require(group->selected() == 0 && seen.size() == 5, "Home or End missed a radio button");
+    require(tree.key({VK_TAB, true}) && next->focused(), "The group took more than one Tab stop");
+    tree.pointer({PointerEvent::Kind::down, {8, 72}, PointerEvent::Button::left});
+    tree.pointer({PointerEvent::Kind::up, {8, 72}, PointerEvent::Button::left});
+    require(group->focused() && group->selected() == 2 && seen.size() == 6, "A press did not choose the option");
+    require(!group->option(2).select_item(SelectionAction::remove) && !group->option(0).select_item(SelectionAction::add),
+        "A radio group allowed no choice or two choices");
+    group->option(2).set_enabled(false);
+    require(!group->option(2).state().focused && !group->option(2).state().focusVisible &&
+        !group->accessibility()->selection->current(), "A disabled choice kept the group's focus");
+    group->option(0).set_enabled(false);
+    require(!group->focused() && tree.key({VK_TAB, true}) && next->focused(), "Tab stopped on an unavailable group");
+    group->option(0).set_enabled(true);
+    require(group->request_focus() && tree.key({VK_DOWN, true}) && group->selected() == 0,
+        "A re-enabled radio button was unreachable");
+    group->option(2).set_enabled(true);
+    group->select(2);
+    group->set_enabled(false);
+    require(!group->select(0) && group->selected() == 2, "A disabled group changed selection");
+    require(testing::throws<std::out_of_range>([&] { group->select(3); }), "A missing radio option could be selected");
+}
+
 int behaviour(const testing::Options&) {
+    radio_group();
     ui::Observable<int> number{0};
     std::vector<int> changes;
     auto watch = number.on_change([&](int value) { changes.push_back(value); });

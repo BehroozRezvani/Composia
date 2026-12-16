@@ -345,6 +345,32 @@ struct RowFocus : winrt::implements<RowFocus, IUIAutomationFocusChangedEventHand
     }
 };
 
+void radio_selection(ElementWindow& window) {
+    auto group = std::make_shared<controls::RadioGroup>(L"Order", std::vector<std::wstring>{L"First", L"Last"},
+        0, layout::Axis::horizontal);
+    auto& tree = window.elements();
+    tree.root().add(group);
+    tree.update_layout();
+    auto selection = automation_peer(*group).query<ISelectionProvider>();
+    auto last = automation_peer(group->option(1)).query<ISelectionItemProvider>();
+    BOOL required{}, multiple{};
+    THROW_IF_FAILED(selection->get_IsSelectionRequired(&required));
+    THROW_IF_FAILED(selection->get_CanSelectMultiple(&multiple));
+    require(required && !multiple && group->option(1).accessibility()->controlType == UIA_RadioButtonControlTypeId,
+        "Automation did not see the radio group");
+    THROW_IF_FAILED(last->Select());
+    require(group->selected() == 1 && last->RemoveFromSelection() == static_cast<HRESULT>(UIA_E_INVALIDOPERATION),
+        "Automation missed or cleared the radio selection");
+    auto first = automation_peer(group->option(0)).query<IRawElementProviderFragment>();
+    THROW_IF_FAILED(first->SetFocus());
+    require(group->focused() && group->selected() == 0 && group->option(0).position_in_set() == std::pair{1, 2},
+        "Automation focus did not follow the radio button");
+    group->option(1).set_enabled(false);
+    require(last->Select() == static_cast<HRESULT>(UIA_E_ELEMENTNOTENABLED) && group->selected() == 0,
+        "Automation selected a disabled radio button");
+    tree.root().remove(*group);
+}
+
 int selection_providers(const testing::Options& options) {
     testing::reset_keyboard();
     Application app(options.warp);
@@ -358,6 +384,7 @@ int selection_providers(const testing::Options& options) {
     window.show(SW_SHOWNOACTIVATE);
     flush(window);
     SendMessageW(window.hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
+    radio_selection(window);
     provider_lifetime(window, ui::ListSelection::single);
     provider_lifetime(window, ui::ListSelection::multiple);
     tree_positions(window);

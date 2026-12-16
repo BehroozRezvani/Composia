@@ -13,6 +13,9 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Added
 
+- `RadioGroup` gives a set of radio buttons one selection, one Tab stop and arrow navigation.
+  `Element::on_enabled_changed` observes changes to an element's own enabled flag.
+
 - `List::refresh_heights` updates a range without rebuilding the view. Lists share
   selection state across keyboard, pointer and UI Automation requests.
 - Controls have independent `Command.hpp`, `Control.hpp`, `List.hpp` and `Picker.hpp`

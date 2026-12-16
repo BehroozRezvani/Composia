@@ -331,6 +331,7 @@ const topics: Record<string, Record<string, string>> = {
     'class Pressable :': 'Pressable',
     'class Button final': 'Button',
     'class Toggle final': 'Toggle',
+    'class RadioGroup final': 'RadioGroup',
     'class Slider final': 'Slider',
     'class ScrollView :': 'ScrollView',
     'explicit ScrollView(': 'Scrolling and scrollbars',
