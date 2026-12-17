@@ -60,6 +60,13 @@ if(COMPOSIA_BUILD_EXAMPLES)
             ../examples/atlas/World.cpp ../examples/atlas/Earth.rc)
         target_include_directories(composia-atlas-tests PRIVATE ../examples/atlas)
         composia_add_scenarios(composia-atlas-tests atlas WARP SCENARIOS navigation)
+
+        composia_test_target(composia-lens-tests LensTests.cpp Composia::Controls)
+        target_sources(composia-lens-tests PRIVATE ../examples/lens/Color.cpp ../examples/lens/LensModel.cpp
+            ../examples/lens/LensRenderer.cpp ../examples/lens/LensWindow.cpp)
+        target_include_directories(composia-lens-tests PRIVATE ../examples/lens)
+        target_link_libraries(composia-lens-tests PRIVATE d3d11 d3dcompiler)
+        composia_add_scenarios(composia-lens-tests lens WARP SCENARIOS inspect capture)
     endif()
 endif()
 
