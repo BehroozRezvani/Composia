@@ -1536,6 +1536,70 @@ int positions(const testing::Options&) {
     require(testing::throws<std::runtime_error>([&] { (void)place(0); }) && place(0) == std::pair{1, 100000},
         "A failed position query left an incomplete sibling group");
 
+    // Ask about the children on both sides before asking about their parents.
+    // Row 2 is a separator but still ends the group at the next level.
+    const std::array<std::size_t, 13> depths{0, 1, 3, 4, 3, 1, 0, 1, 3, 4, 3, 1, 0};
+    std::array<unsigned, depths.size()> visits{};
+    ui::Items nested{depths.size(), [](std::size_t) { return L"Folder"; }};
+    nested.level = [&](std::size_t i) { ++visits[i]; return depths[i]; };
+    nested.separator = [](std::size_t i) { return i == 2; };
+    list->set_items(nested);
+    tree.update_layout();
+    visits.fill(0);
+    require(place(4) == std::pair{1, 1} && place(8) == std::pair{1, 2} && place(6) == std::pair{2, 3},
+        "Counting parents across known children missed a sibling");
+    require(visits[3] == 1 && visits[9] == 1, "A parent query scanned a known branch again");
+    visits.fill(0);
+    require(place(1) == std::pair{1, 2} && place(3) == std::pair{1, 1} && place(5) == std::pair{2, 2} &&
+        place(9) == std::pair{1, 1} && place(10) == std::pair{2, 2} && place(12) == std::pair{3, 3},
+        "A child lost its position after counting the parents");
+    require(list->go_to(9) && list->navigate({VK_LEFT, true}) && list->current() == 8 &&
+        list->navigate({VK_LEFT, true}) && list->current() == 7 &&
+        list->navigate({VK_LEFT, true}) && list->current() == 6 &&
+        list->navigate({VK_LEFT, true}) && list->current() == 6,
+        "Left did not use the parent at the nearest shallower level");
+    require(std::ranges::all_of(visits, [](auto n) { return !n; }), "A cached position or parent read levels again");
+
+    bool ask{};
+    nested.level = [&](std::size_t i) {
+        if (std::exchange(ask, false)) {
+            require(place(8) == std::pair{1, 2}, "A nested position query missed a sibling");
+        }
+        return depths[i];
+    };
+    list->set_items(nested);
+    tree.update_layout();
+    ask = true;
+    require(place(6) == std::pair{2, 3} && !ask && place(10) == std::pair{2, 2},
+        "A nested position query left overlapping groups");
+
+    // In a chain, querying every depth must not scan a succession of nested subtrees.
+    wide.level = [&](std::size_t i) { ++levels; return i; };
+    wide.count = 12;
+    for (bool reverse : {false, true}) {
+        list->set_items(wide);
+        tree.update_layout();
+        levels = 0;
+        for (std::size_t i = 0; i < wide.count; ++i) {
+            require(place(reverse ? wide.count - 1 - i : i) == std::pair{1, 1}, "A chain gained siblings");
+        }
+        require(levels == wide.count - 1, "Querying each depth revisited a known subtree");
+    }
+
+    // Changes of level can outnumber the rows in one block. Start in the middle.
+    wide.count = 20000;
+    wide.level = [&](std::size_t i) { ++levels; return i % 2; };
+    list->replace_items(wide, 10000);
+    tree.update_layout();
+    levels = 0;
+    require(place(10000) == std::pair{5001, 10000} && levels == wide.count - 1,
+        "A parent count stopped at a block boundary");
+    list->reveal(19999);
+    tree.update_layout();
+    levels = 0;
+    require(place(19998) == std::pair{10000, 10000} && place(19999) == std::pair{1, 1} && !levels,
+        "A child at the far end lost its cached position");
+
     // A million rows: the last knows its place without the others being read.
     std::size_t reads{};
     list->set_items({1000000, [&](std::size_t i) { ++reads; return std::to_wstring(i); }});

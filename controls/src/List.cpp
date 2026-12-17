@@ -1,5 +1,6 @@
 #include <composia/List.hpp>
 #include "ListHeights.hpp"
+#include "ListPeers.hpp"
 #include <composia/Application.hpp>
 #include <winrt/Windows.UI.Composition.Interactions.h>
 #include <composia/ElementWindow.hpp>
@@ -303,7 +304,7 @@ void List::assign(Items items, std::vector<std::size_t> selected, Index current,
     generation_ = ++nextGeneration;
     heights_ = std::move(heights);
     separators_ = std::move(separators);
-    peerGroups_.clear();
+    peers_.reset();
     if (!menu_) {
         const long role = tree() ? UIA_TreeControlTypeId : UIA_ListControlTypeId;
         if (accessibility()->controlType != role) {
@@ -361,49 +362,13 @@ std::pair<int, int> List::place_in_set(std::size_t index, std::size_t depth) {
         const auto before = static_cast<std::size_t>(std::ranges::lower_bound(separators_, index) - separators_.begin());
         return {number(index + 1 - before), number(items_.count - separators_.size())};
     }
-    auto group = peerGroups_.lower_bound({depth, index});
-    if (group == peerGroups_.end() || group->first.first != depth || group->second.front().first > index) {
-        // The first row queried can be anywhere in its group. Walk out from it to read each
-        // level once, stopping at a shallower row even when that row is a separator.
-        const auto read = items_.level;
-        const auto alive = alive_;
-        const auto generation = generation_;
-        std::vector<PeerRun> runs{{index, index, 0}};
-        const auto next = std::ranges::lower_bound(separators_, index);
-        auto gap = next;
-        for (auto row = index; row > 0;) {
-            const auto d = read(--row);
-            if (!*alive || generation != generation_) { return {}; }
-            if (d < depth) { break; }
-            if (gap != separators_.begin() && gap[-1] == row) { --gap; continue; }
-            if (d != depth) { continue; }
-            if (row + 1 == runs.back().first) { runs.back().first = row; }
-            else { runs.push_back({row, row, 0}); }
-        }
-        std::ranges::reverse(runs);
-        gap = next;
-        for (auto row = index + 1; row < items_.count; ++row) {
-            const auto d = read(row);
-            if (!*alive || generation != generation_) { return {}; }
-            if (d < depth) { break; }
-            if (gap != separators_.end() && *gap == row) { ++gap; continue; }
-            if (d != depth) { continue; }
-            if (row == runs.back().last + 1) { runs.back().last = row; }
-            else { runs.push_back({row, row, 0}); }
-        }
-        std::size_t before{};
-        for (auto& run : runs) {
-            run.before = before;
-            before += run.last - run.first + 1;
-        }
-        const auto key = std::pair{depth, runs.back().last};
-        group = peerGroups_.emplace_hint(group, key, std::move(runs));
+    if (!peers_) { peers_ = std::make_unique<Peers>(); }
+    const auto* run = peers_->find(index);
+    while (!run) {
+        if (!peers_->discover(*this, index, depth)) { return {}; }
+        run = peers_->find(index);
     }
-    const auto& runs = group->second;
-    const auto run = std::ranges::lower_bound(runs, index, {}, &PeerRun::last);
-    if (run == runs.end() || run->first > index) { throw std::logic_error("List levels changed without replacing the rows"); }
-    const auto& last = runs.back();
-    return {number(run->before + (index - run->first) + 1), number(last.before + (last.last - last.first) + 1)};
+    return {number(run->before + (index - run->first) + 1), run->size};
 }
 
 bool List::available(std::size_t index) const {
@@ -879,6 +844,12 @@ bool List::tree_key(bool right) {
     if (open && *open != right) {
         expand_.emit(index, right);
         return true;
+    }
+    if (!right && peers_) {
+        if (const auto* run = peers_->find(index)) {
+            if (run->parent) { go_to(run->parent - 1); }
+            return true;
+        }
     }
     const auto readLevel = items_.level;
     if (!readLevel || (right && (!open || index + 1 == items_.count))) { return true; }

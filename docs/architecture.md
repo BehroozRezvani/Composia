@@ -79,11 +79,13 @@ update costs O(k + log n) for k consecutive rows out of n. Layout also visits
 realized rows. A small height update preserves the identity of rows that remain
 realized. See the [interaction benchmark](../benchmarks/README.md).
 
-Realizing a tree row reads its own level. The first request for a position or
-set size reads levels out to the nearest shallower row on either side. For a
-top-level row this visits the whole tree. UI Automation and callers of
-`Element::position_in_set()` share the same runs of siblings until the items
-change. Without a level callback the list counts rows directly, skipping separators.
+Realizing a tree row reads its own level. A request for a position or set size
+reads levels out to the nearest shallower row on either side, skipping spans
+already counted. Every group inside the span is complete. The list counts them
+together, keeping a position, size and parent for each run of siblings. A
+separator can end a group but never counts as a sibling. UI Automation and
+`Element::position_in_set()` share the index until the items change. Without
+a level callback the list counts rows directly, skipping separators.
 
 Scroll offsets and limits use double precision. A list places realized rows from
 an origin near the first visible row. Between changes of origin the canvas moves

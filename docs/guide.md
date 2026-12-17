@@ -559,11 +559,12 @@ metadata. Keep the model and the list intact until those queries finish.
 
 For a tree, the first request for a row's position or set size reads levels
 up to the nearest shallower row in each direction. For a top-level row this
-can scan the entire model on the UI thread. Screen readers and callers of
-`Element::position_in_set()` share the result for all siblings. Keep `level`
-cheap and the old model's levels available until `set_items` or `replace_items`
-finishes replacing its rows. A tree with `expanded` and only top-level rows
-can omit `level` to avoid the scan.
+can scan the entire model on the UI thread. The list counts the nested groups
+on the same walk and skips branches it has already counted. Screen readers,
+`Element::position_in_set()` and the Left key share these results. Keep
+`level` cheap and the old model's levels available until `set_items` or
+`replace_items` finishes replacing its rows. A tree with `expanded` and only
+top-level rows can omit `level` to avoid the scan.
 
 `set_overlay` lays a `HostedVisual` over all the rows. It scrolls with them, and `row_bounds`
 gives each row's place in it, so an application can glide an indicator from row to row with a

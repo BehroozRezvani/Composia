@@ -3,7 +3,6 @@
 #include <composia/ElementAccessibility.hpp>
 #include <algorithm>
 #include <chrono>
-#include <map>
 
 namespace composia {
 class HostedVisual;
@@ -224,10 +223,8 @@ private:
     std::uint64_t generation_{};   // Counts the times the items were set.
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);   // False once the list is gone.
     std::vector<std::size_t> separators_;   // The separator rows, in order.
-    // Children and separators interrupt a run of siblings. Groups at the same depth never
-    // overlap, so the depth and last sibling identify the whole group.
-    struct PeerRun { std::size_t first, last, before; };
-    std::map<std::pair<std::size_t, std::size_t>, std::vector<PeerRun>> peerGroups_;
+    class Peers;
+    std::unique_ptr<Peers> peers_;   // Only after a tree position query.
     std::vector<std::size_t> selection_;
     std::uint64_t selectionRevision_{};
     Index current_, anchor_;
