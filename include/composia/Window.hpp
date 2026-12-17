@@ -42,6 +42,8 @@ class Window {
 public:
     enum class Content { native, composition };
     enum class Frame { standard, borderless, resizable_borderless };
+    enum class Corners { round, round_small, square, system };
+    enum class Backdrop { none, mica, acrylic };
     // How a window is made beyond its size, given at creation: Windows takes some of it only then
     // (an owner, WS_EX_NOREDIRECTIONBITMAP), and a change later redraws the frame.
     struct Options {
@@ -58,6 +60,9 @@ public:
         // For a top-level window. A borderless frame gives the whole client area to the
         // application. Choose either a frame or a raw style.
         Frame frame{Frame::standard};
+        // Requests to the desktop compositor for a top-level window. Windows can ignore them.
+        Corners corners{Corners::system};
+        bool shadow{};
     };
     // Composition windows get their required redirection style at creation. Use a shared
     // CompositionWindowTarget to host resizable panes; native controls keep their own HWNDs.
@@ -153,6 +158,9 @@ public:
     // repaints the frame when it next draws it, so call it before showing the window. With "Show
     // accent color on title bars" on, Windows draws the accent color instead.
     void set_dark_title_bar(bool dark);
+    // Request a system backdrop behind a top-level window. False if Windows does not support
+    // the request. Leave the parts that should show it transparent.
+    [[nodiscard]] bool set_backdrop(Backdrop);
 
     // For either borderless frame. Given a client point in DIPs, return HTCAPTION for dragging
     // or HTCLIENT for ordinary input. Return HTMAXBUTTON over a resizable ElementWindow's own

@@ -3,6 +3,7 @@
 #include "support/TestSupport.hpp"
 #include <array>
 #include <cmath>
+#include <dwmapi.h>
 
 using namespace composia;
 using testing::require;
@@ -85,6 +86,41 @@ int frame(const testing::Options& options) {
     return 0;
 }
 
+int backdrop(const testing::Options& options) {
+    Application app{options.warp};
+    Window native{app, L"Native content", 240, 120};
+    require(!native.set_backdrop(Window::Backdrop::mica), "A redirection bitmap concealed the backdrop");
+    Window::Options settings;
+    settings.frame = Window::Frame::borderless;
+    settings.shadow = true;
+    settings.corners = Window::Corners::round_small;
+    ElementWindow window{app, L"Material", 240, 120, std::make_shared<Element>(), settings};
+    DWM_WINDOW_CORNER_PREFERENCE corners{};
+    if (SUCCEEDED(DwmGetWindowAttribute(window.hwnd(), DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners)))) {
+        require(corners == DWMWCP_ROUNDSMALL, "The corner preference did not reach DWM");
+    }
+    const auto check = [&](Window::Backdrop backdrop, DWM_SYSTEMBACKDROP_TYPE expected) {
+        const bool applied = window.set_backdrop(backdrop);
+        DWM_SYSTEMBACKDROP_TYPE actual{};
+        if (SUCCEEDED(DwmGetWindowAttribute(window.hwnd(), DWMWA_SYSTEMBACKDROP_TYPE, &actual, sizeof(actual)))) {
+            require(applied && actual == expected, "The backdrop did not reach DWM");
+        }
+    };
+    check(Window::Backdrop::mica, DWMSBT_MAINWINDOW);
+    check(Window::Backdrop::acrylic, DWMSBT_TRANSIENTWINDOW);
+    check(Window::Backdrop::none, DWMSBT_NONE);
+    Window child{app, L"Pane", 40, 20, window.hwnd()};
+    settings.frame = Window::Frame::standard;
+    require(testing::rejects(E_INVALIDARG, [&] { Window pane{app, L"Pane", 40, 20, settings, window.hwnd()}; }),
+        "A child accepted top-level frame effects");
+    require(testing::rejects(E_INVALIDARG, [&] { (void)child.set_backdrop(Window::Backdrop::mica); }),
+        "A child accepted a system backdrop");
+    THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd()));
+    require(testing::rejects(HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE),
+        [&] { (void)window.set_backdrop(Window::Backdrop::none); }), "A closed window accepted a backdrop");
+    return 0;
+}
+
 class Swatch final : public Element {
     void paint(ScopedSurfaceDraw& draw) override {
         draw.context()->FillRectangle({40, 0, 80, 100}, draw.solid_brush(0xff0000, 0.5f));
@@ -135,5 +171,5 @@ int transparent(const testing::Options& options) {
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"frame", frame}, {"transparent", transparent}});
+    return testing::run(argc, argv, {{"frame", frame}, {"transparent", transparent}, {"backdrop", backdrop}});
 }

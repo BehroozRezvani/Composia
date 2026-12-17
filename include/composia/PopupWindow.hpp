@@ -39,7 +39,6 @@ public:
     // Where a popup shown below a rectangle goes: from its left edge, as wide as it, or ending at
     // its right edge and kept inside the owner's window.
     enum class Below { leading, match_width, trailing_inside_owner };
-    enum class Corners { round, round_small, square };
     enum class CloseReason { requested, escape, outside_press, anchor_press, deactivated, owner_changed, destroyed };
     struct Options {
         Activation activation{Activation::take_focus};

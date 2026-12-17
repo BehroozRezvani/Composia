@@ -16,6 +16,8 @@ an intermediate checkout should assign the wheel fields by name.
 - A top-level `Window` can be borderless, fixed or resizable. `set_frame_hit_test` gives
   Windows a drag area and a maximize button for Snap Layouts. `set_shape` clips the window
   and its input to rectangles in DIPs.
+- `Window::Options` can request corners and a shadow. `Window::set_backdrop` requests
+  Mica or Desktop Acrylic where Windows supports them.
 - `RadioGroup` gives a set of radio buttons one selection, one Tab stop and arrow navigation.
   `Element::on_enabled_changed` observes changes to an element's own enabled flag.
 - `Splitter` reports pane sizes during a drag and when it ends, and supports the keyboard

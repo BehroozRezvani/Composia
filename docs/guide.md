@@ -193,6 +193,31 @@ them again when the layout changes their positions. `set_shape({})` restores the
 rectangle of the whole window. For an arbitrary Win32 region use `SetWindowRgn`
 directly instead. No pixel readback is involved.
 
+### Corners, shadows and backdrops
+
+Set `Window::Options::corners` to `Window::Corners::round`, `round_small` or
+`square` and `shadow` to true to request a shadow. Windows decides which requests
+it can honor. A shaped, snapped or maximized window can have square corners.
+
+On Windows 11 build 22621 or later, request a backdrop behind the whole composition
+window. Leave the canvas clear where the material should show. A window with a native
+backing bitmap returns false because the bitmap would cover the material.
+`set_dark_title_bar` also sets the light or dark appearance of the material.
+For a long-lived window
+use Mica. For a transient one use `Backdrop::acrylic`. Here the window uses an
+opaque background under high contrast or when the request fails.
+
+```cpp
+const auto& appearance = app.appearance();
+if (appearance.highContrast || !window.set_backdrop(composia::Window::Backdrop::mica)) {
+    window.elements().set_background(appearance.colors.window);
+}
+```
+
+A successful request lets Windows choose the rendering under the user's settings.
+`Backdrop::none` removes the material. Revisit the background in
+`on_appearance_changed` if the window follows system settings.
+
 ## Drawing
 
 `CompositionWindowTarget` puts Composition content in a window: a visual tree rooted at

@@ -126,6 +126,7 @@ Window::Window(Application& application, std::wstring_view title, int widthDip, 
     : application_(application), topLevel_(parent == nullptr),
       unredirected_(options.content == Content::composition || (options.extendedStyle & WS_EX_NOREDIRECTIONBITMAP) != 0) {
     application_.verify_thread();
+    THROW_HR_IF(E_INVALIDARG, parent && (options.corners != Corners::system || options.shadow));
     if (options.frame != Frame::standard) {
         THROW_HR_IF(E_INVALIDARG, parent || options.style);
         frame_ = std::make_unique<CustomFrame>();
@@ -169,6 +170,15 @@ Window::Window(Application& application, std::wstring_view title, int widthDip, 
     if (frame_ && frame_->resizable) {
         const COLORREF color = DWMWA_COLOR_NONE;
         (void)DwmSetWindowAttribute(handle, DWMWA_BORDER_COLOR, &color, sizeof(color));
+    }
+    if (options.corners != Corners::system) {
+        const auto corners = options.corners == Corners::round ? DWMWCP_ROUND
+            : options.corners == Corners::round_small ? DWMWCP_ROUNDSMALL : DWMWCP_DONOTROUND;
+        (void)DwmSetWindowAttribute(handle, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners));
+    }
+    if (options.shadow) {
+        const MARGINS margins{0, 0, 0, 1};
+        (void)DwmExtendFrameIntoClientArea(handle, &margins);
     }
     reportedEnabled_ = enabled();
     application_.attach(*this);
@@ -315,6 +325,16 @@ void Window::set_dark_title_bar(bool dark) {
     if (FAILED(DwmSetWindowAttribute(handle, DWMWA_USE_IMMERSIVE_DARK_MODE, &value, sizeof(value)))) {
         THROW_IF_FAILED(DwmSetWindowAttribute(handle, 19, &value, sizeof(value)));
     }
+}
+
+bool Window::set_backdrop(Backdrop backdrop) {
+    const auto handle = require_hwnd();
+    THROW_HR_IF(E_INVALIDARG, !topLevel_);
+    // A redirection bitmap covers the material even when DWM accepts the request.
+    if (!unredirected_) { return false; }
+    const auto type = backdrop == Backdrop::mica ? DWMSBT_MAINWINDOW
+        : backdrop == Backdrop::acrylic ? DWMSBT_TRANSIENTWINDOW : DWMSBT_NONE;
+    return SUCCEEDED(DwmSetWindowAttribute(handle, DWMWA_SYSTEMBACKDROP_TYPE, &type, sizeof(type)));
 }
 
 void Window::set_notification_handler(HWND control, NotificationHandler* handler) {

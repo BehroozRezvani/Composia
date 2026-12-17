@@ -256,15 +256,17 @@ private:
 };
 
 namespace {
-Window::Options popup_options(const Window& owner, PopupWindow::Activation activation) {
+Window::Options popup_options(const Window& owner, const PopupWindow::Options& popup) {
     THROW_HR_IF_NULL(E_INVALIDARG, owner.hwnd());
     Window::Options options;
     options.style = WS_POPUP | WS_CLIPCHILDREN;
     // A popup that leaves the keyboard with its owner never activates, and stays above the owner
     // without being in the foreground.
     options.extendedStyle = WS_EX_TOOLWINDOW |
-        (activation == PopupWindow::Activation::keep_owner_focus ? WS_EX_NOACTIVATE | WS_EX_TOPMOST : 0);
+        (popup.activation == PopupWindow::Activation::keep_owner_focus ? WS_EX_NOACTIVATE | WS_EX_TOPMOST : 0);
     options.owner = GetAncestor(owner.hwnd(), GA_ROOT);
+    options.corners = popup.corners;
+    options.shadow = true;
     return options;
 }
 
@@ -298,16 +300,9 @@ PopupWindow::PopupWindow(Window& owner, std::shared_ptr<Element> content, std::w
 }
 
 PopupWindow::PopupWindow(Window& owner, std::shared_ptr<Surface> root, std::wstring_view name, const Options& options)
-    : ElementWindow(owner.application(), name, 200, 100, root, popup_options(owner, options.activation)),
+    : ElementWindow(owner.application(), name, 200, 100, root, popup_options(owner, options)),
       owner_(GetAncestor(owner.hwnd(), GA_ROOT)), options_(options), surface_(root.get()) {
     PopupTracker::get().all.push_back(this);
-    // Windows 11 rounds the corners; a one-pixel frame extension gives the window its shadow.
-    // Earlier versions ignore what they do not support.
-    const DWM_WINDOW_CORNER_PREFERENCE corners = options.corners == Corners::round ? DWMWCP_ROUND
-        : options.corners == Corners::round_small ? DWMWCP_ROUNDSMALL : DWMWCP_DONOTROUND;
-    (void)DwmSetWindowAttribute(hwnd(), DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners));
-    const MARGINS margins{0, 0, 0, 1};
-    (void)DwmExtendFrameIntoClientArea(hwnd(), &margins);
 }
 
 PopupWindow::~PopupWindow() {
