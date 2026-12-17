@@ -54,6 +54,13 @@ if(COMPOSIA_BUILD_EXAMPLES)
         ../examples/editor/Editor.rc)
     target_link_libraries(composia-editor-tests PRIVATE comdlg32)
     composia_add_scenarios(composia-editor-tests editor WARP SCENARIOS document)
+    if(COMPOSIA_BUILD_CONTROLS)
+        composia_test_target(composia-atlas-tests AtlasTests.cpp Composia::Controls)
+        target_sources(composia-atlas-tests PRIVATE ../examples/atlas/Atlas.cpp ../examples/atlas/Map.cpp
+            ../examples/atlas/World.cpp ../examples/atlas/Earth.rc)
+        target_include_directories(composia-atlas-tests PRIVATE ../examples/atlas)
+        composia_add_scenarios(composia-atlas-tests atlas WARP SCENARIOS navigation)
+    endif()
 endif()
 
 # Every public header compiles on its own and tolerates a second inclusion; the build fails if not.
