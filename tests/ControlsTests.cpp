@@ -1573,6 +1573,24 @@ int positions(const testing::Options&) {
     require(place(6) == std::pair{2, 3} && !ask && place(10) == std::pair{2, 2},
         "A nested position query left overlapping groups");
 
+    // The only new siblings lie between two branches already counted. The
+    // parent precedes both branches, and the whole span can now be skipped.
+    wide.count = 6;
+    wide.level = [&](std::size_t i) { ++levels; return std::array<std::size_t, 6>{0, 2, 1, 1, 2, 0}[i]; };
+    for (bool reverse : {false, true}) {
+        list->set_items(wide);
+        tree.update_layout();
+        require(place(1) == std::pair{1, 1} && place(4) == std::pair{1, 1}, "The leaves gained siblings");
+        levels = 0;
+        require(place(reverse ? 3 : 2) == std::pair{reverse ? 2 : 1, 2} && levels == 3,
+            "A position query included a known branch in a run of siblings");
+        levels = 0;
+        require(list->go_to(3) && list->navigate({VK_LEFT, true}) && list->current() == 0 && !levels,
+            "Left stopped at a known child instead of the parent");
+        require(place(reverse ? 5 : 0) == std::pair{reverse ? 2 : 1, 2} && levels == 1,
+            "A query from outside the group visited a known branch again");
+    }
+
     // In a chain, querying every depth must not scan a succession of nested subtrees.
     wide.level = [&](std::size_t i) { ++levels; return i; };
     wide.count = 12;

@@ -2,6 +2,8 @@
 #include <composia/List.hpp>
 #include <climits>
 #include <map>
+#include <optional>
+#include <span>
 #include <type_traits>
 #include <vector>
 
@@ -26,35 +28,54 @@ public:
         if (it == blocks_.begin()) { return nullptr; }
         const auto& block = std::prev(it)->second;
         if (row >= block.end) { return nullptr; }
+        if (block.runs.empty()) { return &block.single; }
         return &*std::prev(std::ranges::upper_bound(block.runs, row, {}, &Run::first));
     }
 
     bool discover(List& list, std::size_t index, std::size_t depth) {
         const auto read = list.items_.level;
         const auto alive = list.alive_;
-        const auto generation = list.generation_;
         const auto count = list.items_.count;
         const auto version = blocks_.size();
         const auto next = blocks_.upper_bound(index);
         const auto& separators = list.separators_;
-        Blocks pending;
+        std::optional<Blocks> pending;
         RowRange span{index, index + 1};
+        // Keep the run containing the query separate. If it is the only new
+        // run, its length gives the count and the whole span gives the parent.
+        auto middle = span;
         const auto scan = [&](auto backwards) {
+            const auto* living = alive.get();
+            const auto generation = list.generation_;
+            const auto level = depth;
             auto block = next;
-            auto edge = backwards ? span.first : span.end;
+            const auto origin = backwards ? index : index + 1;
+            auto edge = origin, start = edge, blockEnd = edge;
             std::vector<Run> runs;
-            auto blockEnd = edge;
-            std::size_t lastDepth = depth;
+            auto lastDepth = level;
             bool lastSeparator{};
             const auto finish = [&] {
                 if (runs.empty()) { return; }
-                const auto end = backwards ? blockEnd : edge;
                 if (backwards) { std::ranges::reverse(runs); }
-                const auto first = runs.front().first;
-                pending.emplace(first, Block{end, {}, std::move(runs)});
+                if (!pending) { pending.emplace(); }
+                const auto hint = backwards ? pending->begin() : pending->end();
+                auto& entry = pending->try_emplace(hint, runs.front().first)->second;
+                entry.end = backwards ? blockEnd : edge;
+                if (runs.size() == 1) { entry.single = runs.front(); }
+                else { entry.runs = std::move(runs); }
                 runs.clear();
+                blockEnd = edge;
             };
-            if (!backwards) { runs.push_back({index, {depth}}); }
+            const auto record = [&] {
+                if (start == edge) { return; }
+                if (start == origin && lastDepth == level && !lastSeparator) {
+                    (backwards ? middle.first : middle.end) = edge;
+                    blockEnd = edge;
+                } else {
+                    runs.push_back({backwards ? edge : start, {lastDepth}, 0, lastSeparator ? -1 : 0});
+                }
+                start = edge;
+            };
             // Walk to the next known span, then jump over all its descendants.
             // A shallower boundary on each side keeps distinct known spans apart.
             for (;;) {
@@ -69,30 +90,44 @@ public:
                 while (edge != stop) {
                     const auto row = backwards ? edge - 1 : edge;
                     const auto d = read(row);
-                    if (!*alive || generation != list.generation_) { return false; }
-                    if (d < depth) { break; }
+                    if (!*living || generation != list.generation_) { return false; }
+                    if (d < level) { break; }
                     const bool separator = row == at;
                     if (separator) { at = nextGap(); }
-                    if (d != lastDepth || separator != lastSeparator || runs.empty()) {
+                    if (d != lastDepth || separator != lastSeparator) {
+                        record();
                         if (runs.size() == blockSize) { finish(); runs.reserve(blockSize); }
                         lastDepth = d;
                         lastSeparator = separator;
-                        if (backwards && runs.empty()) { blockEnd = edge; }
-                        runs.push_back({row, {d}, 0, separator ? -1 : 0});
-                    } else if (backwards) { runs.back().first = row; }
+                    }
                     edge = backwards ? row : row + 1;
                 }
+                record();
                 finish();
                 if (edge != stop || !edge || edge == count || version != blocks_.size()) { break; }
                 edge = backwards ? std::prev(block)->second.covered.first : block->second.covered.end;
                 block = blocks_.lower_bound(edge);
+                start = blockEnd = edge;
             }
             (backwards ? span.first : span.end) = edge;
             return true;
         };
         if (!scan(std::true_type{}) || (version == blocks_.size() && !scan(std::false_type{}))) { return false; }
         // A nested position query may have filled part of the same span.
-        if (version == blocks_.size()) { add(pending, span); }
+        if (version != blocks_.size()) { return true; }
+        auto& entry = pending ? (*pending)[middle.first] : blocks_.try_emplace(next, middle.first)->second;
+        entry.end = middle.end;
+        entry.covered = span;
+        entry.single.first = middle.first;
+        if (pending) {
+            entry.single.depth = depth;
+            add(*pending, span);
+        } else {
+            entry.single.parent = span.first;
+            entry.single.size = static_cast<int>(std::min<std::size_t>(middle.end - middle.first, INT_MAX));
+        }
+        if (span.first != middle.first) { blocks_.find(span.first)->second.covered = span; }
+        if (span.end != middle.end) { std::prev(blocks_.lower_bound(span.end))->second.covered = span; }
         return true;
     }
 private:
@@ -101,6 +136,7 @@ private:
     struct Block {
         std::size_t end;
         RowRange covered;
+        Run single{};   // A block with one run needs no vector allocation.
         std::vector<Run> runs;
     };
     using Blocks = std::map<std::size_t, Block>;
@@ -124,12 +160,13 @@ private:
         // its size is known, then replace the links with the parent position.
         for (auto& [first, block] : pending) {
             block.covered = span;
-            for (std::size_t i = 0; i < block.runs.size(); ++i) {
-                auto& run = block.runs[i];
+            const auto runs = block.runs.empty() ? std::span{&block.single, 1u} : std::span{block.runs};
+            for (std::size_t i = 0; i < runs.size(); ++i) {
+                auto& run = runs[i];
                 while (!groups.empty() && groups.back().depth > run.depth) { close(); }
                 if (groups.empty() || groups.back().depth < run.depth) { groups.push_back({run.depth}); }
                 auto& group = groups.back();
-                group.end = i + 1 < block.runs.size() ? block.runs[i + 1].first : block.end;
+                group.end = i + 1 < runs.size() ? runs[i + 1].first : block.end;
                 if (run.size < 0) { continue; }
                 run.before = static_cast<int>(std::min<std::size_t>(group.count, INT_MAX));
                 run.previous = group.last;
@@ -139,8 +176,6 @@ private:
         }
         while (!groups.empty()) { close(); }
         blocks_.merge(pending);
-        blocks_.find(span.first)->second.covered = span;
-        std::prev(blocks_.lower_bound(span.end))->second.covered = span;
     }
 };
 }
