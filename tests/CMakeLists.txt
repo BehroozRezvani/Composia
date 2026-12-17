@@ -45,6 +45,10 @@ endfunction()
 
 if(COMPOSIA_BUILD_EXAMPLES)
     enable_language(RC)
+    composia_test_target(composia-clock-tests ClockTests.cpp)
+    target_sources(composia-clock-tests PRIVATE ../examples/clock/Clock.cpp)
+    composia_add_scenarios(composia-clock-tests clock WARP SCENARIOS timing)
+
     composia_test_target(composia-editor-tests EditorTests.cpp)
     target_sources(composia-editor-tests PRIVATE ../examples/editor/Document.cpp ../examples/editor/Editor.cpp
         ../examples/editor/Editor.rc)

@@ -12,6 +12,7 @@ composia_example(composia-inputs-example inputs/main.cpp)
 # Direct3D 11 content in a swap chain surface, presented only when it changes.
 composia_example(composia-gpu-example gpu/main.cpp d3dcompiler)
 enable_language(RC)
+add_subdirectory(clock)
 composia_example(composia-editor editor/main.cpp comdlg32 shell32)
 target_sources(composia-editor PRIVATE editor/Editor.cpp editor/Document.cpp editor/Editor.rc)
 if(COMPOSIA_BUILD_CONTROLS)
