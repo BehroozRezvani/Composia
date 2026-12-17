@@ -111,6 +111,10 @@ composia_test_target(composia-window-tests WindowTests.cpp)
 composia_add_scenarios(composia-window-tests window TIMEOUT 15
     SCENARIOS closed closed-parent secondary-close secondary-error quit-code callback-rethrow key-preview dialog-options retire)
 
+# Borderless windows, sizing and transparent content.
+composia_test_target(composia-frame-tests FrameTests.cpp)
+composia_add_scenarios(composia-frame-tests window WARP SCENARIOS frame transparent)
+
 # An application window through its whole life in the message loop.
 composia_test_target(composia-smoke-tests SmokeTests.cpp)
 composia_add_scenarios(composia-smoke-tests smoke WARP SCENARIOS lifecycle)
@@ -183,7 +187,7 @@ if(COMPOSIA_BUILD_CONTROLS)
     composia_test_target(composia-controls-tests ControlsTests.cpp Composia::Controls)
     composia_add_scenarios(composia-controls-tests controls CORE SCENARIOS behaviour virtualization multiselect popup choices scrolled separators positions checks stays-open roles style scrollbar context heights current tree replace content disclosure)
     composia_test_target(composia-control-window-tests ControlWindowTests.cpp Composia::Controls)
-    composia_add_scenarios(composia-control-window-tests controls WARP SCENARIOS interaction selection-providers row-drag tokens scrollbar-drawing separator-drawing menu-states overlay live-rows)
+    composia_add_scenarios(composia-control-window-tests controls WARP SCENARIOS interaction selection-providers row-drag tokens scrollbar-drawing separator-drawing menu-states overlay live-rows caption-button)
     composia_add_scenarios(composia-control-window-tests controls SCENARIOS dropdown-window menu-window context-menu auto-suggest)
     if(COMPOSIA_TEST_NVDA AND COMPOSIA_TEST_ACCCHECK)
         add_test(NAME accessibility-playback COMMAND "${Python3_EXECUTABLE}"

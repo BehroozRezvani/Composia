@@ -77,6 +77,7 @@ set(COMPOSIA_SOURCES
     Timer.cpp
     VirtualSurface.cpp
     Window.cpp
+    WindowFrame.cpp
 )
 list(TRANSFORM COMPOSIA_SOURCES PREPEND ${PROJECT_SOURCE_DIR}/src/)
 

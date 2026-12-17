@@ -129,6 +129,70 @@ After the native window is destroyed, by `DestroyWindow`, with its parent, or by
 `Window` destructor, `hwnd()` is null, `dpi()` is zero, and operations that need the
 window throw `HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE)`.
 
+### Borderless windows
+
+An `ElementWindow` starts with a transparent canvas. Give it a borderless frame to
+draw the whole window, including its title bar. The size is still in DIPs.
+
+```cpp
+composia::Window::Options options;
+options.frame = composia::Window::Frame::resizable_borderless;
+composia::ElementWindow window{app, L"Player", 640, 360, root, options};
+window.set_frame_hit_test([](composia::layout::Point p) {
+    return p.y < 36 ? HTCAPTION : HTCLIENT;
+});
+window.show();
+```
+
+`Frame::borderless` gives a fixed window without sizing edges. Both frames are
+for top-level windows and take the place of `Options::style`. An owner and extended
+styles still apply. A plain `Window` needs `Content::composition` and its own
+composition target for a transparent canvas. A borderless frame alone paints nothing.
+
+A part left clear shows the desktop or the window underneath. A brush with alpha
+paints a translucent part. Use `window.elements().set_background(rgb)` for an opaque
+base, or `std::nullopt` to clear it again. Draw borders and title text like any
+other content and animate a decoration with a hosted visual.
+
+The frame hit test receives client DIPs. Windows moves the window from `HTCAPTION`.
+A resizable frame keeps the system menu, double-click to maximize, sizing commands
+and Snap. Its edges and corners take precedence at the current DPI, except when
+maximized. Leave room inside those edges for controls.
+
+For a title bar with controls, give just its empty space to Windows. Here `bar`
+is the background element and `maximize` is a retained button inside it.
+
+```cpp
+window.set_frame_hit_test([&](composia::layout::Point p) {
+    auto* hit = window.elements().hit_test(p);
+    if (hit == maximize.get() && maximize->enabled()) { return HTMAXBUTTON; }
+    return hit == bar.get() ? HTCAPTION : HTCLIENT;
+});
+```
+
+`HTMAXBUTTON` lets Windows 11 offer Snap Layouts. Composia passes the mouse
+messages on to the button. Use ordinary named buttons for the keyboard and UI
+Automation too. Have the maximize button call
+`window.show(IsZoomed(window.hwnd()) ? SW_RESTORE : SW_MAXIMIZE)` and the minimize
+button call `window.show(SW_MINIMIZE)`. Post `WM_CLOSE` to the window for Close,
+so the application can ask about unsaved work. Keep the objects used by the hit
+test alive or remove the test with `set_frame_hit_test({})`.
+
+Transparency alone still takes input. To leave holes that clicks pass through to
+other applications, call `set_shape` with the rectangles to keep. Windows clips
+both drawing and input to their union. This floating toolbar has a gap of 16 DIPs
+between its two parts.
+
+```cpp
+window.set_shape(std::array{composia::layout::Rect{0, 0, 120, 48},
+                            composia::layout::Rect{136, 0, 120, 48}});
+```
+
+The window keeps the rectangles in client DIPs and follows changes of DPI. Set
+them again when the layout changes their positions. `set_shape({})` restores the
+rectangle of the whole window. For an arbitrary Win32 region use `SetWindowRgn`
+directly instead. No pixel readback is involved.
+
 ## Drawing
 
 `CompositionWindowTarget` puts Composition content in a window: a visual tree rooted at
@@ -836,7 +900,7 @@ changed, runs every window's `on_appearance_changed`, invalidates every window, 
 the `Application::on_appearance_changed` subscribers. A window that paints from
 `appearance()` is therefore repainted with the new settings without code of its own.
 
-The title bar and frame belong to Windows. `Window::set_dark_title_bar(bool)` draws them dark
+The title bar and frame belong to Windows by default. `Window::set_dark_title_bar(bool)` draws them dark
 or light; Composia does not follow the system by itself, so call it with
 `appearance().dark`, in the constructor and in `on_appearance_changed`, as `examples/hello`
 does. With "Show accent color on title bars" on, Windows draws the accent instead.

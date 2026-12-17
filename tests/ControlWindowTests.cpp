@@ -38,6 +38,53 @@ template <class T> wil::com_ptr<T> pattern(IUIAutomationElement* node, PATTERNID
     return result;
 }
 
+// A retained maximize button still gets hover, capture and activation when the shell sees
+// a non-client button. Keyboard and automation take the same path as for any other Button.
+int caption_button(const testing::Options& options) {
+    Application app{options.warp};
+    unsigned clicks{};
+    auto button = std::make_shared<controls::Button>(L"Maximize", [&] { ++clicks; });
+    Window::Options settings;
+    settings.frame = Window::Frame::resizable_borderless;
+    ElementWindow window{app, L"Caption", 320, 120, button, settings};
+    window.set_frame_hit_test([](layout::Point p) { return p.x < 80 ? HTCAPTION : HTMAXBUTTON; });
+    window.show(SW_SHOWNOACTIVATE);
+    flush(window);
+    const auto handle = window.hwnd();
+    POINT point{MulDiv(160, window.dpi(), 96), MulDiv(30, window.dpi(), 96)};
+    const auto client = MAKELPARAM(point.x, point.y);
+    THROW_IF_WIN32_BOOL_FALSE(ClientToScreen(handle, &point));
+    const auto screen = MAKELPARAM(point.x, point.y);
+    require(SendMessageW(handle, WM_NCHITTEST, 0, screen) == HTMAXBUTTON, "The shell missed the maximize button");
+    SendMessageW(handle, WM_NCMOUSEMOVE, HTMAXBUTTON, screen);
+    require(button->hovered(), "The maximize button missed hover");
+    SendMessageW(handle, WM_NCMOUSELEAVE, 0, 0);
+    require(!button->hovered(), "The maximize button kept hover outside the window");
+    SendMessageW(handle, WM_NCMOUSEMOVE, HTMAXBUTTON, screen);
+    SendMessageW(handle, WM_MOUSEMOVE, 0, client);
+    SendMessageW(handle, WM_NCMOUSELEAVE, 0, 0);
+    require(button->hovered(), "A late caption leave cleared client hover");
+    SendMessageW(handle, WM_NCMOUSEMOVE, HTMAXBUTTON, screen);
+    SendMessageW(handle, WM_NCMOUSEMOVE, HTCAPTION, screen);
+    require(!button->hovered(), "The maximize button kept hover over the caption");
+    SendMessageW(handle, WM_NCLBUTTONDOWN, HTMAXBUTTON, screen);
+    require(button->state().pressed && window.pointer_captured(), "The maximize button missed the press");
+    SendMessageW(handle, WM_CANCELMODE, 0, 0);
+    require(!button->state().pressed && !clicks, "Cancelling activated the button");
+    SendMessageW(handle, WM_NCLBUTTONDOWN, HTMAXBUTTON, screen);
+    SendMessageW(handle, WM_LBUTTONUP, 0, client);
+    require(clicks == 1 && !window.pointer_captured(), "Releasing the maximize button missed or repeated a click");
+    require(window.focus_element(*button), "The maximize button could not take the focus");
+    SendMessageW(handle, WM_KEYDOWN, VK_SPACE, 0);
+    SendMessageW(handle, WM_KEYUP, VK_SPACE, 0);
+    require(clicks == 2, "Space missed the maximize button");
+    THROW_IF_FAILED(automation_peer(*button).query<IInvokeProvider>()->Invoke());
+    require(app.post([&] { DestroyWindow(handle); }), "Could not schedule close after Invoke");
+    require(app.run() == 0 && clicks == 3, "UI Automation missed the maximize button");
+    window.rethrow_callback_error();
+    return 0;
+}
+
 int row_drag(const testing::Options& options) {
     Application app(options.warp);
     namespace ui = composia::controls;
@@ -1167,6 +1214,6 @@ int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"interaction", interaction}, {"fixture", fixture}, {"tokens", tokens}, {"scrollbar-drawing", scrollbar},
         {"separator-drawing", separator_drawing}, {"menu-states", menu_states},
         {"dropdown-window", dropdown_window}, {"menu-window", menu_window}, {"context-menu", context_menu},
-        {"auto-suggest", auto_suggest},
+        {"auto-suggest", auto_suggest}, {"caption-button", caption_button},
         {"overlay", overlay}, {"live-rows", live_rows}, {"selection-providers", selection_providers}, {"row-drag", row_drag}});
 }

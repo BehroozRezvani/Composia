@@ -126,6 +126,11 @@ Window::Window(Application& application, std::wstring_view title, int widthDip, 
     : application_(application), topLevel_(parent == nullptr),
       unredirected_(options.content == Content::composition || (options.extendedStyle & WS_EX_NOREDIRECTIONBITMAP) != 0) {
     application_.verify_thread();
+    if (options.frame != Frame::standard) {
+        THROW_HR_IF(E_INVALIDARG, parent || options.style);
+        frame_ = std::make_unique<CustomFrame>();
+        frame_->resizable = options.frame == Frame::resizable_borderless;
+    }
     const auto instance = GetModuleHandleW(nullptr);
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -142,9 +147,10 @@ Window::Window(Application& application, std::wstring_view title, int widthDip, 
     DWORD style = options.style.value_or(parent ? WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | WS_VISIBLE
                                                 : WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN);
     if (parent) { style = (style | WS_CHILD) & ~WS_POPUP; }
+    if (frame_ && !frame_->resizable) { style = WS_POPUP | WS_CLIPCHILDREN; }
     DWORD extendedStyle = options.extendedStyle | (parent ? 0 : WS_EX_CONTROLPARENT) | (unredirected_ ? WS_EX_NOREDIRECTIONBITMAP : 0);
     RECT bounds{0, 0, MulDiv(widthDip, initialDpi, 96), MulDiv(heightDip, initialDpi, 96)};
-    THROW_IF_WIN32_BOOL_FALSE(AdjustWindowRectExForDpi(&bounds, style, FALSE, extendedStyle, initialDpi));
+    if (!frame_) { THROW_IF_WIN32_BOOL_FALSE(AdjustWindowRectExForDpi(&bounds, style, FALSE, extendedStyle, initialDpi)); }
     const std::wstring ownedTitle{title};
     auto handle = CreateWindowExW(extendedStyle, wc.lpszClassName, ownedTitle.c_str(), style,
         parent ? 0 : CW_USEDEFAULT, parent ? 0 : CW_USEDEFAULT, bounds.right - bounds.left, bounds.bottom - bounds.top,
@@ -155,10 +161,14 @@ Window::Window(Application& application, std::wstring_view title, int widthDip, 
     const auto actualDpi = GetDpiForWindow(handle);
     if (actualDpi != initialDpi && actualDpi != 0) {
         bounds = {0, 0, MulDiv(widthDip, actualDpi, 96), MulDiv(heightDip, actualDpi, 96)};
-        THROW_IF_WIN32_BOOL_FALSE(AdjustWindowRectExForDpi(&bounds, style, FALSE, extendedStyle, actualDpi));
+        if (!frame_) { THROW_IF_WIN32_BOOL_FALSE(AdjustWindowRectExForDpi(&bounds, style, FALSE, extendedStyle, actualDpi)); }
         THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(handle, nullptr, 0, 0, bounds.right - bounds.left, bounds.bottom - bounds.top,
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
         rethrow_callback_error();
+    }
+    if (frame_ && frame_->resizable) {
+        const COLORREF color = DWMWA_COLOR_NONE;
+        (void)DwmSetWindowAttribute(handle, DWMWA_BORDER_COLOR, &color, sizeof(color));
     }
     reportedEnabled_ = enabled();
     application_.attach(*this);
@@ -444,7 +454,7 @@ void Window::track(UINT message, WPARAM wparam, LPARAM lparam) {
         RECT client{};
         const POINT point{static_cast<short>(LOWORD(lparam)), static_cast<short>(HIWORD(lparam))};
         const bool inside = hwnd_ && GetClientRect(hwnd_.get(), &client) && PtInRect(&client, point);
-        if (inside && !tracking_) {
+        if (inside && !tracking_ && !(frame_ && frame_->overMaximize)) {
             TRACKMOUSEEVENT tracking{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd_.get(), 0};
             if (TrackMouseEvent(&tracking)) { tracking_ = true; }
         }
@@ -453,7 +463,7 @@ void Window::track(UINT message, WPARAM wparam, LPARAM lparam) {
     }
     case WM_MOUSELEAVE:
         tracking_ = false;
-        update_hover(false);
+        if (!frame_ || !frame_->overMaximize) { update_hover(false); }
         break;
     case WM_SETFOCUS:
         on_focus(true);
@@ -523,6 +533,7 @@ void Window::track(UINT message, WPARAM wparam, LPARAM lparam) {
 }
 
 LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (frame_ && hwnd_) { translate_caption_input(handle, message, wparam, lparam); }
     track(message, wparam, lparam);
     if (auto result = on_message(message, wparam, lparam)) {
         return *result;
@@ -534,8 +545,34 @@ LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam
         }
     }
     switch (message) {
+    case WM_NCCALCSIZE:
+        if (frame_) {
+            // Windows maximizes a sizing frame beyond the work area. Keep its invisible
+            // margins outside the client, on the monitor of the proposed rectangle.
+            if (IsZoomed(handle)) {
+                auto& bounds = wparam ? reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam)->rgrc[0] : *reinterpret_cast<RECT*>(lparam);
+                MONITORINFO monitor{};
+                monitor.cbSize = sizeof(monitor);
+                RECT visible{};
+                if (GetMonitorInfoW(MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST), &monitor) &&
+                    IntersectRect(&visible, &bounds, &monitor.rcWork)) { bounds = visible; }
+            }
+            return 0;
+        }
+        return DefWindowProcW(handle, message, wparam, lparam);
+    case WM_NCHITTEST:
+        if (frame_ && hwnd_) { return frame_hit(handle, lparam); }
+        return DefWindowProcW(handle, message, wparam, lparam);
+    case WM_NCACTIVATE:
+        return DefWindowProcW(handle, message, wparam, frame_ ? -1 : lparam);
+    case WM_NCPAINT:
+        if (frame_) { return 0; }
+        return DefWindowProcW(handle, message, wparam, lparam);
     case WM_SIZE:
         if (hwnd_ && wparam != SIZE_MINIMIZED) {
+            if (frame_ && !frame_->shape.empty() && frame_->shapeMaximized != (IsZoomed(handle) != FALSE)) {
+                apply_shape();
+            }
             on_resize();
         }
         return 0;
@@ -543,6 +580,8 @@ LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam
         const auto rect = reinterpret_cast<RECT*>(lparam);
         THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(handle, nullptr, rect->left, rect->top,
             rect->right - rect->left, rect->bottom - rect->top, SWP_NOZORDER | SWP_NOACTIVATE));
+        if (!hwnd_) { return 0; }   // A resize handler may have closed the window.
+        if (frame_ && !frame_->shape.empty()) { apply_shape(); }
         on_resize();
         return 0;
     }

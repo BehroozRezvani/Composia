@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -40,6 +41,7 @@ protected:
 class Window {
 public:
     enum class Content { native, composition };
+    enum class Frame { standard, borderless, resizable_borderless };
     // How a window is made beyond its size, given at creation: Windows takes some of it only then
     // (an owner, WS_EX_NOREDIRECTIONBITMAP), and a change later redraws the frame.
     struct Options {
@@ -53,6 +55,9 @@ public:
         // A top-level window's owner, which it stays above and is minimized and destroyed with.
         HWND owner{};
         Content content{Content::native};
+        // For a top-level window. A borderless frame gives the whole client area to the
+        // application. Choose either a frame or a raw style.
+        Frame frame{Frame::standard};
     };
     // Composition windows get their required redirection style at creation. Use a shared
     // CompositionWindowTarget to host resizable panes; native controls keep their own HWNDs.
@@ -149,6 +154,15 @@ public:
     // accent color on title bars" on, Windows draws the accent color instead.
     void set_dark_title_bar(bool dark);
 
+    // For either borderless frame. Given a client point in DIPs, return HTCAPTION for dragging
+    // or HTCLIENT for ordinary input. Return HTMAXBUTTON over a resizable ElementWindow's own
+    // maximize/restore button to offer Snap Layouts. The resize edges take precedence.
+    using FrameHitTest = std::function<LRESULT(layout::Point)>;
+    void set_frame_hit_test(FrameHitTest);
+    // The union of the rectangles in client DIPs clips a borderless window and lets clicks
+    // outside it reach windows underneath. An empty span restores the full window.
+    void set_shape(std::span<const layout::Rect>);
+
 protected:
     Window(Application&, std::wstring_view, int widthDip, int heightDip, HWND parent, DWORD extendedStyle, bool doubleClicks);
     Window(Application&, std::wstring_view, int widthDip, int heightDip, HWND parent, const Options&, bool doubleClicks);
@@ -173,6 +187,15 @@ private:
     void apply_text_smoothing(ScopedSurfaceDraw&);
     struct TextRendering;
     std::unique_ptr<TextRendering> textRendering_;
+    struct CustomFrame {
+        bool resizable{}, overMaximize{}, shapeMaximized{};
+        std::shared_ptr<FrameHitTest> hit;
+        std::vector<layout::Rect> shape;
+    };
+    std::unique_ptr<CustomFrame> frame_;
+    LRESULT frame_hit(HWND, LPARAM) const;
+    void translate_caption_input(HWND, UINT&, WPARAM&, LPARAM&);
+    void apply_shape();
     static LRESULT CALLBACK window_proc(HWND, UINT, WPARAM, LPARAM) noexcept;
     LRESULT dispatch(HWND, UINT, WPARAM, LPARAM);
     void track(UINT, WPARAM, LPARAM);
