@@ -1,10 +1,16 @@
 ---
 import { sitePath } from '../lib/site-path'
-import { readFileSync } from 'node:fs'
 import { snippet } from '../lib/markdown'
 import Icon from './Icon.astro'
-const source = readFileSync('../examples/gpu/main.cpp', 'utf8').replaceAll('\r\n', '\n')
-const pulse = source.match(/void pulse\([\s\S]*?\n\}/)![0]
+const pulse = `void pulse(const composition::Visual& visual) {
+    auto animation = visual.Compositor().CreateScalarKeyFrameAnimation();
+    animation.InsertKeyFrame(0.0f, 0.45f);
+    animation.InsertKeyFrame(0.5f, 1.0f);
+    animation.InsertKeyFrame(1.0f, 0.45f);
+    animation.Duration(std::chrono::milliseconds{1800});
+    animation.IterationBehavior(composition::AnimationIterationBehavior::Forever);
+    visual.StartAnimation(L"Opacity", animation);
+}`
 ---
 
 <section class="gpu wrap" aria-labelledby="gpu-title">
@@ -20,11 +26,10 @@ const pulse = source.match(/void pulse\([\s\S]*?\n\}/)![0]
       pulsing while the frame count stays still.
     </p>
     <p>
-      This browser demo models the GPU example, where Windows animates the dot independently of the swap
-      chain.
+      In a Windows application, Composition can animate the dot independently of the swap chain.
     </p>
-    <a class="link" href={sitePath('/docs/examples/#gpu-triangle')}>
-      Explore the native example <Icon name="arrow" size={17} />
+    <a class="link" href={sitePath('/docs/gpu/')}>
+      Explore GPU content <Icon name="arrow" size={17} />
     </a>
   </div>
   <div class="workbench">

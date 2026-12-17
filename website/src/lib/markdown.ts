@@ -3,7 +3,12 @@ import { Parser, Renderer } from 'marked'
 import { createHighlighter } from 'shiki'
 import { sections } from './sections'
 import type { DocPage } from './docs'
+import clock from '../../../examples/clock/clock.png'
 import editor from '../../../examples/editor/editor.png'
+import lens from '../../../examples/lens/lens.png'
+import atlas from '../../../examples/atlas/atlas.png'
+
+const examples = { clock, editor, lens, atlas }
 
 const tokenColors = new Set([
   'color:#005cc5;--shiki-dark:#79b8ff',
@@ -61,11 +66,13 @@ export function article(page: DocPage) {
   renderer.code = ({ text, lang }) => snippet(text, lang)
   renderer.link = (token) => Renderer.prototype.link.call(renderer, { ...token, href: sitePath(token.href) })
   renderer.image = (token) => {
-    if (!token.href.endsWith('/examples/editor/editor.png'))
-      return Renderer.prototype.image.call(renderer, token)
+    const image = Object.entries(examples).find(([name]) =>
+      token.href.endsWith(`/examples/${name}/${name}.png`),
+    )?.[1]
+    if (!image) return Renderer.prototype.image.call(renderer, token)
     return Renderer.prototype.image
-      .call(renderer, { ...token, href: editor.src })
-      .replace('<img ', `<img width="${editor.width}" height="${editor.height}" loading="lazy" `)
+      .call(renderer, { ...token, href: image.src })
+      .replace('<img ', `<img width="${image.width}" height="${image.height}" loading="lazy" `)
   }
   renderer.table = (token) => {
     const label = headings[index - 1]?.id ?? 'doc-title'

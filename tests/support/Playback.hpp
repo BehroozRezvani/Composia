@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <cmath>
 
-// A sample skin. All input, popup management and automation come from Composia::Controls.
+// The skin for the controls interaction tests. All input, popup management and automation come from Composia::Controls.
 namespace playback {
 using namespace composia;
 namespace ui = composia::controls;
@@ -26,9 +26,12 @@ public:
     Label(Application& app, std::wstring_view text, float size)
         : layout_(app.graphics().text_factory().get(), text, size) {}
     void draw(ScopedSurfaceDraw& d, float x, float y, float width, unsigned color) {
-        layout_.resize(std::max(1.f, width), 32);
-        d.context()->DrawTextLayout({x, y}, layout_.layout().get(), d.solid_brush(color),
-                                    D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        if (width <= 0) { return; }
+        layout_.resize(width, 32);
+        auto* brush = d.solid_brush(color);
+        d.context()->PushAxisAlignedClip({x, y, x + width, y + 32}, D2D1_ANTIALIAS_MODE_ALIASED);
+        d.context()->DrawTextLayout({x, y}, layout_.layout().get(), brush);
+        d.context()->PopAxisAlignedClip();
     }
 
 private:

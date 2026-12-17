@@ -24,7 +24,7 @@ You can reach the underlying HWND, COM interfaces and C++/WinRT objects directly
 
 `Composia::UI` provides windows, drawing surfaces, input, retained elements, text editing and accessibility. It also includes a window-based `Button` with a default painter. Its only external dependencies are the WIL and C++/WinRT headers.
 
-`Composia::Controls` adds commands, observable state, controls and virtual lists. Linking this optional target also links UI. Supply renderers for the controls you use. The [playback example](/docs/examples/#playback-controls) shows how to paint a field and its popup.
+`Composia::Controls` adds commands, observable state, controls and virtual lists. Linking this optional target also links UI. Supply renderers for the controls you use. [Atlas](/docs/examples/#composia-atlas) shows how to paint list rows and buttons.
 
 ## Which version is this?
 
@@ -51,10 +51,10 @@ The script initializes the pinned vcpkg checkout, installs WIL and C++/WinRT and
 Run the first example from the Composia root.
 
 ```powershell
-.\out\build\release\examples\composia-hello-example.exe
+.\out\build\release\examples\clock\composia-clock.exe
 ```
 
-A window should display “Hello from Windows Composition” and a Close button. Try resizing it, switching the system theme and activating Close with the keyboard.
+Try switching to Timer with the keyboard, then use Float to keep the timer above other windows.
 
 Continue to [Your first window](/docs/quickstart/) to use the checkout in your own project.
 
@@ -141,7 +141,7 @@ Change the brush color from `0x6FE6C8` to `0xFFB454`, build again and launch the
 
 - Keep `Application` alive through every window and release window objects before calling `close()`. The inner scope in the example enforces this order.
 - Store device-independent state between paints. A brush returned by `solid_brush` belongs to the current drawing scope.
-- Handle exceptions at the entry point. The [Hello example](/docs/examples/#hello) also follows Windows appearance settings and adds an accessible button.
+- Handle exceptions at the entry point. The [Clock example](/docs/examples/#composia-clock) also follows Windows appearance settings and adds an accessible button.
 
 # Configuration
 
@@ -193,50 +193,24 @@ Layout coordinates use DIPs, with 96 DIPs to an inch. Window surfaces use physic
 
 # Examples
 
-Explore the five native example applications included in the checkout, from a small painted window to a complete text editor.
+Four native applications show how to combine the public APIs in a working program.
 
-Build the [Release preset](/docs/installation/) with the default examples and controls options. Run these commands from the checkout root.
+Build the [Release preset](/docs/installation/) with examples enabled. Clock and Editor
+use UI alone. Lens and Atlas also need the optional controls target. Paths below are
+relative to `out\build\release`.
 
-## Hello
+## Composia Clock
 
-```powershell
-.\out\build\release\examples\composia-hello-example.exe
-```
-
-Resize the window and change the Windows color mode. Watch the title bar change and the button stay anchored near the lower right. The example measures text with `TextLayout`, reads `Application::appearance()` on each paint and posts `WM_CLOSE` when the button fires.
-
-[Read main.cpp]({{repo}}/examples/hello/main.cpp) · [System appearance](/docs/appearance/)
-
-## Inputs
-
-```powershell
-.\out\build\release\examples\composia-inputs-example.exe
-```
-
-Tab between the native edit controls, check box, drawn slider and button. The slider is a child window. Its pointer and keyboard paths update the same state as its UI Automation value setter.
-
-[Read main.cpp]({{repo}}/examples/inputs/main.cpp) · [Accessibility](/docs/accessibility/)
-
-## GPU triangle
-
-```powershell
-.\out\build\release\examples\composia-gpu-example.exe
-```
-
-Compare the Direct3D triangle with the opacity animation. The application presents a frame when its content changes, while Windows runs the opacity keyframes between presents. Look for the device generation check that rebuilds Direct3D resources.
-
-[Try the browser demo](/#gpu-title) · [Read main.cpp]({{repo}}/examples/gpu/main.cpp) · [GPU content](/docs/gpu/)
-
-## Playback controls
-
-```powershell
-.\out\build\release\examples\composia-controls-example.exe
-```
-
-Use the dropdown, toggle and slider in the audio output panel. Follow the renderer callbacks to see how the same control state drives the appearance of the field and its popup. This example requires the optional controls target.
-
-[Read Playback.hpp]({{repo}}/examples/controls/Playback.hpp) · [Lookless controls](/docs/controls/)
+{{clock}}
 
 ## Composia Editor
 
 {{editor}}
+
+## Composia Lens
+
+{{lens}}
+
+## Composia Atlas
+
+{{atlas}}

@@ -154,6 +154,9 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Changed
 
+- The native examples are now Clock, Editor, Lens and Atlas. Clock and Editor use UI
+  alone. Lens and Atlas also use Controls. The first window fits in the README.
+
 - A list with `Items::level` counts siblings when UI Automation or an application asks for
   a row's position or set size. Use `Element::position_in_set()` to read both. Such rows
   leave the two fields in `ElementAccessibility` at zero.

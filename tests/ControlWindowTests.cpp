@@ -1,4 +1,4 @@
-#include "../examples/controls/Playback.hpp"
+#include "support/Playback.hpp"
 #include "support/TestSupport.hpp"
 #include <cmath>
 #include <map>

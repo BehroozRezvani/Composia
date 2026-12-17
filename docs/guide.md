@@ -813,7 +813,7 @@ auto changed = name.on_command([&](UINT code) { if (code == EN_CHANGE) { /* name
 DIPs, and applies a font sized in points for the window's monitor (Segoe UI 9 pt by
 default), rebuilt when the DPI changes. It delivers `WM_COMMAND` notification codes to
 `on_command` and `WM_NOTIFY` headers to `on_notify`. Windows does not move child windows
-when the DPI changes, so set the bounds again from `on_resize`, as `examples/inputs` does.
+when the DPI changes, so set the bounds again from `on_resize`, as `examples/clock` does.
 `text`, `set_text`, `show`, `set_enabled`, `focus`, and `send` cover the common operations,
 and `hwnd()` serves everything else, such as `EM_SETCUEBANNER` or `BM_GETCHECK`. The
 control is destroyed with its wrapper or with the parent window, after which calls throw
@@ -927,7 +927,7 @@ the `Application::on_appearance_changed` subscribers. A window that paints from
 
 The title bar and frame belong to Windows by default. `Window::set_dark_title_bar(bool)` draws them dark
 or light; Composia does not follow the system by itself, so call it with
-`appearance().dark`, in the constructor and in `on_appearance_changed`, as `examples/hello`
+`appearance().dark`, in the constructor and in `on_appearance_changed`, as `examples/editor`
 does. With "Show accent color on title bars" on, Windows draws the accent instead.
 
 ## Button
@@ -958,7 +958,7 @@ composia::Button save{window, L"Save", [](composia::ScopedSurfaceDraw& draw, com
 
 Without a painter, `Button::paint_default` draws a flat button with a border and a focus
 outline in neutral light or dark colors, or in the system colors under high contrast; a painter
-can call it and draw over it. `set_painter` replaces the painter. `examples/inputs` gives its
+can call it and draw over it. `set_painter` replaces the painter. `examples/clock` gives its
 button its own rounded look.
 
 ## GPU content
@@ -994,7 +994,7 @@ replacement. Content that changes continuously brings its own timing, such as it
 source's frame events. Direct3D objects belong to the device that made them: after a
 device replacement, `SwapChainSurface` rebuilds its swap chain, empty, on the next
 `present` or `resize`; recreate your own textures and other device objects, and present
-again from the repaint that recovery triggers. `examples/gpu` does all of this.
+again from the repaint that recovery triggers. See the magnifier in `examples/lens`.
 
 ## Virtual surfaces
 

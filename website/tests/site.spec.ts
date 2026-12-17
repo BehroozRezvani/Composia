@@ -250,15 +250,18 @@ for (const colorScheme of ['light', 'dark'] as const) {
   }
 }
 
-test('documentation redirects, editor image and static resources', async ({ page, request }) => {
+test('documentation redirects, example images and static resources', async ({ page, request }) => {
   for (const route of ['/docs', '/docs/']) {
     await page.goto(sitePath(route))
     await expect(page).toHaveURL(/\/docs\/introduction\/$/)
   }
   await page.goto(sitePath('/docs/examples/#composia-editor'))
-  const editor = page.locator('.doc img')
-  await editor.scrollIntoViewIfNeeded()
-  await expect.poll(() => editor.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+  const examples = page.locator('.doc img')
+  await expect(examples).toHaveCount(4)
+  for (const image of await examples.all()) {
+    await image.scrollIntoViewIfNeeded()
+    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+  }
   for (const path of ['/robots.txt', '/licenses.txt', '/404.html']) {
     expect((await request.get(sitePath(path))).status(), path).toBe(200)
   }

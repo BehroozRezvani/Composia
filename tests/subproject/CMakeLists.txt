@@ -4,7 +4,7 @@ project(ComposiaSubproject LANGUAGES CXX)
 # runtime library (CMake's default, the DLL CRT) and defines no tests, examples, or install rules.
 set(COMPOSIA_BUILD_CONTROLS OFF CACHE BOOL "")
 add_subdirectory(${COMPOSIA_SOURCE_DIR} composia)
-foreach(target composia-testing composia-smoke-tests composia-inputs-example composia-controls)
+foreach(target composia-testing composia-smoke-tests composia-clock composia-editor composia-atlas composia-lens composia-controls)
     if(TARGET ${target})
         message(FATAL_ERROR "Composia defined ${target} inside another build")
     endif()

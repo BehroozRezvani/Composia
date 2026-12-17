@@ -19,8 +19,8 @@ controls and Composia's accessible `Button` can share the same application.
 
 Applications that draw their own controls can link `Composia::Controls` for button,
 toggle, slider, textbox, scroll view, dropdown, menu and virtual list behaviours.
-The playback example supplies its own painters for both the dropdown and its popup.
-[Controls guide](docs/guide.md#lookless-controls) · [Playback example](examples/controls/Playback.hpp)
+See the [controls guide](docs/guide.md#lookless-controls) and the painters in
+[Lens](examples/lens/LensWindow.cpp) and [Atlas](examples/atlas/Atlas.cpp).
 
 For resizable panes, use [shared composition targets and coordinated updates](docs/resizing.md).
 They keep pane placement, clipping and painting together; native EDIT controls can opt into
@@ -34,12 +34,21 @@ buffered painting while panes move around them.
   10.0.26100.0 or later
 - clang-cl with C++23 support (tested with clang 21), CMake 3.25 or later, Ninja, Git
 
-## Example
+## Examples
 
-The [Composia Editor](examples/editor/README.md) opens, edits and saves UTF-8 files,
-preserves line endings, and prompts before discarding edits. The
-[drawing comparison](benchmarks/README.md) reports measured startup, memory,
+Build the Release preset and run the programs under `out\build\release\examples`.
+
+| Application | What to try | Library |
+| --- | --- | --- |
+| [Clock](examples/clock/README.md) | Float a timer above other windows or record laps | UI |
+| [Editor](examples/editor/README.md) | Edit a UTF-8 file, find and replace text, zoom and undo | UI |
+| [Lens](examples/lens/README.md) | Magnify a window, sample pixels and compare two frames | UI and Controls |
+| [Atlas](examples/atlas/README.md) | Explore a real offline map and measure a trip | UI and Controls |
+
+The [drawing comparison](benchmarks/README.md) measures startup, memory,
 executable size and render timings for Composia, Direct2D and GDI.
+
+## A first window
 
 ```cpp
 #include <composia/Application.hpp>
@@ -76,12 +85,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int showCommand) {
     return 0;
 }
 ```
-
-[`examples/hello`](examples/hello/main.cpp) adds text, a `Button`, error handling, and the
-system's light, dark, or high contrast appearance;
-[`examples/inputs`](examples/inputs/main.cpp) shows native controls and accessibility, and
-[`examples/gpu`](examples/gpu/main.cpp) Direct3D content. Larger demos are on the `demo`
-branch.
 
 ## Building
 

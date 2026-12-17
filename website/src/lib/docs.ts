@@ -40,7 +40,10 @@ function projectLinks(markdown: string, path: string) {
         'docs/resizing.md': '/docs/resizing/',
         'docs/releases.md': '/docs/releases/',
         'benchmarks/README.md': '/docs/benchmarks/',
+        'examples/clock/README.md': '/docs/examples/#composia-clock',
         'examples/editor/README.md': '/docs/examples/#composia-editor',
+        'examples/lens/README.md': '/docs/examples/#composia-lens',
+        'examples/atlas/README.md': '/docs/examples/#composia-atlas',
         'README.md#using-composia': '/docs/installation/',
       }
       const [name, hash] = file.split('#')
@@ -51,7 +54,7 @@ function projectLinks(markdown: string, path: string) {
 }
 
 function article(path: string) {
-  return projectLinks(read(path).replace(/^# .+\n+/, ''), path)
+  return projectLinks(read(path).replace(/^# .+\n+/, '').replace(/^## /gm, '### '), path)
 }
 
 const options = [...read('CMakeLists.txt').matchAll(/^option\((COMPOSIA_\w+) "([^"]+)" (.+)\)$/gm)]
@@ -59,7 +62,7 @@ const replacements: Record<string, string> = {
   dev,
   release,
   repo,
-  requirements: readme.split('## Requirements')[1].split('## Example')[0].trim(),
+  requirements: readme.split('## Requirements')[1].split('## Examples')[0].trim(),
   build: snippet('git clone'),
   cmake: snippet('CMAKE_MSVC_RUNTIME_LIBRARY'),
   port: '```json\n' + read('tests/port/vcpkg.json') + '\n```',
@@ -74,7 +77,10 @@ const replacements: Record<string, string> = {
         `| \`${option}\` | ${value === '${PROJECT_IS_TOP_LEVEL}' ? 'On at top level only' : value} | ${description} |`,
     ),
   ].join('\n'),
+  clock: article('examples/clock/README.md'),
   editor: article('examples/editor/README.md'),
+  lens: article('examples/lens/README.md'),
+  atlas: article('examples/atlas/README.md'),
 }
 const start = read('website/src/lib/docs/start.md').split(/^# /m).slice(1)
 const firstPages = start.map((body, i) => {

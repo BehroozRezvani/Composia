@@ -31,8 +31,8 @@ an inactive desktop. CTest reports exit code 77 as a skip. It keeps output in
 results to `out/build/<preset>/test-results-*.xml`.
 
 The `asan` preset instruments standalone tests with clang-cl and places its matching
-runtime DLL beside them. Use the static CRT. The preset leaves out examples, the
-editor fixture, package consumers and installation. It disables stack-use-after-return
+runtime DLL beside them. Use the static CRT. The preset leaves out examples, their
+tests, package consumers and installation. It disables stack-use-after-return
 instrumentation for Windows exception handling. The `stress-lifetime` scenario exercises
 100,000 elements, a million signal emissions and 10,000 list replacements with a fixed
 random seed. Run it under ASan to check destruction during dispatch.
@@ -82,7 +82,11 @@ Tests are named `<area>-<scenario>`; a `-warp` suffix runs the same scenario on 
 | `element-window-*` | Tree and HWND release before and after the first commit, surface pixel readback after partial paint, translation, reordering and device recovery, mouse input and Tab traversal into a native EDIT |
 | `element-accessibility-*` | UIA navigation across drawn controls and textboxes, relationships, selection rules, range events, scroll, hit-testing, painted keyboard focus and stale provider references |
 | `controls-behaviour`, `controls-popup`, `controls-virtualization` | Command availability, pointer capture, keyboard selection, popup lifetime, and bounded realization and label reads when jumping across a million rows |
-| `controls-interaction` | The playback example's rendered pixels before and after popup dismissal, native capture cancellation, and a UI Automation client expanding the dropdown, selecting a row and toggling mute |
+| `clock-timing` | Countdown limits, lap navigation, DPI layout and the floating clock |
+| `editor-document` | UTF-8 file round trips, native menus, search and replacement, zoom and undo |
+| `atlas-navigation` | Cursor zoom, distance, keyboard navigation and graphics recovery on a zoomed map |
+| `lens-inspect`, `lens-capture` | Color conversion, shader output, pixel sampling and live capture of the test window |
+| `controls-interaction` | The playback fixture's rendered pixels before and after popup dismissal, native capture cancellation, and a UI Automation client expanding the dropdown, selecting a row and toggling mute |
 | `text-box-editing`, `text-box-rendering` | Unicode typing and undo, double-click selection, wrap and scroll geometry, partial pixel updates, a custom painter, device recovery and reattachment |
 | `text-box-composition`, `text-box-clipboard`, `text-box-accessibility` | TSF preedit and commit in the focused field, clipboard operations in an isolated window station, and an independent UI Automation client using Text and Value patterns |
 | `text-box-automation-ranges`, `text-box-accessibility-moved` | Live ranges, mixed-direction attribute searches, joined emoji, focusability, and stale ranges after reattachment |
