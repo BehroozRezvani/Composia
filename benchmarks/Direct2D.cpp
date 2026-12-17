@@ -20,10 +20,14 @@ struct Direct2D {
             THROW_IF_FAILED(target->CreateSolidColorBrush(D2D1::ColorF(bench::palette[i]), brushes[i].put()));
         }
     }
-    unsigned paint(int frame) {
+    bench::Completion completion;
+    void wait() { completion.wait(device.get(), context.get()); }
+    void draw(int frame) {
         target->BeginDraw();
         bench::rectangles(target.get(), frame, [&](int i) { return brushes[i].get(); });
         THROW_IF_FAILED(target->EndDraw());
+    }
+    unsigned read() {
         return bench::read(context.get(), staging.get(), surface.get(), 8, 8);
     }
 };

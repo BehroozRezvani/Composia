@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdio>
 #include <stdexcept>
+#include <string_view>
 
 namespace bench {
 constexpr int width = 640, height = 360;
@@ -28,15 +29,75 @@ inline long long tick() {
     return value.QuadPart;
 }
 
-// Each implementation returns only after a pixel of the completed frame has been read back.
+inline size_t private_bytes(HANDLE process = GetCurrentProcess()) {
+    PROCESS_MEMORY_COUNTERS_EX memory{};
+    if (!GetProcessMemoryInfo(process, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory))) {
+        throw std::runtime_error("GetProcessMemoryInfo failed");
+    }
+    return memory.PrivateUsage;
+}
+
+inline void check(unsigned pixel, int frame) {
+    if (pixel != palette[1 + (frame & 1)]) { throw std::runtime_error("Unexpected frame pixel"); }
+}
+
+struct Timing {
+    double median, p95;
+};
+template<size_t N>
+Timing timing(std::array<double, N>& times) {
+    std::sort(times.begin(), times.end());
+    return {(times[(N - 1) / 2] + times[N / 2]) / 2, times[(95 * N - 1) / 100]};
+}
+
+inline int report(const wchar_t* path, double first, Timing frames, const std::array<size_t, 5>& memory) {
+    FILE* out{};
+    if (_wfopen_s(&out, path, L"w")) { return 1; }
+    const int count = std::fprintf(out, "%.4f,%.4f,%.4f,%zu,%zu,%zu,%zu,%zu\n",
+        first, frames.median, frames.p95, memory[0], memory[1], memory[2], memory[3], memory[4]);
+    return std::fclose(out) || count <= 0;
+}
+
+// Keep the end of each batch observable. An odd length changes the expected
+// pixel between batches. The wait is timed, the staging copy and read are not.
+template<class Renderer>
+int throughput(Renderer& renderer, const wchar_t* path) {
+    constexpr int batch = 15, batchesPerBlock = 8, blocks = 4;
+    std::array<double, batchesPerBlock * blocks> times{};
+    std::array<size_t, blocks + 1> memory{};
+    LARGE_INTEGER frequency{};
+    QueryPerformanceFrequency(&frequency);
+    int frame{};
+    double total{};
+    for (int block = 0; block <= blocks; ++block) {
+        for (int i = 0; i < batchesPerBlock; ++i) {
+            const auto start = tick();
+            for (int j = 0; j < batch; ++j) { renderer.draw(frame++); }
+            renderer.wait();
+            const auto ticks = tick() - start;
+            check(renderer.read(), frame - 1);
+            if (block) {
+                const double ms = ticks * 1000.0 / frequency.QuadPart;
+                total += ms;
+                times[(block - 1) * batchesPerBlock + i] = ms / batch;
+            }
+        }
+        memory[block] = private_bytes();
+    }
+    return report(path, times.size() * batch * 1000.0 / total, timing(times), memory);
+}
+
 template<class Renderer>
 int run(int argc, wchar_t** argv) try {
-    if (argc != 2) { return 2; }
+    const bool batched = argc == 3 && std::wstring_view{argv[2]} == L"--throughput";
+    if (argc != 2 && !batched) { return 2; }
     FILETIME creation{}, exit{}, kernel{}, user{};
     if (!GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user)) { return 1; }
     Renderer renderer;
+    if (batched) { return throughput(renderer, argv[1]); }
     auto paint = [&](int i) {
-        if (renderer.paint(i) != palette[1 + (i & 1)]) { throw std::runtime_error("Unexpected frame pixel"); }
+        renderer.draw(i);
+        check(renderer.read(), i);
     };
     paint(0);
     FILETIME first{};
@@ -44,8 +105,7 @@ int run(int argc, wchar_t** argv) try {
     auto stamp = [](FILETIME t) { return (static_cast<unsigned long long>(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
     const auto startup = (stamp(first) - stamp(creation)) / 10000.0;
     for (int i = 1; i <= 12; ++i) { paint(i); }
-    PROCESS_MEMORY_COUNTERS_EX memory{};
-    if (!GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory))) { return 1; }
+    const auto memory = private_bytes();
     LARGE_INTEGER frequency{};
     QueryPerformanceFrequency(&frequency);
     std::array<double, 120> times{};
@@ -54,11 +114,11 @@ int run(int argc, wchar_t** argv) try {
         paint(static_cast<int>(i + 13));
         times[i] = (tick() - start) * 1000.0 / frequency.QuadPart;
     }
-    std::sort(times.begin(), times.end());
+    const auto frames = timing(times);
     FILE* out{};
     if (_wfopen_s(&out, argv[1], L"w")) { return 1; }
-    const int count = std::fprintf(out, "%.4f,%zu,%.4f,%.4f\n", startup, memory.PrivateUsage,
-        (times[59] + times[60]) / 2, times[113]);
+    const int count = std::fprintf(out, "%.4f,%zu,%.4f,%.4f\n", startup, memory,
+        frames.median, frames.p95);
     return std::fclose(out) || count <= 0;
 } catch (const std::exception& ex) {
     std::fprintf(stderr, "%s\n", ex.what());

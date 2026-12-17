@@ -1,4 +1,67 @@
-# Drawing benchmark on Windows 11 x64
+# Drawing benchmarks on Windows 11 x64
+
+Build the Release targets with `./scripts/build.ps1 -Preset release -Benchmarks`.
+Run the three workloads separately on the same machine with a quiet desktop.
+Each command discards one fresh process per backend, then interleaves 11 more
+in seeded order. Use `--rounds N` to change the number of measured processes.
+The CSV records each process. The console reports the median of each column.
+
+```powershell
+python benchmarks/run.py out/build/release/benchmarks out/verified.csv
+python benchmarks/run.py out/build/release/benchmarks out/throughput.csv --throughput
+python benchmarks/run.py out/build/release/benchmarks out/present.csv --present
+```
+
+The first two workloads use an inactive desktop. Composia commits every
+surface update in both, as it would after dispatching a window message.
+The original verified workload includes synchronous pixel readback in every
+timed frame and samples private committed bytes after frame 13.
+
+## Completed drawing throughput
+
+`--throughput` repaints the same offscreen image in batches of 15 frames.
+The timer includes drawing and one completion wait per batch. GDI calls
+`GdiFlush`. The Direct3D paths submit a `D3D11_QUERY_EVENT` on the immediate
+context, flush, then wait for the event. After the timer stops, the runner
+reads and verifies the last pixel sample. The odd batch length makes its
+expected color alternate. A mismatch or timeout fails the run.
+
+The first 120 frames warm the renderer. Throughput is 480 frames divided by
+total timed seconds. The p50 and p95 describe the per-frame **averages** of
+32 batches. They cannot tell you how long a particular frame took to present.
+Private committed bytes are sampled after every 120 frames through frame 600.
+
+## Window presentation and memory
+
+`--present` opens one nonactivating, topmost 640 × 360 window at a time on
+the active primary display. Keep it uncovered and the desktop unlocked.
+Use an unrotated display with standard SDR colors. Each backend repaints
+all 96 cells, varying only an 8 × 8 marker to avoid flashing the window.
+GDI blits a memory bitmap to the HWND, Direct2D uses a hardware HWND render
+target, and Composia draws and commits its window target.
+
+A separate observer uses DXGI Desktop Duplication. It reads only the marker
+pixel back to the CPU and saves no images. It waits for the expected color
+before requesting another frame. An inaccessible desktop, covered marker
+or color conversion can prevent verification and fail the run.
+
+`first_present_ms` starts just before process creation. Subsequent samples
+start just before posting a redraw request. Both end at the matching desktop
+image's [LastPresentTime](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/ns-dxgi1_2-dxgi_outdupl_frame_info).
+This measures desktop composition, including message scheduling and refresh
+cadence. It excludes physical panel response. The observer can affect pacing
+and multiple desktop updates can be coalesced before observation.
+
+After the first presentation, 30 redraws warm the window and 120 more supply
+latency samples. The observer records the renderer's private committed bytes
+every 30 redraws. Compare the last few checkpoints to check for a plateau
+before quoting steady-state memory. These figures exclude the observer
+process and do not measure dedicated GPU memory.
+
+## Historical verified results
+
+The run below predates per-frame Composia commits. Rerun all three backends
+locally for a like-for-like comparison with current code.
 
 Each executable initializes one graphics backend, paints the same 640 × 360 image
 with 96 colored rectangles, and reads a changing pixel back to the CPU. The two
@@ -33,16 +96,6 @@ completion and pixel validation. The table gives medians across processes,
 including the median of each process's p95. It describes offscreen drawing on
 one machine. Window presentation latency, animation throughput, cold boot,
 GPU memory, and complete editor startup require different measurements.
-
-**Reproduce** from a checkout with the pinned vcpkg submodule:
-
-```powershell
-.\scripts\build.ps1 -Preset release -Benchmarks
-python benchmarks/run.py out/build/release/benchmarks out/results.csv
-```
-
-The executable returns a failure if a readback has the wrong color. The runner
-writes the results after all three backends complete successfully.
 
 ## Headless list interaction
 

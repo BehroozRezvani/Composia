@@ -6,6 +6,27 @@
 #include <wil/result.h>
 
 namespace bench {
+// Fence the immediate context once per batch without reading the render target.
+struct Completion {
+    wil::com_ptr<ID3D11Query> event;
+    void wait(ID3D11Device* device, ID3D11DeviceContext* context) {
+        if (!event) {
+            const D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT, 0};
+            THROW_IF_FAILED(device->CreateQuery(&desc, event.put()));
+        }
+        context->End(event.get());
+        context->Flush();
+        const auto deadline = GetTickCount64() + 5000;
+        for (;;) {
+            const auto result = context->GetData(event.get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH);
+            THROW_IF_FAILED(result);
+            if (result == S_OK) { return; }
+            if (GetTickCount64() >= deadline) { throw std::runtime_error("GPU completion timed out"); }
+            SwitchToThread();
+        }
+    }
+};
+
 inline wil::com_ptr<ID3D11Texture2D> texture(ID3D11Device* device, UINT w, UINT h, bool staging = false) {
     D3D11_TEXTURE2D_DESC d{};
     d.Width = w;

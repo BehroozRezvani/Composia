@@ -1,4 +1,4 @@
-"""Collect interleaved, fresh-process measurements on an inactive Windows desktop."""
+"""Measure fresh processes on a private desktop, or visible windows with --present."""
 import argparse
 import csv
 import ctypes as ct
@@ -7,6 +7,7 @@ from contextlib import ExitStack
 from pathlib import Path
 import random
 import statistics
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -33,35 +34,52 @@ def lifecycle(directory, output, count, interval, warp, workload):
             raise RuntimeError(f"Lifecycle exited with {code.value}")
 
 
-def measure(directory, output, rounds):
+def measure(directory, output, rounds, throughput, present):
     rng = random.Random(303)
     backends = ["Composia", "Direct2D", "Gdi"]
     rows = []
     with ExitStack() as resources, tempfile.TemporaryDirectory() as temp:
-        desktop = "ComposiaBenchmark" + uuid.uuid4().hex
-        handle = create_desktop(desktop, None, None, 0, 0x10000000, None)
-        check(handle)
-        resources.callback(close_desktop, handle)
+        if present:
+            observer = (directory / "bench-Desktop.exe").resolve(strict=True)
+            fields = ["first_present_ms", "present_p50_ms", "present_p95_ms"]
+            fields += [f"private_{n}_bytes" for n in range(30, 151, 30)]
+        else:
+            desktop = "ComposiaBenchmark" + uuid.uuid4().hex
+            handle = create_desktop(desktop, None, None, 0, 0x10000000, None)
+            check(handle)
+            resources.callback(close_desktop, handle)
+            fields = ["startup_ms", "private_bytes", "exe_bytes", "frame_p50_ms", "frame_p95_ms"]
+            if throughput:
+                fields = ["frames_per_second", "batch_frame_p50_ms", "batch_frame_p95_ms"]
+                fields += [f"private_{n}_bytes" for n in range(120, 601, 120)]
         for trial in range(rounds + 1):
             rng.shuffle(backends)
             for backend in backends:
-                exe = (directory / f"bench-{backend}.exe").resolve(strict=True)
+                prefix = "Window" if present else ""
+                exe = (directory / f"bench-{prefix}{backend}.exe").resolve(strict=True)
                 result = Path(temp) / f"{backend}-{trial}.csv"
-                with ExitStack() as process:
-                    child = start(process, desktop, [exe, result])
-                    if wait(child.process, 60000) != 0:
-                        raise TimeoutError(backend)
-                    code = wintypes.DWORD()
-                    check(exit_code(child.process, ct.byref(code)))
-                    if code.value:
-                        raise RuntimeError(f"{backend} exited with {code.value}")
-                startup, private, p50, p95 = result.read_text().strip().split(",")
+                if present:
+                    subprocess.run([observer, exe, result], check=True, timeout=60)
+                else:
+                    with ExitStack() as process:
+                        child = start(process, desktop, [exe, result] + (["--throughput"] if throughput else []))
+                        if wait(child.process, 60000) != 0:
+                            raise TimeoutError(backend)
+                        code = wintypes.DWORD()
+                        check(exit_code(child.process, ct.byref(code)))
+                        if code.value:
+                            raise RuntimeError(f"{backend} exited with {code.value}")
+                values = result.read_text().strip().split(",")
+                if not throughput and not present:
+                    values.insert(2, exe.stat().st_size)
+                sample = [int(v) if k.endswith("_bytes") else float(v) for k, v in zip(fields, values, strict=True)]
                 if trial:
-                    rows.append([trial, backend, float(startup), int(private), exe.stat().st_size, float(p50), float(p95)])
+                    rows.append([trial, backend, *sample])
     with output.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream, lineterminator="\n")
-        writer.writerow(["trial", "backend", "startup_ms", "private_bytes", "exe_bytes", "frame_p50_ms", "frame_p95_ms"])
+        writer.writerow(["trial", "backend", *fields])
         writer.writerows(rows)
+    print("backend", *fields)
     for backend in sorted(backends):
         samples = [row[2:] for row in rows if row[1] == backend]
         print(backend, *(round(statistics.median(column), 4) for column in zip(*samples)))
@@ -72,7 +90,10 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path, help="Release benchmarks binary directory")
     parser.add_argument("output", type=Path)
     parser.add_argument("--rounds", type=int, default=11)
-    parser.add_argument("--lifecycle", type=int, metavar="SAMPLES", help="Measure window lifetime or repeated input")
+    workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--lifecycle", type=int, metavar="SAMPLES", help="Measure window lifetime or repeated input")
+    workload.add_argument("--throughput", action="store_true", help="Time completed batches, validating outside the timer")
+    workload.add_argument("--present", action="store_true", help="Measure visible windows on the active desktop")
     parser.add_argument("--interval", type=int, default=100, help="Milliseconds between samples")
     parser.add_argument("--warp", action="store_true", help="Use WARP for the lifecycle run")
     mode = parser.add_mutually_exclusive_group()
@@ -91,4 +112,4 @@ if __name__ == "__main__":
     else:
         if args.rounds < 1 or args.warp or args.recover_every is not None or args.transient or args.typing:
             parser.error("Use positive rounds and specify --warp, --typing, --transient and --recover-every only with --lifecycle")
-        measure(args.directory, args.output, args.rounds)
+        measure(args.directory, args.output, args.rounds, args.throughput, args.present)
