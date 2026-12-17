@@ -106,7 +106,9 @@ test('filter lessons, edit Unicode and color values, copy and restore a complete
   await editor.fill(custom)
   await page.locator('[data-copy-full]').click()
   await expect(page.locator('[data-copy-full]')).toHaveText('Copied')
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(custom)
+  const copied = await page.evaluate(() => navigator.clipboard.readText())
+  // Windows clipboard text uses CRLF while the textarea uses LF.
+  expect(copied.replaceAll('\r\n', '\n')).toBe(custom)
   const waiting = page.waitForEvent('download')
   await page.locator('[data-save]').click()
   expect(readFileSync(await (await waiting).path(), 'utf8')).toBe(custom)
