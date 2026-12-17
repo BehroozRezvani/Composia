@@ -703,6 +703,9 @@ LensWindow::LensWindow(Application& app, std::shared_ptr<ui::StyleScope> root)
     : ElementWindow(app, L"Composia Lens", initialWidthDip, initialHeightDip, root),
       root_(std::move(root)),
       swapChain_(app, {1, 1}, DXGI_ALPHA_MODE_IGNORE),
+      sourceCloseTimer_(app, [this] {
+          if (capture_.target_closed()) { stop_capture(L"Captured window or monitor closed"); }
+      }),
       feedbackTimer_(app, [this] {
           feedbackText_.clear();
           if (statusBar_) {
@@ -1293,6 +1296,7 @@ void LensWindow::update_history_list() {
 }
 
 void LensWindow::close_capture() noexcept {
+    sourceCloseTimer_.stop();
     frames_.revoke();
     closed_.revoke();
     queued_.reset();
@@ -1431,11 +1435,6 @@ void LensWindow::next_frame() {
     }
     ticking_ = true;
     const auto finish = wil::scope_exit([&] { ticking_ = false; });
-
-    if (capture_.target_closed()) {
-        stop_capture(L"Captured window or monitor closed");
-        return;
-    }
 
     if (!capture_.active() || !hwnd() || IsIconic(hwnd())) {
         return;
@@ -1952,8 +1951,13 @@ void LensWindow::on_appearance_changed() {
 
 std::optional<LRESULT> LensWindow::on_message(UINT message, WPARAM wparam, LPARAM lparam) {
     if (message == pickerDone) { picked(); return 0; }
-    if (message == sourceClosed) {
-        if (capture_.target_closed()) { stop_capture(L"Captured window or monitor closed"); }
+    if (message == sourceClosed || (message == frameReady && capture_.target_closed())) {
+        // Closing the session immediately after the item disappears can block
+        // inside GraphicsCaptureSession::Close. Give Windows time to finish
+        // delivering Closed. The one-shot rechecks the current source.
+        if (!cleanedUp_ && capture_.target_closed() && !sourceCloseTimer_.running()) {
+            sourceCloseTimer_.start(std::chrono::milliseconds{30});
+        }
         return 0;
     }
     if (message == frameReady) {

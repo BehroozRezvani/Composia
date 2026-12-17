@@ -150,6 +150,7 @@ private:
     composia::capture::Direct3D11CaptureFramePool::FrameArrived_revoker frames_;
     composia::capture::GraphicsCaptureItem::Closed_revoker closed_;
     std::shared_ptr<std::atomic_bool> queued_;
+    composia::Timer sourceCloseTimer_;
     composia::Timer feedbackTimer_;
     std::vector<composia::Connection> connections_;
 
