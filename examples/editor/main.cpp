@@ -20,5 +20,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show) {
     } catch (const std::exception& ex) {
         MessageBoxA(nullptr, ex.what(), "Composia Editor", MB_OK | MB_ICONERROR);
         return 1;
+    } catch (const winrt::hresult_error&) {
+        MessageBoxW(nullptr, L"Composia Editor could not continue.", L"Composia Editor", MB_OK | MB_ICONERROR);
+        return 1;
     }
 }
