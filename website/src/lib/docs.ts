@@ -54,7 +54,12 @@ function projectLinks(markdown: string, path: string) {
 }
 
 function article(path: string) {
-  return projectLinks(read(path).replace(/^# .+\n+/, '').replace(/^## /gm, '### '), path)
+  return projectLinks(read(path).replace(/^# .+\n+/, ''), path)
+}
+
+// Only the example READMEs sit under a section heading on another page.
+function example(name: string) {
+  return article(`examples/${name}/README.md`).replace(/^## /gm, '### ')
 }
 
 const options = [...read('CMakeLists.txt').matchAll(/^option\((COMPOSIA_\w+) "([^"]+)" (.+)\)$/gm)]
@@ -77,10 +82,10 @@ const replacements: Record<string, string> = {
         `| \`${option}\` | ${value === '${PROJECT_IS_TOP_LEVEL}' ? 'On at top level only' : value} | ${description} |`,
     ),
   ].join('\n'),
-  clock: article('examples/clock/README.md'),
-  editor: article('examples/editor/README.md'),
-  lens: article('examples/lens/README.md'),
-  atlas: article('examples/atlas/README.md'),
+  clock: example('clock'),
+  editor: example('editor'),
+  lens: example('lens'),
+  atlas: example('atlas'),
 }
 const start = read('website/src/lib/docs/start.md').split(/^# /m).slice(1)
 const firstPages = start.map((body, i) => {
@@ -361,7 +366,7 @@ export const pages: DocPage[] = [
     'benchmarks',
     'Benchmarks',
     'Project',
-    'Reproduce the Windows 11 x64 drawing comparison and measure list interaction, typing and window lifetime.',
+    'Compare Composia, Direct2D and Win32 GDI on Windows 11. Measure desktop latency, offscreen drawing throughput and private memory.',
     'benchmarks/README.md',
   ),
   project(

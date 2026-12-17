@@ -212,6 +212,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         '/docs/element/',
         '/docs/api/',
         '/docs/configuration/',
+        '/docs/benchmarks/',
         '/guide/',
         '/guide/#animation',
       ]) {
@@ -249,6 +250,50 @@ for (const colorScheme of ['light', 'dark'] as const) {
     })
   }
 }
+
+test('benchmark tables report the recorded medians for each workload', async ({ page }) => {
+  await page.goto(sitePath('/docs/benchmarks/'))
+  const workloads = [
+    [
+      'present',
+      'window-presentation-and-memory',
+      ['first_present_ms', 'present_p50_ms', 'present_p95_ms', 'private_150_bytes'],
+    ],
+    [
+      'throughput',
+      'completed-drawing-throughput',
+      ['frames_per_second', 'batch_frame_p50_ms', 'batch_frame_p95_ms', 'private_600_bytes'],
+    ],
+    [
+      'verified',
+      'synchronous-pixel-readback',
+      ['startup_ms', 'frame_p50_ms', 'frame_p95_ms', 'private_bytes', 'exe_bytes'],
+    ],
+  ] as const
+  for (const [name, section, metrics] of workloads) {
+    const file = `benchmarks/2026-12-17/${name}.csv`
+    await expect(page.locator(`a[href$="/${file}"]`)).toBeVisible()
+    const [header, ...rows] = readFileSync('../' + file, 'utf8')
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => line.split(','))
+    const table = page.locator(`[aria-labelledby="${section}"] table`)
+    await expect(table.locator('th')).toHaveText(['Metric', 'Composia', 'Direct2D', 'Win32 GDI'])
+    for (const [index, backend] of ['Composia', 'Direct2D', 'Gdi'].entries()) {
+      const trials = rows.filter((row) => row[1] === backend)
+      expect(trials).toHaveLength(11)
+      const expected = metrics.map((metric) => {
+        const column = header.indexOf(metric)
+        const value = trials.map((row) => Number(row[column])).sort((a, b) => a - b)[5]
+        if (metric === 'exe_bytes') return value / 1024 + ' KiB'
+        if (metric.endsWith('_bytes')) return (value / 1048576).toFixed(2) + ' MiB'
+        if (metric === 'frames_per_second') return Math.round(value).toLocaleString('en-US')
+        return value.toFixed(name === 'present' || metric === 'startup_ms' ? 2 : 3) + ' ms'
+      })
+      await expect(table.locator(`td:nth-child(${index + 2})`)).toHaveText(expected)
+    }
+  }
+})
 
 test('documentation redirects, example images and static resources', async ({ page, request }) => {
   for (const route of ['/docs', '/docs/']) {

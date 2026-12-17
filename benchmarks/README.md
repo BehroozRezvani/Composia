@@ -1,101 +1,123 @@
 # Drawing benchmarks on Windows 11 x64
 
-Build the Release targets with `./scripts/build.ps1 -Preset release -Benchmarks`.
-Run the three workloads separately on the same machine with a quiet desktop.
-Each command discards one fresh process per backend, then interleaves 11 more
-in seeded order. Use `--rounds N` to change the number of measured processes.
-The CSV records each process. The console reports the median of each column.
+## Window presentation and memory
 
-```powershell
-python benchmarks/run.py out/build/release/benchmarks out/verified.csv
-python benchmarks/run.py out/build/release/benchmarks out/throughput.csv --throughput
-python benchmarks/run.py out/build/release/benchmarks out/present.csv --present
-```
+On the Intel HD Graphics 5500, all three backends took about **16 ms**
+to show a redraw on the desktop.
+Win32 GDI showed the first frame sooner and used the least private memory.
+The small differences in median redraw time fall within the variation across runs.
 
-The first two workloads use an inactive desktop. Composia commits every
-surface update in both, as it would after dispatching a window message.
-The original verified workload includes synchronous pixel readback in every
-timed frame and samples private committed bytes after frame 13.
+| Metric | Composia | Direct2D | Win32 GDI |
+| --- | ---: | ---: | ---: |
+| Launch to first frame | 149.60 ms | 136.17 ms | 92.73 ms |
+| Redraw p50 | 15.80 ms | 15.93 ms | 15.97 ms |
+| Redraw p95 | 16.44 ms | 16.83 ms | 17.32 ms |
+| Private memory after 150 redraws | 11.08 MiB | 10.52 MiB | 1.96 MiB |
+
+All three tests ran on December 17, 2026 using an Intel Core i5-5200U
+with Intel HD Graphics 5500 and Windows 11 Pro build 26300. The x64 Release
+build used clang-cl 23.1.7 and [Composia `0d17a04`](https://github.com/BehroozRezvani/Composia/commit/0d17a04bfbf6a2ec7e4e78c0766b08927f83d6e1).
+
+Each result is the median across 11 fresh processes per backend. For p50 and
+p95, each process first reports its own median and 95th percentile. All
+workloads repaint 96 rectangles in a 640 × 360 pixel area. Memory is private
+committed memory in the renderer process. It excludes the observer process
+and dedicated GPU memory.
+
+The window test times each redraw from posting the request to the desktop
+update showing the expected pixel. The first frame is timed from just before
+launch. A separate DXGI Desktop Duplication observer checks an 8 × 8 marker
+and uses the matching image's [LastPresentTime](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/ns-dxgi1_2-dxgi_outdupl_frame_info).
+This includes scheduling and display refresh cadence. It excludes physical
+panel response. The observer waits for each update before requesting another,
+so its pacing and coalesced desktop updates can affect the result.
+
+GDI blits a memory bitmap to the window. Direct2D uses a hardware HWND render
+target. Composia draws and commits a Composition window target. Only the
+marker changes color, to avoid flashing the window. After the first frame,
+each process warms up for 30 redraws and times 120 more. The median private
+memory for each backend stayed the same at redraws 90, 120 and 150.
+
+[Window presentation measurements (CSV)](2026-12-17/present.csv)
 
 ## Completed drawing throughput
 
-`--throughput` repaints the same offscreen image in batches of 15 frames.
-The timer includes drawing and one completion wait per batch. GDI calls
-`GdiFlush`. The Direct3D paths submit a `D3D11_QUERY_EVENT` on the immediate
-context, flush, then wait for the event. After the timer stops, the runner
-reads and verifies the last pixel sample. The odd batch length makes its
-expected color alternate. A mismatch or timeout fails the run.
+Direct2D completed the most offscreen frames per second on this machine.
+This test lets the renderer work through a batch without waiting for a
+visible desktop update after each frame.
 
-The first 120 frames warm the renderer. Throughput is 480 frames divided by
-total timed seconds. The p50 and p95 describe the per-frame **averages** of
-32 batches. They cannot tell you how long a particular frame took to present.
-Private committed bytes are sampled after every 120 frames through frame 600.
+| Metric | Composia | Direct2D | Win32 GDI |
+| --- | ---: | ---: | ---: |
+| Frames per second | 1,015 | 2,188 | 1,456 |
+| Batch average per frame, p50 | 0.924 ms | 0.361 ms | 0.551 ms |
+| Batch average per frame, p95 | 1.667 ms | 0.985 ms | 1.222 ms |
+| Private memory after 600 frames | 16.39 MiB | 9.91 MiB | 1.73 MiB |
 
-## Window presentation and memory
+After 120 warm-up frames, each process times 32 batches of 15 frames.
+Throughput is 480 frames divided by total timed seconds. The percentiles
+describe **batch averages**. They do not measure individual frame latency.
 
-`--present` opens one nonactivating, topmost 640 × 360 window at a time on
-the active primary display. Keep it uncovered and the desktop unlocked.
-Use an unrotated display with standard SDR colors. Each backend repaints
-all 96 cells, varying only an 8 × 8 marker to avoid flashing the window.
-GDI blits a memory bitmap to the HWND, Direct2D uses a hardware HWND render
-target, and Composia draws and commits its window target.
+The timer includes one completion wait per batch. GDI calls `GdiFlush`.
+The Direct3D paths submit a `D3D11_QUERY_EVENT` on the immediate context,
+flush and wait for the event. After the timer stops, the runner reads and
+checks a pixel from the final frame. Its expected color alternates between
+batches. The runner samples memory every 120 frames.
 
-A separate observer uses DXGI Desktop Duplication. It reads only the marker
-pixel back to the CPU and saves no images. It waits for the expected color
-before requesting another frame. An inaccessible desktop, covered marker
-or color conversion can prevent verification and fail the run.
+Throughput varied across launches. For example, Composia ranged from
+155 to 1,267 frames per second. Compare repeated runs under similar load.
 
-`first_present_ms` starts just before process creation. Subsequent samples
-start just before posting a redraw request. Both end at the matching desktop
-image's [LastPresentTime](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/ns-dxgi1_2-dxgi_outdupl_frame_info).
-This measures desktop composition, including message scheduling and refresh
-cadence. It excludes physical panel response. The observer can affect pacing
-and multiple desktop updates can be coalesced before observation.
+[Offscreen throughput measurements (CSV)](2026-12-17/throughput.csv)
 
-After the first presentation, 30 redraws warm the window and 120 more supply
-latency samples. The observer records the renderer's private committed bytes
-every 30 redraws. Compare the last few checkpoints to check for a plateau
-before quoting steady-state memory. These figures exclude the observer
-process and do not measure dedicated GPU memory.
+## Synchronous pixel readback
+
+This offscreen test includes the cost of reading a changing pixel back to
+the CPU **on every frame**. GDI reads directly from its memory bitmap.
+Both GPU paths wait for a staging copy. Composia also copies the pixel
+out of its Composition surface atlas.
+
+| Metric | Composia | Direct2D | Win32 GDI |
+| --- | ---: | ---: | ---: |
+| Launch to first verified frame | 202.27 ms | 166.47 ms | 70.42 ms |
+| Draw and read p50 | 0.874 ms | 0.532 ms | 0.362 ms |
+| Draw and read p95 | 5.665 ms | 1.753 ms | 0.883 ms |
+| Private memory after 13 frames | 11.70 MiB | 9.17 MiB | 1.75 MiB |
+| Benchmark executable | 306.5 KiB | 200 KiB | 197 KiB |
+
+Startup ends when the first pixel has been verified. Each process then
+draws 12 more warm-up frames, samples memory once and times 120 repaints.
+Executable size excludes operating system DLLs, drivers and symbols.
+
+[Per-frame readback measurements (CSV)](2026-12-17/verified.csv)
+
+## Reproduce the measurements
+
+From the repository root, build the Release targets and run each workload
+separately with a quiet desktop. The runner discards one process per backend,
+then interleaves 11 more per backend in seeded order. Use `--rounds N` to
+change the number of measured processes. Each CSV records one row per
+process. A mismatched pixel or a timeout fails the run.
+
+```powershell
+.\scripts\build.ps1 -Preset release -Benchmarks
+python benchmarks/run.py out/build/release/benchmarks out/present.csv --present
+python benchmarks/run.py out/build/release/benchmarks out/throughput.csv --throughput
+python benchmarks/run.py out/build/release/benchmarks out/verified.csv
+```
+
+`--present` opens one topmost window at a time without taking keyboard focus.
+Keep the primary display unlocked and the marker uncovered. Use an unrotated
+display with standard SDR colors. The observer reads only the marker pixel
+back to the CPU and saves no images. The two offscreen tests run on an
+inactive desktop. Composia commits each surface update in all three tests.
 
 ## Historical verified results
 
-The run below predates per-frame Composia commits. Rerun all three backends
-locally for a like-for-like comparison with current code.
-
-Each executable initializes one graphics backend, paints the same 640 × 360 image
-with 96 colored rectangles, and reads a changing pixel back to the CPU. The two
-Direct2D paths draw on GPU-backed surfaces. GDI draws into a memory bitmap.
-
-| Backend | Startup to first verified frame | Private memory | Executable | Frame p50 | Frame p95 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Composia Composition surface | 240.8 ms | 55.48 MiB | 312.5 KiB | 0.094 ms | 0.722 ms |
-| Direct2D on D3D11 | 236.4 ms | 55.32 MiB | 197.0 KiB | 0.060 ms | 0.230 ms |
-| Win32 GDI | 22.1 ms | 1.84 MiB | 194.5 KiB | 0.131 ms | 0.136 ms |
-
-GDI had the lowest startup time and memory use on this workload. Direct2D had
-the fastest median redraw. Composia's median redraw fell between the other two
-and its 95th percentile was the highest. The Composition path copies the sampled
-pixel out of its surface atlas before the common GPU staging read. Applications
-that keep their output on the GPU avoid this synchronous readback.
-
-**Environment.** November 20, 2026. Windows 11 Pro 26H2 build 26300.9974, Ryzen 9
-5900X, GeForce RTX 3090 driver 32.0.16.2124, clang-cl 21.1.1, x64 Release,
-static CRT. The measured source is commit `fda7457`. [Per-process results](windows11-x64.csv)
-
-A [device creation investigation](d3d11-device-startup.md) isolates two
-driver-initiated operations on this machine before the first draw.
-
-**Method.** The driver uses one inactive desktop and a seeded, interleaved order.
-It discards one fresh process per backend and measures 11 more. Startup spans
-process creation through validation of the first rendered pixel with a warm
-filesystem cache. Private committed bytes are sampled after 12 additional
-frames. Executable size excludes OS DLLs, graphics drivers, and symbols. Each
-process times 120 further full repaints with QueryPerformanceCounter, including
-completion and pixel validation. The table gives medians across processes,
-including the median of each process's p95. It describes offscreen drawing on
-one machine. Window presentation latency, animation throughput, cold boot,
-GPU memory, and complete editor startup require different measurements.
+The [November 2026 comparison](https://github.com/BehroozRezvani/Composia/blob/a38f4b48d0586c25f8732c75d870630c1c55479a/benchmarks/README.md)
+used a Ryzen 9 5900X and a GeForce RTX 3090. It measured synchronous
+readback before the benchmark committed each Composia frame. Both the
+hardware and the method changed, so the two runs cannot establish a
+performance trend. See the [original measurements (CSV)](windows11-x64.csv)
+and [D3D11 device startup investigation](d3d11-device-startup.md).
 
 ## Headless list interaction
 

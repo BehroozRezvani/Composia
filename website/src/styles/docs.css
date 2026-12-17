@@ -198,6 +198,19 @@
 .prose td {
   border-top: 1px solid var(--line);
 }
+.prose :is(th, td)[align='right'] {
+  min-width: auto;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (max-width: 540px) {
+  .prose table:has(th[align='right']) :is(th, td) {
+    min-width: auto;
+    padding: 10px 5px;
+    font-size: 13px;
+  }
+}
 .prose td a {
   overflow-wrap: anywhere;
 }

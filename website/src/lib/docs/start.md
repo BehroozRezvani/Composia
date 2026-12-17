@@ -18,6 +18,7 @@ You can reach the underlying HWND, COM interfaces and C++/WinRT objects directly
 | Reuse control behavior and draw my own interface | [Lookless controls](/docs/controls/) |
 | Resize several panes together | [Resizable panes](/docs/resizing/) |
 | Present Direct3D 11 content | [GPU content](/docs/gpu/) |
+| Compare redraw latency, throughput and memory | [Benchmarks](/docs/benchmarks/) |
 | Find a specific type or callback | [API reference](/docs/api/) |
 
 ## Two libraries
