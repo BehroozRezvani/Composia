@@ -264,11 +264,14 @@ HRESULT TextBox::Host::TxDestroyCaret() {
 
 void TextBox::Host::TxSetCapture(BOOL take) {
     if (take && hwnd()) {
-        SetCapture(hwnd());
-        captured = GetCapture() == hwnd();
+        try { captured = box->capture_pointer(); }
+        catch (...) {
+            if (auto* w = box->host_window()) { w->application().report_error(std::current_exception()); }
+        }
     } else if (captured) {
+        // A release requested by Rich Edit itself is not a loss of capture.
         captured = false;
-        if (hwnd() && GetCapture() == hwnd()) { ReleaseCapture(); }
+        box->release_pointer();
     }
 }
 void TextBox::Host::TxSetFocus() {

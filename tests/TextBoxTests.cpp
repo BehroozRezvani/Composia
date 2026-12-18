@@ -108,6 +108,25 @@ int editing(const testing::Options& options) {
     testing::reset_keyboard();
     Application app{options.warp};
     {
+        auto edit = std::make_shared<TextBox>(TextBox::Options{.name = L"Field"}, L"select me");
+        edit->set_focusable(false);
+        ElementWindow window{app, L"Selection without focus", 200, 100, edit};
+        window.elements().update_layout();
+        const auto hwnd = window.hwnd();
+        const auto outside = MAKELPARAM(-12, -12);
+        for (const auto end : {WM_LBUTTONUP, WM_CANCELMODE, WM_CAPTURECHANGED}) {
+            SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(12, 12));
+            require(!edit->focused() && edit->pointer_pressed() && window.pointer_captured() && GetCapture() == hwnd,
+                "An unfocused editor did not capture through its host");
+            SendMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON, outside);
+            if (end == WM_CAPTURECHANGED) { ReleaseCapture(); }
+            else { SendMessageW(hwnd, end, 0, outside); }
+            require(GetCapture() != hwnd && !edit->pointer_pressed() && !window.pointer_captured() && !edit->hovered(),
+                "The unfocused editor retained capture or hover after dragging outside");
+        }
+        window.rethrow_callback_error();
+    }
+    {
         auto root = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::canvas});
         auto edit = std::make_shared<TextBox>(TextBox::Options{});
         edit->set_preferred_size({240, 40});

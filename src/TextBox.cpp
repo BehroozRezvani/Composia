@@ -229,6 +229,13 @@ bool TextBox::on_pointer(const PointerEvent& e) {
     return true;
 }
 
+void TextBox::on_capture_lost() noexcept {
+    if (!host_->captured) { return; }
+    host_->captured = false;
+    LRESULT result{};
+    LOG_IF_FAILED(host_->engine->TxSendMessage(WM_CAPTURECHANGED, 0, reinterpret_cast<LPARAM>(GetCapture()), &result));
+}
+
 std::optional<LRESULT> TextBox::window_message(UINT msg, WPARAM w, LPARAM l) {
     switch (msg) {
     case WM_CHAR:
@@ -261,24 +268,8 @@ std::optional<LRESULT> TextBox::window_message(UINT msg, WPARAM w, LPARAM l) {
     case WM_IME_KEYDOWN:
     case WM_IME_KEYUP:
     case WM_INPUTLANGCHANGE:
-        return host_->input(msg, w, l);
     case WM_CANCELMODE:
-        host_->TxSetCapture(FALSE);
         return host_->input(msg, w, l);
-    case WM_CAPTURECHANGED:
-        if (host_->captured) {
-            host_->captured = false;
-            return host_->input(msg, w, l);
-        }
-        break;
-    case WM_MOUSEMOVE:
-    case WM_LBUTTONUP:
-        if (host_->captured) {
-            const auto p = host_window()->pointer_position(l);
-            const auto b = viewport_bounds();
-            return host_->input(msg, w, MAKELPARAM(std::lround(p.x - b.x), std::lround(p.y - b.y)));
-        }
-        break;
     }
     return std::nullopt;
 }
