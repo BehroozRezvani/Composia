@@ -507,12 +507,13 @@ bool Element::reveal(bool scroll) {
             const bool vertical = p->layout_.axis == layout::Axis::vertical;
             auto& start = vertical ? box.y : box.x;
             const float length = vertical ? box.height : box.width;
-            const float viewport = vertical ? p->bounds_.height : p->bounds_.width;
-            const auto position = item.value_or(p->scrollOffset_) + start;
-            const auto first = position - std::max(0.0f, viewport - length);
+            const auto inset = vertical ? p->layout_.padding.top : p->layout_.padding.left;
+            // A virtual item already supplies its position in content coordinates.
+            const auto position = item.value_or(p->scrollOffset_ - inset) + start;
+            const auto first = position - std::max(0.0f, p->scroll_viewport() - length);
             const auto target = std::clamp(p->scrollOffset_, first, position);
             const auto offset = std::clamp(target, 0.0, p->scrollLimit_);
-            start = static_cast<float>(position - offset);
+            start = inset + static_cast<float>(position - offset);
             if (scroll) { p->set_scroll_offset(offset); }
         }
         box = intersection(box, p->local_clip());

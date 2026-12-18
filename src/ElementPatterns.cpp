@@ -732,7 +732,7 @@ HRESULT ElementProvider::Scroll(ScrollAmount h, ScrollAmount v) noexcept {
         const bool vertical = element->layout_.axis == layout::Axis::vertical;
         if ((vertical ? h : v) != ScrollAmount_NoAmount) { return UIA_E_INVALIDOPERATION; }
         float delta{};
-        const auto page = vertical ? element->bounds_.height : element->bounds_.width;
+        const auto page = element->scroll_viewport();
         switch (vertical ? v : h) {
         case ScrollAmount_NoAmount:
             return S_OK;

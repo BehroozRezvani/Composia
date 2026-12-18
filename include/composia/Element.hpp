@@ -189,6 +189,7 @@ private:
     void draw(ScopedSurfaceDraw&, layout::Point origin, layout::Rect clip);
     Element* hit(layout::Point local);
     [[nodiscard]] layout::Rect local_clip() const noexcept;
+    [[nodiscard]] float scroll_viewport() const noexcept;
     bool reveal(bool scroll);
     Element* last_descendant() noexcept;
     Element* adjacent(bool backwards) noexcept;

@@ -15,6 +15,11 @@ Size inside(Size outer, const layout::Insets& p) {
 }
 }
 
+float Element::scroll_viewport() const noexcept {
+    const auto room = inside({bounds_.width, bounds_.height}, layout_.padding);
+    return layout_.axis == layout::Axis::vertical ? room.height : room.width;
+}
+
 void Element::validate_layout(ElementLayout value) {
     if (!std::isfinite(value.gap) || value.gap < 0 || !value.columns ||
         (value.viewportLength && (!std::isfinite(*value.viewportLength) || *value.viewportLength < 0))) {

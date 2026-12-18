@@ -420,6 +420,16 @@ void retained_list(Controls& f) {
             f.list->scroll_offset() == offset, "A vertical request moved a horizontal viewport");
     THROW_IF_FAILED(scroll->Scroll(ScrollAmount_LargeIncrement, ScrollAmount_NoAmount));
     require(f.list->scroll_offset() == offset + f.list->bounds().width, "Horizontal page did not use viewport width");
+    f.list->set_layout({.kind = ElementLayout::Kind::scroll, .axis = layout::Axis::horizontal, .padding = {8, 0, 16, 0}});
+    THROW_IF_FAILED(scroll->SetScrollPercent(0, UIA_ScrollPatternNoScroll));
+    const auto page = f.list->bounds().width - 24;
+    double view{};
+    THROW_IF_FAILED(scroll->get_HorizontalViewSize(&view));
+    require(view == 100.0 * page / 2048, "Horizontal view size included padding");
+    THROW_IF_FAILED(scroll->Scroll(ScrollAmount_LargeIncrement, ScrollAmount_NoAmount));
+    require(f.list->scroll_offset() == page, "Horizontal page included padding");
+    THROW_IF_FAILED(scroll->Scroll(ScrollAmount_LargeDecrement, ScrollAmount_NoAmount));
+    require(f.list->scroll_offset() == 0, "Horizontal page back did not restore the origin");
     f.list->set_enabled(false);
     constexpr auto disabled = static_cast<HRESULT>(UIA_E_ELEMENTNOTENABLED);
     require(scroll->Scroll(ScrollAmount_SmallIncrement, ScrollAmount_NoAmount) == disabled &&

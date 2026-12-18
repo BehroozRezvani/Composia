@@ -57,7 +57,7 @@ ElementProvider::Metrics ElementProvider::metrics() const {
     m.focusable = m.enabled && element->automation_focusable();
     if (element->layout_.kind == ElementLayout::Kind::scroll && element->scrollLimit_ > 0) {
         const int axis = element->layout_.axis == layout::Axis::vertical;
-        const auto size = axis ? element->bounds().height : element->bounds().width;
+        const auto size = element->scroll_viewport();
         m.percent[axis] = 100.0 * element->scroll_offset() / element->scrollLimit_;
         m.view[axis] = 100.0 * size / (double(size) + element->scrollLimit_);
     }

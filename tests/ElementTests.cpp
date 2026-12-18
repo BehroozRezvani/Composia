@@ -134,6 +134,24 @@ int arrangement(const testing::Options&) {
         "A scroll viewport did not scroll its content inside the padding");
     require(testing::throws<std::invalid_argument>([&] { padded->set_layout({.padding = {-1, 0, 0, 0}}); }), "Negative padding was accepted");
 
+    for (auto axis : {Axis::vertical, Axis::horizontal}) {
+        auto scroller = std::make_shared<Element>(ElementLayout{.kind = Kind::scroll, .axis = axis, .padding = {10, 6, 20, 14}});
+        auto stack = std::make_shared<Element>(ElementLayout{Kind::stack, axis});
+        scroller->add(stack);
+        for (int i = 0; i < 10; ++i) {
+            auto row = std::make_shared<Element>();
+            row->set_preferred_size({30, 30});
+            row->set_focusable(true);
+            stack->add(row);
+        }
+        ElementTree paddedScroll{scroller};
+        paddedScroll.set_viewport({120, 120});
+        require(paddedScroll.focus(stack->children().back().get()) && scroller->scroll_offset() == (axis == Axis::vertical ? 200 : 210),
+            "Focus left the last item in the trailing padding");
+        require(paddedScroll.focus(stack->children().front().get()) && scroller->scroll_offset() == 0,
+            "Focus left the first item in the leading padding");
+    }
+
     class Wrapping : public Element {
         layout::Size measure_content(layout::Size available) const override {
             const float width = std::clamp(available.width, 1.f, 80.f);

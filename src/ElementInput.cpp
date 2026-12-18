@@ -70,10 +70,7 @@ bool ElementTree::pointer(PointerEvent event) {
             element.layout_.kind == ElementLayout::Kind::scroll && element.layout_.axis == event.wheelAxis) {
             // As far per detent as the system asks: lines of 16 DIPs, or the viewport's length.
             constexpr float line = 16;
-            const auto& p = element.layout_.padding;
-            const float page = event.wheelAxis == layout::Axis::vertical ? element.bounds_.height - p.top - p.bottom
-                                                                         : element.bounds_.width - p.left - p.right;
-            const float step = event.wheelPages ? std::max(line, page) : event.wheelLines * line;
+            const float step = event.wheelPages ? std::max(line, element.scroll_viewport()) : event.wheelLines * line;
             const auto offset = std::clamp(element.scrollOffset_ - double(event.wheelDelta) * step, 0.0, element.scrollLimit_);
             if (offset != element.scrollOffset_) {
                 element.set_scroll_offset(offset);
