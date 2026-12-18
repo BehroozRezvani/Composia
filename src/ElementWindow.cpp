@@ -223,9 +223,9 @@ void ElementWindow::paint_at_size(SIZE pixels) {
     // leave a partial update of the window's surface uncleared. The viewport is the size render
     // gives the painter, so the paint's own layout pass finds nothing left to do.
     if (pixels.cx > 0 && pixels.cy > 0 && !IsIconic(hwnd())) {
-        target_.resize(pixels, dpi());
-        const auto size = target_.logical_size();
-        tree_.set_viewport({size.x, size.y});
+        // Leave Resize to render_at_size, inside the device-loss retry.
+        const auto factor = scale();
+        tree_.set_viewport({static_cast<float>(pixels.cx) / factor, static_cast<float>(pixels.cy) / factor});
         tree_.update_layout();
     }
     const RECT whole{0, 0, pixels.cx, pixels.cy};

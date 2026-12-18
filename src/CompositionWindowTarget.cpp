@@ -2,6 +2,7 @@
 #include <composia/Application.hpp>
 #include <composia/GraphicsDevice.hpp>
 #include <composia/ScopedSurfaceDraw.hpp>
+#include "TestHooks.hpp"
 #include <windows.ui.composition.interop.h>
 #include <commctrl.h>
 #include <optional>
@@ -209,6 +210,7 @@ void CompositionWindowTarget::resize(SIZE pixels, UINT dpi) {
         return;
     }
     if (pixels.cx != pixels_.cx || pixels.cy != pixels_.cy) {
+        detail::checkpoint(detail::FailurePoint::surfaceResize, DXGI_ERROR_DEVICE_REMOVED);
         THROW_IF_FAILED(surface_.as<ABI::Windows::UI::Composition::ICompositionDrawingSurfaceInterop>()->Resize(pixels));
         pixels_ = pixels;
         complete_ = false;  // Resizing discards the content.

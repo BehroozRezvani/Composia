@@ -57,9 +57,11 @@ public:
     explicit SelfDrawn(Application& app) : app_(app) { observe_layout(); }
     composition::CompositionDrawingSurface surface{nullptr};
     unsigned draws{};
+    bool failLayout{};
 
 private:
     void on_layout_updated() override {
+        if (failLayout) { throw std::runtime_error("layout failed"); }
         if (!surface) {
             surface = app_.graphics().composition_device().CreateDrawingSurface({8, 8},
                 winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
@@ -498,9 +500,25 @@ int layout_draws(const testing::Options& options) {
         tile->set_preferred_size({100, 20});
         root->add(drawn);
         root->add(tile);
-        ElementWindow window{app, L"Layout that draws", 200, 100, root};
+        struct PaintWindow : ElementWindow {
+            using ElementWindow::ElementWindow;
+            using ElementWindow::paint_at_size;
+        };
+        PaintWindow window{app, L"Layout that draws", 200, 100, root};
         window.show(SW_SHOWNOACTIVATE);
         flush(window);
+        // A rejected layout must not have resized (and discarded) the previous surface.
+        const auto previous = window.composition_target().logical_size();
+        const auto client = window.client_pixels();
+        const SIZE next{client.cx + 40, client.cy + 20};
+        drawn->failLayout = true;
+        require(testing::throws<std::runtime_error>([&] { window.paint_at_size(next); }) &&
+                window.composition_target().logical_size().x == previous.x, "Surface resized before layout completed");
+        drawn->failLayout = false;
+        window.paint_at_size(next);
+        require(root->bounds().width == window.composition_target().logical_size().x &&
+                root->bounds().width > previous.x, "Layout and resized drawing surface disagreed");
+        window.paint_at_size(client);
         const auto before = drawn->draws;
         // The change is still waiting for the tree's update message when the window paints.
         drawn->set_preferred_size({60, 12});

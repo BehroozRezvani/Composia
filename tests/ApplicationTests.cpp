@@ -1,4 +1,5 @@
 #include <composia/Application.hpp>
+#include <composia/ElementWindow.hpp>
 #include <composia/Log.hpp>
 #include "TestHooks.hpp"
 #include "support/TestSupport.hpp"
@@ -80,6 +81,21 @@ int repeated_recovery(const testing::Options&) {
         int attempts{};
         app.render([&] { if (++attempts == 1) { THROW_HR(error); } });
         require(attempts == 2, "A device loss reported through WIL was not retried");
+    }
+    {
+        // A resize during WM_PAINT must participate in the same retry as drawing.
+        auto root = std::make_shared<Element>();
+        ElementWindow window{app, L"Resize recovery", 200, 100, root};
+        const auto client = window.client_pixels();
+        auto& target = window.composition_target();
+        target.resize({client.cx + 1, client.cy}, window.dpi());
+        const auto generation = app.graphics().generation();
+        detail::failurePoint = detail::FailurePoint::surfaceResize;
+        SendMessageW(window.hwnd(), WM_PAINT, 0, 0);
+        window.rethrow_callback_error();
+        require(app.graphics().generation() == generation + 1 &&
+                target.logical_size().x == static_cast<float>(client.cx) / window.scale() && root->bounds().width == target.logical_size().x,
+                "Paint did not recover and resize the surface to match the layout");
     }
     require(!app.graphics().is_device_loss(E_FAIL) && !app.graphics().is_device_loss(E_OUTOFMEMORY), "An ordinary error counted as device loss");
     app.close();
