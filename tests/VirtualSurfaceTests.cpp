@@ -31,14 +31,19 @@ int sparse_cache(const testing::Options& options) {
     require(retained.left == 0 && retained.top == 0 && retained.right == 768 && retained.bottom == 768,
         "The retained region did not cover the viewport tiles and overscan");
     expect_pixel(app, surface, 20, 20, true);
+    app.commit();
     surface.update({10, 10, 390, 390}, paint);
-    require(paints == 9, "Cached tiles were unnecessarily redrawn");
+    require(paints == 9 && !app.graphics().virtual_update_pending(), "A cached pan disabled partial window repaints");
     expect_pixel(app, surface, 20, 20, true);  // Trim must preserve the supplied region.
     red = false;
     surface.invalidate({1, 1, 40, 40});
     surface.invalidate({50, 50, 50, 90});  // Empty: nothing to redraw.
     surface.update({10, 10, 390, 390}, paint);
-    require(paints == 10, "Dirty region did not redraw exactly one tile");
+    require(paints == 10 && app.graphics().virtual_update_pending(), "A dirty tile did not mark its update");
+    app.commit();
+    surface.update({0, 0, 100, 100}, paint);
+    require(paints == 10 && surface.cached_tiles() == 4 && app.graphics().virtual_update_pending(),
+        "Shrinking the retained region lost its trim-only update");
     expect_pixel(app, surface, 20, 20, false);
     expect_pixel(app, surface, 300, 20, true);
     for (LONG i = 1; i <= 80; ++i) {

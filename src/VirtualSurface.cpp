@@ -65,17 +65,22 @@ void VirtualSurface::update(RECT viewport, const Painter& paint) {
     const auto count = static_cast<std::uint64_t>(right - left) * static_cast<std::uint64_t>(bottom - top);
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_MEMORY), count > maximumTiles_);
     if (generation_ != graphics_.generation()) { clear(); }
-    graphics_.mark_virtual_update();
     const RECT region{left * tileSize_, top * tileSize_, std::min(size_.cx, right * tileSize_), std::min(size_.cy, bottom * tileSize_)};
-    // Trim takes regions to retain. Trim before allocating the next viewport.
-    const std::array regions{winrt::Windows::Graphics::RectInt32{region.left, region.top, region.right - region.left, region.bottom - region.top}};
-    surface_.Trim(regions);
-    retained_ = region;
-    std::erase_if(tiles_, [&](std::uint64_t value) {
-        const auto x = static_cast<LONG>(value & 0xffffffffu);
-        const auto y = static_cast<LONG>(value >> 32);
-        return x < left || x >= right || y < top || y >= bottom;
-    });
+    const bool moved = !EqualRect(&region, &retained_);
+    // Tiles are a subset of the retained rectangle. An invalidation or failed draw leaves a gap.
+    if (!moved && tiles_.size() == count) { return; }
+    graphics_.mark_virtual_update();
+    if (moved) {
+        // Trim before allocating the next viewport.
+        const std::array regions{winrt::Windows::Graphics::RectInt32{region.left, region.top, region.right - region.left, region.bottom - region.top}};
+        surface_.Trim(regions);
+        retained_ = region;
+        std::erase_if(tiles_, [&](std::uint64_t value) {
+            const auto x = static_cast<LONG>(value & 0xffffffffu);
+            const auto y = static_cast<LONG>(value >> 32);
+            return x < left || x >= right || y < top || y >= bottom;
+        });
+    }
     for (LONG y = top; y < bottom; ++y) {
         for (LONG x = left; x < right; ++x) {
             const auto value = key(x, y);
