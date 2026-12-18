@@ -31,13 +31,14 @@ struct ElementAutomation
     static void value_changed(Element&, PROPERTYID);
     static HRESULT metadata(Element&, PROPERTYID, VARIANT*);
     static void geometry_changed(Element&) noexcept;
-    static void refresh(ElementWindow&) noexcept;
+    void refresh() noexcept;
     static Element* selection_owner(Element&) noexcept;
     static std::vector<Element*> selected_items(Element&);
     static void reconcile_selection(Element& parent, Element* added = nullptr);
     std::unordered_map<Element*, winrt::com_ptr<ElementProvider>> nodes;
     ElementWindow* window;
     bool geometryDirty{};
+    bool refreshing{};
     bool focusDirty{};
     wil::com_ptr<IRawElementProviderSimple> lastFocus;
     unsigned valueClients{};

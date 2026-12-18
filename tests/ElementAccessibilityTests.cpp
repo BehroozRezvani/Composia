@@ -108,16 +108,19 @@ struct Controls {
 };
 using Node = wil::com_ptr<IUIAutomationElement>;
 struct PropertyChanges : winrt::implements<PropertyChanges, IUIAutomationPropertyChangedEventHandler> {
-    wil::unique_event rangeChanged, editorRenamed, editorChanged, statusChanged;
+    wil::unique_event rangeChanged, editorRenamed, editorChanged, statusChanged, scrolled;
     PropertyChanges() {
         rangeChanged.create();
         editorRenamed.create();
         editorChanged.create();
         statusChanged.create();
+        scrolled.create();
     }
     HRESULT STDMETHODCALLTYPE HandlePropertyChangedEvent(IUIAutomationElement*, PROPERTYID id,
                                                          VARIANT value) noexcept override {
-        if (id == UIA_RangeValueValuePropertyId && value.vt == VT_R8 && value.dblVal == 62) {
+        if (id == UIA_ScrollVerticalScrollPercentPropertyId && value.vt == VT_R8 && value.dblVal == 100) {
+            SetEvent(scrolled.get());
+        } else if (id == UIA_RangeValueValuePropertyId && value.vt == VT_R8 && value.dblVal == 62) {
             SetEvent(rangeChanged.get());
         } else if (id == UIA_NamePropertyId && value.vt == VT_BSTR && value.bstrVal &&
                    std::wstring_view(value.bstrVal) == L"Listening notes") {
@@ -426,6 +429,9 @@ void retained_list(Controls& f) {
     double view{};
     THROW_IF_FAILED(scroll->get_HorizontalViewSize(&view));
     require(view == 100.0 * page / 2048, "Horizontal view size included padding");
+    wil::unique_variant reported;
+    THROW_IF_FAILED(peer->GetPropertyValue(UIA_ScrollHorizontalViewSizePropertyId, reported.addressof()));
+    require(reported.vt == VT_R8 && reported.dblVal == view, "The view size property disagreed with the scroll pattern");
     THROW_IF_FAILED(scroll->Scroll(ScrollAmount_LargeIncrement, ScrollAmount_NoAmount));
     require(f.list->scroll_offset() == page, "Horizontal page included padding");
     THROW_IF_FAILED(scroll->Scroll(ScrollAmount_LargeDecrement, ScrollAmount_NoAmount));
@@ -475,6 +481,31 @@ int fragments(const testing::Options& options) {
     SendMessageW(f.window->hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
     auto button = automation_peer(*f.button);
     require(!!button, "The window did not attach its automation tree");
+    // Moving a window many times before the next dispatcher turn needs just one geometry pass.
+    const auto update = RegisterWindowMessageW(L"Composia.ElementWindow.Update");
+    const auto drain = [&] {
+        MSG msg{};
+        int count{};
+        while (PeekMessageW(&msg, f.window->hwnd(), update, update, PM_REMOVE)) {
+            DispatchMessageW(&msg);
+            ++count;
+        }
+        return count;
+    };
+    drain();
+    WINDOWPOS position{};
+    position.hwnd = f.window->hwnd();
+    position.flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+    for (int x = 0; x < 32; ++x) {
+        position.x = x;
+        SendMessageW(position.hwnd, WM_WINDOWPOSCHANGED, 0, reinterpret_cast<LPARAM>(&position));
+    }
+    require(drain() == 1, "A burst of moves queued more than one update");
+    f.window->elements().focus(nullptr);
+    drain();  // The focus change schedules a repaint of its own.
+    f.window->set_enabled(false);
+    f.window->set_enabled(true);
+    require(drain() == 1, "Window enable changes did not share a deferred geometry update");
     auto child = button.query<IRawElementProviderFragment>();
     wil::com_ptr<IRawElementProviderFragmentRoot> root;
     THROW_IF_FAILED(child->get_FragmentRoot(root.put()));
@@ -587,7 +618,7 @@ int inspect(const testing::Options& options) {
             auto range = pattern<IUIAutomationRangeValuePattern>(slider.get(), UIA_RangeValuePatternId);
             auto listener = winrt::make_self<PropertyChanges>();
             PROPERTYID properties[] = {UIA_RangeValueValuePropertyId, UIA_NamePropertyId,
-                                       UIA_ItemStatusPropertyId, UIA_ValueValuePropertyId};
+                                       UIA_ItemStatusPropertyId, UIA_ValueValuePropertyId, UIA_ScrollVerticalScrollPercentPropertyId};
             THROW_IF_FAILED(client->AddPropertyChangedEventHandlerNativeArray(
                 group.get(), TreeScope_Subtree, nullptr, listener.get(), properties, static_cast<int>(std::size(properties))));
             auto unsubscribe =
@@ -605,6 +636,8 @@ int inspect(const testing::Options& options) {
             THROW_IF_FAILED(scroll->SetScrollPercent(UIA_ScrollPatternNoScroll, 100));
             THROW_IF_FAILED(scroll->get_CurrentVerticalScrollPercent(&current));
             require(current == 100, "Scrolling did not use arranged extent");
+            require(WaitForSingleObject(listener->scrolled.get(), 5000) == WAIT_OBJECT_0,
+                    "The scroll event did not report the new percentage");
             auto selection = pattern<IUIAutomationSelectionItemPattern>(item.get(), UIA_SelectionItemPatternId);
             auto value = pattern<IUIAutomationValuePattern>(item.get(), UIA_ValuePatternId);
             wil::unique_bstr mode;

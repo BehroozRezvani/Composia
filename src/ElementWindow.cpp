@@ -273,7 +273,7 @@ void ElementWindow::on_focus(bool value) {
 std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LPARAM lparam) {
     if (automation_ && (message == WM_WINDOWPOSCHANGED || message == WM_SHOWWINDOW)) {
         automation_->geometryDirty = true;
-        PostMessageW(hwnd(), update_message(), 0, 0);
+        tree_.schedule();
     }
     if (message == WM_GETOBJECT && static_cast<LONG>(lparam) == UiaRootObjectId) { ElementAutomation::attach(*this); }
     if (message == update_message()) {
@@ -283,7 +283,14 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
         if (frame && hwnd()) { UpdateWindow(hwnd()); }
         hand_focus_to_hosted_window();
         refresh_tooltip();
-        ElementAutomation::refresh(*this);
+        // UIA callbacks can pump another update. Finish publishing the current peer's
+        // snapshot first, then schedule any changes the nested update could not publish.
+        if (const auto root = automation_; root && !root->refreshing) {
+            root->refreshing = true;
+            root->refresh();
+            root->refreshing = false;
+            if (root->window && (root->geometryDirty || root->focusDirty)) { tree_.schedule(); }
+        }
         return 0;
     }
     if (message == WM_CONTEXTMENU && reinterpret_cast<HWND>(wparam) == hwnd()) {
@@ -400,7 +407,7 @@ void ElementWindow::on_focus_visible(bool) {
 void ElementWindow::on_enabled(bool enabled) {
     if (!enabled) { tree_.release_capture(); tree_.focus(nullptr); }
     if (hwnd()) { invalidate(); }
-    if (automation_) { automation_->geometryDirty = true; ElementAutomation::refresh(*this); }
+    if (automation_) { automation_->geometryDirty = true; tree_.schedule(); }
 }
 
 void ElementWindow::on_hover(bool inside) {

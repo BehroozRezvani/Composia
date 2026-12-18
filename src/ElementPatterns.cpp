@@ -666,7 +666,7 @@ HRESULT ElementProvider::scroll_value(bool vertical, bool viewSize, double* out)
         window.elements().update_layout();
         if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
         if (element->layout_.kind != ElementLayout::Kind::scroll) { return UIA_E_NOTSUPPORTED; }
-        auto m = metrics();
+        const auto m = scroll_metrics();
         *out = viewSize ? m.view[vertical] : m.percent[vertical];
         return S_OK;
     }

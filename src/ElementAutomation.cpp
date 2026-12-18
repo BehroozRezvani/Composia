@@ -239,24 +239,21 @@ void ElementAutomation::focus_changed(ElementWindow& w) noexcept {
         if (next && current()) { publish(next.get(), true); }
     } catch (...) { LOG_CAUGHT_EXCEPTION(); }
 }
-void ElementAutomation::refresh(ElementWindow& w) noexcept {
+void ElementAutomation::refresh() noexcept {
     // Publish after layout so a keyboard jump can realize its destination first.
-    if (const auto root = w.automation_; root && std::exchange(root->focusDirty, false)) {
-        focus_changed(w);
-        if (!root->window) { return; }
-    }
-    if (!w.automation_ || !std::exchange(w.automation_->geometryDirty, false) || !UiaClientsAreListening()) {
-        return;
-    }
+    if (std::exchange(focusDirty, false)) { focus_changed(*window); }
+    if (!window || !std::exchange(geometryDirty, false) || nodes.empty() || !UiaClientsAreListening()) { return; }
     try {
-        // Publishing an event can reenter the STA and detach another peer.
+        // A focus callback can change the layout. Publishing geometry can detach other peers.
+        window->elements().update_layout();
+        if (!window || geometryDirty) { return; }
+        const ElementProvider::WindowMetrics frame{*window};
         std::vector<winrt::com_ptr<ElementProvider>> peers;
-        peers.reserve(w.automation_->nodes.size());
-        for (auto& entry : w.automation_->nodes) {
-            peers.push_back(entry.second);
-        }
+        peers.reserve(nodes.size());
+        for (auto& entry : nodes) { peers.push_back(entry.second); }
         for (auto& peer : peers) {
-            peer->refresh();
+            if (!window || geometryDirty) { break; }
+            peer->refresh(frame);
         }
     } catch (...) { LOG_CAUGHT_EXCEPTION(); }
 }

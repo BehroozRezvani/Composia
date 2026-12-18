@@ -25,6 +25,18 @@ VARIANT number(double d) {
     v.dblVal = d;
     return v;
 }
+HRESULT rectangle(const UiaRect& rect, VARIANT* out) noexcept {
+    auto* array = SafeArrayCreateVector(VT_R8, 0, 4);
+    if (!array) { return E_OUTOFMEMORY; }
+    auto p = static_cast<double*>(array->pvData);
+    p[0] = rect.left;
+    p[1] = rect.top;
+    p[2] = rect.width;
+    p[3] = rect.height;
+    out->vt = VT_ARRAY | VT_R8;
+    out->parray = array;
+    return S_OK;
+}
 using Array = wil::unique_any<SAFEARRAY*, decltype(&SafeArrayDestroy), SafeArrayDestroy>;
 HRESULT provider_array(const std::vector<wil::com_ptr<IRawElementProviderSimple>>& providers, SAFEARRAY** out) {
     Array array{SafeArrayCreateVector(VT_UNKNOWN, 0, static_cast<ULONG>(providers.size()))};
@@ -44,17 +56,12 @@ ElementProvider::ElementProvider(Element& e, ElementWindow& w) : element(&e), wi
     id = --next; // Native Rich Edit site IDs use the positive range.
     last = metrics();
 }
-ElementProvider::Metrics ElementProvider::metrics() const {
-    Metrics m;
-    auto b = element->viewport_bounds(true);
-    POINT origin{};
+ElementProvider::WindowMetrics::WindowMetrics(const ElementWindow& window)
+    : scale(window.scale()), visible(IsWindowVisible(window.hwnd()) != FALSE), enabled(window.enabled()) {
     THROW_IF_WIN32_BOOL_FALSE(ClientToScreen(window.hwnd(), &origin));
-    const auto scale = window.scale();
-    m.rect = {origin.x + double(b.x) * scale, origin.y + double(b.y) * scale, double(b.width) * scale,
-              double(b.height) * scale};
-    m.offscreen = !IsWindowVisible(window.hwnd()) || b.width <= 0 || b.height <= 0;
-    m.enabled = enabled();
-    m.focusable = m.enabled && element->automation_focusable();
+}
+ElementProvider::Metrics ElementProvider::scroll_metrics() const {
+    Metrics m;
     if (element->layout_.kind == ElementLayout::Kind::scroll && element->scrollLimit_ > 0) {
         const int axis = element->layout_.axis == layout::Axis::vertical;
         const auto size = element->scroll_viewport();
@@ -63,38 +70,51 @@ ElementProvider::Metrics ElementProvider::metrics() const {
     }
     return m;
 }
-void ElementProvider::refresh() {
-    if (!element) {
-        return;
+ElementProvider::Metrics ElementProvider::metrics(const WindowMetrics& frame) const {
+    auto m = scroll_metrics();
+    const auto b = element->viewport_bounds(true);
+    m.rect = {frame.origin.x + double(b.x) * frame.scale, frame.origin.y + double(b.y) * frame.scale,
+              double(b.width) * frame.scale, double(b.height) * frame.scale};
+    m.offscreen = !frame.visible || b.width <= 0 || b.height <= 0;
+    m.enabled = frame.enabled && element->enabled();
+    m.focusable = m.enabled && element->automation_focusable();
+    return m;
+}
+void ElementProvider::refresh(const WindowMetrics& frame) {
+    if (!element) { return; }
+    const auto old = std::exchange(last, metrics(frame));
+    // The layout is current. Publish directly instead of querying each property again.
+    const auto changed = [&](PROPERTYID propertyId, VARIANT previous, VARIANT now) {
+        if (element) { UiaRaiseAutomationPropertyChangedEvent(this, propertyId, previous, now); }
+    };
+    if (old.enabled != last.enabled) {
+        changed(UIA_IsEnabledPropertyId, boolean(old.enabled), boolean(last.enabled));
     }
-    auto m = metrics();
-    const auto old = std::exchange(last, m);
-    if (old.enabled != m.enabled) {
-        property(UIA_IsEnabledPropertyId, boolean(old.enabled));
+    if (old.focusable != last.focusable) {
+        changed(UIA_IsKeyboardFocusablePropertyId, boolean(old.focusable), boolean(last.focusable));
     }
-    if (old.focusable != m.focusable) {
-        property(UIA_IsKeyboardFocusablePropertyId, boolean(old.focusable));
+    if (old.offscreen != last.offscreen) {
+        changed(UIA_IsOffscreenPropertyId, boolean(old.offscreen), boolean(last.offscreen));
     }
-    if (old.offscreen != m.offscreen) {
-        property(UIA_IsOffscreenPropertyId, boolean(old.offscreen));
-    }
-    if (old.rect.left != m.rect.left || old.rect.top != m.rect.top || old.rect.width != m.rect.width ||
-        old.rect.height != m.rect.height) {
-        property(UIA_BoundingRectanglePropertyId);
+    if (old.rect.left != last.rect.left || old.rect.top != last.rect.top || old.rect.width != last.rect.width ||
+        old.rect.height != last.rect.height) {
+        wil::unique_variant bounds;
+        if (SUCCEEDED(rectangle(last.rect, bounds.addressof()))) {
+            changed(UIA_BoundingRectanglePropertyId, {}, bounds);
+        }
     }
     for (int axis = 0; axis < 2; ++axis) {
-        if (m.percent[axis] != old.percent[axis]) {
-            property(axis ? UIA_ScrollVerticalScrollPercentPropertyId : UIA_ScrollHorizontalScrollPercentPropertyId,
-                     number(old.percent[axis]));
-            if ((m.percent[axis] < 0) != (old.percent[axis] < 0)) {
-                property(axis ? UIA_ScrollVerticallyScrollablePropertyId
-                              : UIA_ScrollHorizontallyScrollablePropertyId,
-                         boolean(old.percent[axis] >= 0));
+        if (last.percent[axis] != old.percent[axis]) {
+            changed(axis ? UIA_ScrollVerticalScrollPercentPropertyId : UIA_ScrollHorizontalScrollPercentPropertyId,
+                    number(old.percent[axis]), number(last.percent[axis]));
+            if ((last.percent[axis] < 0) != (old.percent[axis] < 0)) {
+                changed(axis ? UIA_ScrollVerticallyScrollablePropertyId : UIA_ScrollHorizontallyScrollablePropertyId,
+                        boolean(old.percent[axis] >= 0), boolean(last.percent[axis] >= 0));
             }
         }
-        if (m.view[axis] != old.view[axis]) {
-            property(axis ? UIA_ScrollVerticalViewSizePropertyId : UIA_ScrollHorizontalViewSizePropertyId,
-                     number(old.view[axis]));
+        if (last.view[axis] != old.view[axis]) {
+            changed(axis ? UIA_ScrollVerticalViewSizePropertyId : UIA_ScrollHorizontalViewSizePropertyId,
+                    number(old.view[axis]), number(last.view[axis]));
         }
     }
 }
@@ -346,23 +366,14 @@ HRESULT ElementProvider::GetPropertyValue(PROPERTYID id, VARIANT* out) noexcept 
             window.elements().update_layout();
             // A layout or hover callback can detach this provider.
             if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
-            auto m = metrics();
             if (id == UIA_IsOffscreenPropertyId) {
-                *out = boolean(m.offscreen);
-            } else if (id == UIA_BoundingRectanglePropertyId) {
-                auto* array = SafeArrayCreateVector(VT_R8, 0, 4);
-                if (!array) {
-                    return E_OUTOFMEMORY;
-                }
-                auto p = static_cast<double*>(array->pvData);
-                p[0] = m.rect.left;
-                p[1] = m.rect.top;
-                p[2] = m.rect.width;
-                p[3] = m.rect.height;
-                out->vt = VT_ARRAY | VT_R8;
-                out->parray = array;
-            } else if (id == UIA_ScrollHorizontalScrollPercentPropertyId ||
-                       id == UIA_ScrollVerticalScrollPercentPropertyId) {
+                *out = boolean(metrics().offscreen);
+                return S_OK;
+            }
+            if (id == UIA_BoundingRectanglePropertyId) { return rectangle(metrics().rect, out); }
+            const auto m = scroll_metrics();
+            if (id == UIA_ScrollHorizontalScrollPercentPropertyId ||
+                id == UIA_ScrollVerticalScrollPercentPropertyId) {
                 *out = number(m.percent[id == UIA_ScrollVerticalScrollPercentPropertyId]);
             } else if (id == UIA_ScrollHorizontalViewSizePropertyId || id == UIA_ScrollVerticalViewSizePropertyId) {
                 *out = number(m.view[id == UIA_ScrollVerticalViewSizePropertyId]);

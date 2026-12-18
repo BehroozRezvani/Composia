@@ -62,9 +62,17 @@ struct ElementProvider : winrt::implements<ElementProvider, IRawElementProviderS
         double percent[2]{-1, -1}, view[2]{100, 100};
         bool enabled{}, focusable{}, offscreen{};
     };
-    Metrics metrics() const;
+    struct WindowMetrics {
+        explicit WindowMetrics(const ElementWindow&);
+        POINT origin{};
+        float scale;
+        bool visible, enabled;
+    };
+    Metrics scroll_metrics() const;
+    Metrics metrics(const WindowMetrics&) const;
+    Metrics metrics() const { return metrics(WindowMetrics{window}); }
     Metrics last;
-    void refresh();
+    void refresh(const WindowMetrics&);
     void property(PROPERTYID, VARIANT previous = {}) noexcept;
     static void notify_property(IRawElementProviderSimple&, PROPERTYID, VARIANT previous = {}) noexcept;
 
