@@ -1,27 +1,51 @@
 # Composia Atlas
 
-Explore an offline world map, find a city and measure a journey. Run
-`examples\atlas\composia-atlas.exe` from the build directory. Atlas needs
-`Composia::Controls` at build time. It needs no key or network connection.
+Explore [OpenStreetMap](https://www.openstreetmap.org/), bookmark places and
+measure a trip. Start `examples\atlas\composia-atlas.exe` from the build
+directory. Atlas uses `Composia::Controls` and needs no API key. Start with
+`--offline` to use only the embedded Natural Earth map.
 
-![Atlas with the world fitted to the window](atlas.png)
+![Atlas measuring four stops in Europe on the offline map](atlas.png)
 
-- Drag to pan and turn the wheel to zoom at the pointer. With the map focused,
-  use the arrow keys, Shift for a larger step, + and − to zoom and Home to fit
-  the world. The small map in the sidebar tracks the viewport.
-- Press Ctrl+F and type part of a name. Enter moves to the first result. Move
-  through the results with the arrows. Bookmark pins a place to the top of
-  matching results for this session. Press it again on a saved place to unpin.
-- Click to add a stop, or use Enter on the map to mark the center. Backspace
-  removes the last stop. The distance sums the shorter great-circle arcs on
-  a sphere. The straight segments on the map are a sketch of the trip.
-  Atlas has no street or routing data.
+- Drag the map to pan, or roll the wheel to zoom at the pointer. With the map
+  focused, use arrows to pan, Shift for a larger step, + and − to zoom, and
+  Home or **World** for the world view. The scale is local to the map center.
+- Press Ctrl+F or click **Search Atlas**. Type a city or country name, or
+  paste decimal coordinates such as `51.5074, -0.1278`. Enter selects the
+  first match. Use the arrows to browse. **Cities** and **Countries** open
+  the local indexes. Escape or a click on the map closes the results.
+- **Bookmark** adds a result to **Saved** for this session. Press it again
+  to remove it. **Recent** lists the last twelve places you chose from the
+  local index. The target button above the zoom controls returns to the
+  selected place, or to the world view when nothing is selected.
+- Click the map to add a stop, or use **Add stop** or Enter on the map to
+  mark the center. Undo or Backspace removes the last stop. The distance
+  uses great-circle arcs. The drawn lines sketch the trip and do not
+  follow roads.
+- **Web search ↗** sends the search text to OpenStreetMap in your browser.
+  The directions arrow in the search bar opens the last stop, selected
+  place or map center. With two or more stops it requests directions
+  between the last two. These actions share the query or coordinates
+  only when activated, including in offline mode.
 
-The map uses a plate carrée projection. It shows the entire world, with
-increasing distortion toward the poles. A `VirtualSurface` keeps only tiles
-around the viewport. Panning reuses the overlapping tiles. The brush scales
-between raster resolutions. Labels are placed once per resolution so adjacent
-tiles agree on which names fit.
+## Street tiles
+
+[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+By default, Atlas requests tiles for the visible area from the
+OSM Foundation's [standard tile service](https://operations.osmfoundation.org/policies/tiles/).
+The service receives your IP address and which tiles you view. Windows
+manages the HTTP cache. Searches as you type and distance calculations
+run locally. Use **Layers** at the lower left to switch to the embedded map and back.
+
+The map uses Web Mercator to about 85° north and south. A `VirtualSurface`
+retains the viewport and a margin drawn locally. Natural Earth fills in while
+street tiles load or when they are unavailable. Atlas supports tile zoom
+levels 0 through 16. Two workers fetch and decode PNGs off the UI thread.
+
+To change providers, set `COMPOSIA_ATLAS_TILE_URL` to an HTTPS template
+with `{z}`, `{x}` and `{y}` for 256 × 256 PNG tiles. For a local server,
+`http://127.0.0.1:8080/{z}/{x}/{y}.png` also works. Check the provider's
+terms and update the attribution if needed.
 
 ## Map data
 

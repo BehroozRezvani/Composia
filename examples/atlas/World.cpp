@@ -5,8 +5,21 @@
 #include <span>
 
 namespace atlas {
-float View::scale() const {
-    return zoom * std::max(1.f, std::min(size.width, size.height * 2)) / 360;
+constexpr double rad = std::numbers::pi / 180;
+
+double northing(double lat) {
+    const double y = 180 - std::asinh(std::tan(std::clamp(lat, -85.05112878, 85.05112878) * rad)) / rad;
+    return std::clamp(y, 0., 360.);
+}
+
+double latitude(double y) {
+    return std::atan(std::sinh((180 - y) * rad)) / rad;
+}
+
+double View::scale() const {
+    // Cover the viewport at world zoom. Letterboxing the square would prevent
+    // a zoom at the pointer from panning along the longer axis.
+    return zoom * std::max({1.f, size.width, size.height}) / 360;
 }
 
 Point View::at(Point p) const {
@@ -18,21 +31,24 @@ Point View::screen(Point p) const {
 }
 
 void View::move(Point p) {
-    const auto dx = std::min(180.f, size.width / (2 * scale()));
-    const auto dy = std::min(90.f, size.height / (2 * scale()));
-    center = {std::clamp(p.x, dx, 360 - dx), std::clamp(p.y, dy, 180 - dy)};
+    const auto dx = std::min(180., size.width / (2 * scale()));
+    const auto dy = std::min(180., size.height / (2 * scale()));
+    center = {std::clamp<double>(p.x, dx, 360 - dx), std::clamp<double>(p.y, dy, 360 - dy)};
 }
 
 void View::magnify(Point anchor, float factor) {
     const auto before = at(anchor);
-    zoom = std::clamp(zoom * factor, 1.f, 128.f);
+    // A 2^24-pixel world at z16 keeps Composition's float offset accurate to one pixel.
+    const double maximum = 16777216. / std::max({1.f, size.width, size.height});
+    zoom = std::clamp(zoom * factor, 1., std::max(1., maximum));
     const auto after = at(anchor);
     move({center.x + before.x - after.x, center.y + before.y - after.y});
 }
 
 // Shorter arc on a sphere, including a crossing of the date line.
 double distance(Point a, Point b) {
-    constexpr double rad = std::numbers::pi / 180;
+    a.y = 90 - latitude(a.y);
+    b.y = 90 - latitude(b.y);
     const auto dy = std::sin((b.y - a.y) * rad / 2);
     const auto dx = std::sin((b.x - a.x) * rad / 2);
     const auto h = dy * dy + std::sin(a.y * rad) * std::sin(b.y * rad) * dx * dx;
@@ -58,7 +74,7 @@ public:
         bytes_ = bytes_.subspan(2);
         return value;
     }
-    Point point() { return {word() * (360.f / 65535), word() * (180.f / 65535)}; }
+    Point point() { return {word() * (360. / 65535), northing(90 - word() * (180. / 65535))}; }
     std::wstring text() {
         std::wstring s(word(), L'\0');
         for (auto& c : s) { c = static_cast<wchar_t>(word()); }
@@ -83,7 +99,7 @@ World::World(ID2D1Factory7* factory) {
                 points.resize(input.word());
                 for (auto& vertex : points) {
                     const auto p = input.point();
-                    vertex = {p.x, p.y};
+                    vertex = {static_cast<float>(p.x), static_cast<float>(p.y)};
                 }
                 if (points.size() < 3) { continue; }
                 sink->BeginFigure(points.front(), D2D1_FIGURE_BEGIN_FILLED);
@@ -99,7 +115,7 @@ World::World(ID2D1Factory7* factory) {
     std::ranges::sort(places, {}, &Place::name);
 }
 
-void World::draw(ID2D1RenderTarget& dc, Point origin, float scale, Size size, ID2D1Brush* land,
+void World::draw(ID2D1RenderTarget& dc, composia::layout::Point origin, float scale, Size size, ID2D1Brush* land,
                  ID2D1Brush* water, ID2D1Brush* border) const {
     D2D1_MATRIX_3X2_F old{};
     dc.GetTransform(&old);

@@ -1,169 +1,457 @@
 #include "Atlas.hpp"
 #include <composia/Application.hpp>
 #include <composia/TextLayout.hpp>
+#include <winrt/Windows.Foundation.h>
+#include <cmath>
 #include <format>
+#include <sstream>
+#include <shellapi.h>
 
 using namespace composia;
 namespace ui = composia::controls;
 using Kind = ElementLayout::Kind;
 
 namespace atlas {
+std::optional<Point> coordinates(std::wstring_view query) {
+    std::wistringstream input{std::wstring(query)};
+    input.imbue(std::locale::classic());
+    double lat{}, lon{};
+    wchar_t comma{};
+    if (input >> lat >> comma >> lon && comma == L',' && std::abs(lat) <= 85.05112878 &&
+        std::abs(lon) <= 180 && (input >> std::ws).eof()) {
+        return Point{lon + 180, northing(lat)};
+    }
+    return {};
+}
+
 namespace {
-void text(ScopedSurfaceDraw& draw, std::wstring_view value, float size, unsigned color, float x, float y) {
-    TextLayout label(draw.text_factory().get(), value, size, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    label.resize(600, size * 2);
-    draw.context()->DrawTextLayout({x, y}, label.layout().get(), draw.solid_brush(color));
+using ui::StyleTokens;
+void place(Element& element, float x, float y, float width, float height) {
+    element.set_preferred_size({std::max(0.f, width), std::max(0.f, height)});
+    element.set_offset({x, y});
 }
 
-class Heading final : public Element {
-public:
-    explicit Heading(const Map& map) : map_(map) { set_preferred_size({0, 68}); }
-    void paint(ScopedSurfaceDraw& d) override {
-        const auto t = ui::StyleTokens::from(host_window()->application().appearance());
-        text(d, L"Atlas", 27, t.foreground, 0, 0);
-        text(d, L"Find a city or country", 14, t.foreground, 0, 45);
-        const auto& v = map_.view;
-        const float x = bounds().width - 98, y = 6, scale = 96.f / 360;
-        auto* dc = d.context().get();
-        // Only the viewport outline moves when panning.
-        const auto generation = host_window()->application().graphics().generation();
-        if (!overview_ || generation != generation_ || dpi_ != host_window()->dpi() ||
-            land_ != t.border || water_ != t.hover) {
-            wil::com_ptr<ID2D1BitmapRenderTarget> target;
-            THROW_IF_FAILED(dc->CreateCompatibleRenderTarget(D2D1::SizeF(96, 48), target.put()));
-            auto* land = d.solid_brush(t.border);
-            auto* water = d.solid_brush(t.hover);
-            target->BeginDraw();
-            target->Clear(D2D1::ColorF(t.hover));
-            map_.world.draw(*target.get(), {}, scale, {96, 48}, land, water);
-            THROW_IF_FAILED(target->EndDraw());
-            THROW_IF_FAILED(target->GetBitmap(overview_.put()));
-            generation_ = generation;
-            dpi_ = host_window()->dpi();
-            land_ = t.border;
-            water_ = t.hover;
-        }
-        dc->DrawBitmap(overview_.get(), {x, y, x + 96, y + 48});
-        const auto a = v.at({}), b = v.at({v.size.width, v.size.height});
-        dc->DrawRectangle({x + std::max(0.f, a.x) * scale, y + std::max(0.f, a.y) * scale,
-                           x + std::min(360.f, b.x) * scale, y + std::min(180.f, b.y) * scale},
-                          d.solid_brush(t.accent), 2);
+StyleTokens palette(const Appearance& look) {
+    auto t = StyleTokens::from(look);
+    if (!look.highContrast) {
+        t.background = look.dark ? 0x25292E : 0xFFFFFF;
+        t.foreground = look.dark ? 0xF3F5F7 : 0x25333B;
+        t.accent = look.dark ? 0x79E2DA : 0x006B73;
+        t.accentForeground = look.dark ? 0x103432 : 0xFFFFFF;
+        t.hover = look.dark ? 0x373F46 : 0xE8F2F3;
+        t.border = look.dark ? 0x485058 : 0xDCE3E6;
     }
-private:
-    const Map& map_;
-    wil::com_ptr<ID2D1Bitmap> overview_;
-    std::uint64_t generation_{};
-    unsigned dpi_{}, land_{}, water_{};
-};
+    return t;
+}
 
-class Status final : public Element {
-public:
-    explicit Status(const Map& map) : map_(map) { set_preferred_size({0, 57}); }
-    void paint(ScopedSurfaceDraw& d) override {
-        const auto t = ui::StyleTokens::from(host_window()->application().appearance());
-        text(d, map_.summary(), 16, t.foreground, 0, 4);
-        text(d, std::format(L"{:.1f}×   ·   Click to add stops", map_.view.zoom), 13, t.foreground, 0, 32);
-    }
-private:
-    const Map& map_;
-};
-
-void button(ScopedSurfaceDraw& d, const ui::Control& c, ui::State s, const ui::StyleTokens& t) {
-    const auto b = c.bounds();
-    D2D1_ROUNDED_RECT box{{1, 1, b.width - 1, b.height - 1}, 6, 6};
-    const bool hover = s.hovered && !s.disabled;
-    const bool active = s.selected || s.pressed || (hover && t.hover == t.pressed);
-    d.context()->FillRoundedRectangle(box, d.solid_brush(active ? t.accent : hover ? t.pressed : t.hover));
-    if (t.hover == t.background) { d.context()->DrawRoundedRectangle(box, d.solid_brush(t.border)); }
-    if (s.focusVisible) { d.context()->DrawRoundedRectangle(box, d.solid_brush(t.focus), 2); }
-    const auto color = s.disabled ? t.disabled : active ? t.accentForeground : t.foreground;
-    TextLayout label(d.text_factory().get(), c.name(), 14, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    label.resize(b.width, b.height);
-    THROW_IF_FAILED(label.layout()->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER));
+void text(ScopedSurfaceDraw& d, std::wstring_view value, float size, unsigned color,
+          float x, float y, float width, float height, bool center = false, bool icon = false) {
+    if (width <= 0 || height <= 0 || value.empty()) { return; }
+    TextLayout label(d.text_factory().get(), value, size, icon ? DWRITE_FONT_WEIGHT_NORMAL : DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                     icon ? L"Segoe MDL2 Assets" : L"Segoe UI");
+    label.resize(width, height);
     THROW_IF_FAILED(label.layout()->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER));
-    d.context()->DrawTextLayout({0, 0}, label.layout().get(), d.solid_brush(color));
-}
+    THROW_IF_FAILED(label.layout()->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
+    if (center) { THROW_IF_FAILED(label.layout()->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)); }
+    auto* brush = d.solid_brush(color);
+    d.context()->PushAxisAlignedClip({x, y, x + width, y + height}, D2D1_ANTIALIAS_MODE_ALIASED);
+    d.context()->DrawTextLayout({x, y}, label.layout().get(), brush);
+    d.context()->PopAxisAlignedClip();
 }
 
-Atlas::Atlas(Application& app)
-    : ElementWindow(app, L"Composia Atlas", 1120, 664,
-          std::make_shared<Element>(ElementLayout{Kind::flex, layout::Axis::horizontal})),
-      map_(std::make_shared<Map>(app)), rail_(std::make_shared<ui::StyleScope>(std::nullopt,
-          ElementLayout{.kind=Kind::flex, .gap=6, .padding=layout::Insets::all(14)})),
-      search_(std::make_shared<TextBox>(TextBox::Options{.name=L"Find a city or country", .maxLength=96})),
-      results_(std::make_shared<ui::List>(L"Places", ui::Items{}, 34, 64)),
-      save_(std::make_shared<ui::Button>(L"Bookmark", [this] { bookmark(); })) {
-    elements().root().add(rail_);
-    elements().root().add(map_);
-    rail_->set_preferred_size({274, 0});
-    const auto heading = std::make_shared<Heading>(*map_);
-    const auto status = std::make_shared<Status>(*map_);
-    rail_->add(heading);
-    search_->set_preferred_size({0, 36});
-    rail_->add(search_);
-    results_->set_flex_grow(1);
-    results_->set_row_renderer([](ScopedSurfaceDraw& d, std::size_t, std::wstring_view name, Size size,
-                                  ui::State s, const ui::StyleTokens& t) {
-        const D2D1_RECT_F r{1, 1, size.width - 1, size.height - 1};
-        if (s.selected || s.hovered) { d.context()->FillRectangle(r, d.solid_brush(s.selected ? t.accent : t.hover)); }
-        text(d, name, 14, s.selected ? t.accentForeground : t.foreground, 7, 6);
-        if (s.focusVisible) { d.context()->DrawRectangle(r, d.solid_brush(t.focus), 2); }
-    });
-    rail_->add(results_);
-    auto row = [this](std::initializer_list<std::shared_ptr<ui::Control>> items) {
-        auto bar = std::make_shared<Element>(ElementLayout{Kind::flex, layout::Axis::horizontal, 4});
-        for (const auto& item : items) {
-            item->set_preferred_size({0, 34});
-            item->set_flex_grow(1);
-            item->set_renderer(button);
-            bar->add(item);
+// The transparent window surface carries only the controls. The map behind it
+// can pan without repainting the controls or moving their hit targets.
+void card(ScopedSurfaceDraw& d, layout::Rect b, float radius, const StyleTokens& t) {
+    D2D1_ROUNDED_RECT box{{4, 3, b.width - 4, b.height - 5}, radius, radius};
+    auto shadow = box;
+    shadow.rect.top += 2;
+    shadow.rect.bottom += 2;
+    auto* dc = d.context().get();
+    dc->DrawRoundedRectangle(shadow, d.solid_brush(0x102932, .09f), 6);
+    dc->DrawRoundedRectangle(shadow, d.solid_brush(0x102932, .15f), 3);
+    dc->FillRoundedRectangle(box, d.solid_brush(t.background));
+    dc->DrawRoundedRectangle(box, d.solid_brush(t.border));
+}
+
+class Surface final : public Element {
+public:
+    using Draw = std::function<void(ScopedSurfaceDraw&, layout::Rect, const StyleTokens&)>;
+    explicit Surface(float radius, Draw draw = {})
+        : Element({Kind::canvas}), radius_(radius), draw_(std::move(draw)) {}
+private:
+    void paint(ScopedSurfaceDraw& d) override {
+        const auto t = palette(host_window()->application().appearance());
+        if (radius_) { card(d, bounds(), radius_, t); }
+        else { d.context()->FillRectangle({0, 0, bounds().width, bounds().height}, d.solid_brush(t.background)); }
+        if (draw_) { draw_(d, bounds(), t); }
+    }
+    float radius_;
+    Draw draw_;
+};
+
+enum class Face { icon, rail, pill, primary, action, link };
+std::shared_ptr<ui::Button> button(const wchar_t* title, wchar_t glyph, Face face, std::function<void()> action) {
+    auto result = std::make_shared<ui::Button>(title, std::move(action));
+    result->set_cursor(Cursor::hand);
+    result->set_renderer([glyph, face](ScopedSurfaceDraw& d, const ui::Control& c, ui::State s, const StyleTokens& t) {
+        const auto b = c.bounds();
+        const float w = b.width, h = b.height;
+        const bool floating = face == Face::pill || face == Face::link;
+        if (floating) { card(d, b, face == Face::pill ? h / 2 - 4 : 6, t); }
+        const float pad = floating ? 5.f : 2.f;
+        const float r = face == Face::rail || face == Face::link ? 7.f : (h / 2 - pad);
+        const D2D1_ROUNDED_RECT box{{pad, pad, w - pad, h - pad}, r, r};
+        const bool hot = !s.disabled && (s.pressed || s.hovered);
+        const bool accent = !s.disabled && (s.pressed || (hot && t.hover == t.background) || face == Face::primary);
+        auto* dc = d.context().get();
+        if (accent || hot) { dc->FillRoundedRectangle(box, d.solid_brush(accent ? t.accent : t.hover)); }
+        if (s.focusVisible) { dc->DrawRoundedRectangle(box, d.solid_brush(t.focus), 2); }
+        const auto ink = s.disabled ? t.disabled : accent ? t.accentForeground : t.foreground;
+        if (face == Face::rail) {
+            text(d, {&glyph, 1}, 20, ink, 0, 5, w, 28, true, true);
+            text(d, c.name(), 12, ink, 0, 33, w, 20, true);
+        } else if (face == Face::pill) {
+            text(d, {&glyph, 1}, 15, ink, 13, 0, 20, h - 2, true, true);
+            text(d, c.name(), 14, ink, 38, 0, w - 45, h - 2);
+        } else if (face == Face::link || face == Face::action) {
+            text(d, c.name(), face == Face::link ? 11.f : 14.f, ink, 0, 0, w, h - 2, true);
+        } else {
+            text(d, {&glyph, 1}, 18, ink, 0, 0, w, h, true, true);
         }
-        rail_->add(bar);
+    });
+    if (face == Face::icon || face == Face::primary) { result->set_tooltip(title); }
+    return result;
+}
+
+void search_box(ScopedSurfaceDraw& d, TextBox& box, const StyleTokens& t) {
+    const auto b = box.bounds();
+    d.context()->FillRectangle({0, 0, b.width, b.height}, d.solid_brush(t.background));
+    if (!box.focused() && box.text().empty()) {
+        text(d, L"Search Atlas", 15, t.foreground, 6, 0, b.width - 8, b.height);
+    } else {
+        box.draw_text(d);
+        box.draw_caret(d);
+    }
+    if (box.focus_visible()) { d.context()->DrawLine({4, b.height - 1}, {b.width - 4, b.height - 1}, d.solid_brush(t.focus), 2); }
+}
+
+class Overview {
+public:
+    void paint(ScopedSurfaceDraw& d, Map& map, const ui::State& s, const StyleTokens& t, Application& app) {
+        const auto& look = app.appearance();
+        const auto generation = app.graphics().generation();
+        const unsigned landColor = look.highContrast ? t.foreground : 0x74AA8B;
+        const unsigned waterColor = look.highContrast ? t.background : 0x24526A;
+        if (!bitmap_ || generation_ != generation || landColor != land_ || waterColor != water_) {
+            wil::com_ptr<ID2D1BitmapRenderTarget> target;
+            THROW_IF_FAILED(d.context()->CreateCompatibleRenderTarget(D2D1::SizeF(72, 72), target.put()));
+            auto* land = d.solid_brush(landColor);
+            auto* water = d.solid_brush(waterColor);
+            target->BeginDraw();
+            target->Clear(D2D1::ColorF(waterColor));
+            map.world.draw(*target.get(), {}, .2f, {72, 72}, land, water);
+            THROW_IF_FAILED(target->EndDraw());
+            THROW_IF_FAILED(target->GetBitmap(bitmap_.put()));
+            generation_ = generation;
+            land_ = landColor;
+            water_ = waterColor;
+        }
+        auto* dc = d.context().get();
+        card(d, {0, 0, 84, 80}, 10, t);
+        dc->DrawBitmap(bitmap_.get(), {8, 7, 76, 50}, 1, D2D1_INTERPOLATION_MODE_LINEAR, D2D1::RectF(0, 12, 72, 57));
+        const auto ink = s.disabled ? t.disabled : t.foreground;
+        text(d, L"\uE81E", 13, ink, 8, 51, 18, 21, true, true);
+        text(d, s.disabled ? L"Offline" : L"Layers", 12, ink, 26, 51, 48, 21, true);
+        if (s.focusVisible || s.checked || s.pressed || (s.hovered && !s.disabled)) {
+            dc->DrawRoundedRectangle({{5, 4, 79, 74}, 9, 9}, d.solid_brush(s.checked ? t.accent : t.focus), s.pressed ? 4.f : 2.f);
+        }
+    }
+private:
+    wil::com_ptr<ID2D1Bitmap> bitmap_;
+    unsigned land_{}, water_{};
+    std::uint64_t generation_{};
+};
+}
+
+Atlas::Atlas(Application& app, bool online)
+    : ElementWindow(app, L"Composia Atlas", 1120, 664,
+          std::make_shared<ui::StyleScope>(std::nullopt, ElementLayout{Kind::canvas})),
+      map_(std::make_shared<Map>(app)), rail_(std::make_shared<Surface>(0)),
+      bar_(std::make_shared<Surface>(24)), zoom_(std::make_shared<Surface>(9)),
+      layers_(std::make_shared<ui::Toggle>(L"Street layer", online)),
+      search_(std::make_shared<TextBox>(TextBox::Options{.name=L"Search Atlas", .maxLength=96})),
+      results_(std::make_shared<ui::List>(L"Places", ui::Items{}, 36, 64)),
+      save_(button(L"Bookmark", 0, Face::action, [this] { bookmark(); })) {
+    map_->streets = online;
+    if (online) { map_->source = std::make_unique<Tiles>(hwnd()); }
+    composition_target().root().Children().InsertAtBottom(map_->layer);
+    auto& root = elements().root();
+    root.add(map_);
+    root.add(rail_);
+    root.add(bar_);
+    auto tool = [](Element& parent, std::shared_ptr<ui::Button> control, float x, float y, float w, float h) {
+        place(*control, x, y, w, h);
+        parent.add(control);
     };
-    auto labels = std::make_shared<ui::Toggle>(L"Names", true);
-    auto borders = std::make_shared<ui::Toggle>(L"Borders", true);
-    row({save_, labels, borders});
-    row({std::make_shared<ui::Button>(L"Zoom out", [this] { map_->zoom(0.5f); }),
-         std::make_shared<ui::Button>(L"World", [this] { map_->fit(); }),
-         std::make_shared<ui::Button>(L"Zoom in", [this] { map_->zoom(2); })});
-    rail_->add(status);
-    row({std::make_shared<ui::Button>(L"Add stop", [this] { map_->add_stop(map_->view.center); }),
-         std::make_shared<ui::Button>(L"Undo", [this] { map_->pop(); }),
-         std::make_shared<ui::Button>(L"Clear", [this] { map_->clear(); })});
-    map_->changed = [heading, status] { heading->invalidate(); status->invalidate(); };
-    connections_.push_back(labels->on_change([this](bool value) { map_->names = value; map_->refresh(); }));
-    connections_.push_back(borders->on_change([this](bool value) { map_->borders = value; map_->refresh(); }));
-    connections_.push_back(search_->on_text_changed([this] { filter(); }));
+    auto toggle = [this](Panel value) { display(panel_ == value ? Panel::closed : value); };
+    tool(*rail_, button(L"Browse places", L'\uE700', Face::icon, [toggle] { toggle(Panel::places); }), 12, 13, 44, 44);
+    tool(*rail_, button(L"Saved", L'\uE734', Face::rail, [toggle] { toggle(Panel::saved); }), 3, 79, 62, 62);
+    tool(*rail_, button(L"Recent", L'\uE81C', Face::rail, [toggle] { toggle(Panel::recent); }), 3, 149, 62, 62);
+    tool(*rail_, button(L"World", L'\uE774', Face::rail, [this] { display(Panel::closed); map_->fit(); }), 3, 219, 62, 62);
+
+    search_->set_tooltip(L"Find a place or paste latitude, longitude");
+    search_->set_painter([this](ScopedSurfaceDraw& d, TextBox& field) { search_box(d, field, palette(application().appearance())); });
+    bar_->add(search_);
+    bar_->add(button(L"Search places", L'\uE721', Face::icon, [this] { go(); }));
+    bar_->add(button(L"Open pin or directions in OpenStreetMap", L'\uE816', Face::primary, [this] { map_->directions(); }));
+    cities_ = button(L"Cities", L'\uE707', Face::pill, [toggle] { toggle(Panel::cities); });
+    countries_ = button(L"Countries", L'\uE774', Face::pill, [toggle] { toggle(Panel::countries); });
+    add_ = button(L"Add stop", L'\uE7C1', Face::pill, [this] { map_->add_stop(map_->view.center); });
+    root.add(cities_);
+    root.add(countries_);
+    root.add(add_);
+
+    sheet_ = std::make_shared<Surface>(16, [this](ScopedSurfaceDraw& d, layout::Rect b, const StyleTokens& t) {
+        const auto title = panel_ == Panel::saved ? L"Saved places" : panel_ == Panel::recent ? L"Recent places" :
+            panel_ == Panel::cities ? L"Cities" : panel_ == Panel::countries ? L"Countries" : L"Places";
+        text(d, title, 17, t.foreground, 20, 9, b.width - 75, 34);
+        if (matches_.empty()) {
+            const auto hint = panel_ == Panel::saved ? L"Bookmark a result to save it here." :
+                panel_ == Panel::recent ? L"Places you visit will appear here." : L"No local matches. Try web search.";
+            text(d, hint, 13, t.foreground, 12, 52, b.width - 24, 44, true);
+        }
+    });
+    results_->set_row_renderer([](ScopedSurfaceDraw& d, std::size_t, std::wstring_view name, Size size,
+                                  ui::State s, const StyleTokens& t) {
+        const D2D1_ROUNDED_RECT r{{1, 1, size.width - 3, size.height - 1}, 9, 9};
+        if (s.selected || s.hovered) { d.context()->FillRoundedRectangle(r, d.solid_brush(s.selected ? t.accent : t.hover)); }
+        const auto color = s.selected ? t.accentForeground : t.foreground;
+        text(d, L"\uE707", 15, color, 5, 0, 25, size.height, true, true);
+        text(d, name, 14, color, 34, 0, size.width - 46, size.height);
+        if (s.focusVisible) { d.context()->DrawRoundedRectangle(r, d.solid_brush(t.focus), 2); }
+    });
+    sheet_->add(results_);
+    sheet_->add(save_);
+    auto web = button(L"Web search \u2197", 0, Face::action, [this] {
+        const auto query = search_->text();
+        if (query.empty()) { return; }
+        const auto encoded = winrt::Windows::Foundation::Uri::EscapeComponent(query);
+        const auto url = std::wstring{L"https://www.openstreetmap.org/search?query="} + encoded.c_str();
+        ShellExecuteW(hwnd(), L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    });
+    web->set_enabled(false);
+    web->set_tooltip(L"Send this search to OpenStreetMap in your browser");
+    sheet_->add(web);
+    sheet_->add(button(L"Close results", L'\uE711', Face::icon, [this] { display(Panel::closed); }));
+
+    layers_->set_enabled(online);
+    layers_->set_cursor(Cursor::hand);
+    layers_->set_tooltip(online ? L"Switch between street and offline maps" : L"Atlas started offline");
+    layers_->set_renderer([this, overview = Overview{}](ScopedSurfaceDraw& d, const ui::Control&, ui::State s,
+                                                       const StyleTokens& t) mutable {
+        overview.paint(d, *map_, s, t, application());
+    });
+    root.add(layers_);
+    auto home = button(L"Center on selected place or fit the world", L'\uE81D', Face::icon, [this] {
+        if (auto i = results_->selected()) { map_->locate(map_->world.places[matches_[*i]]); }
+        else { map_->fit(); }
+    });
+    auto center = std::make_shared<Surface>(22);
+    tool(*center, home, 4, 3, 40, 40);
+    root.add(center);
+    homeCard_ = center;
+    tool(*zoom_, button(L"Zoom in", L'\uE710', Face::icon, [this] { map_->zoom(2); }), 4, 4, 40, 38);
+    tool(*zoom_, button(L"Zoom out", L'\uE738', Face::icon, [this] { map_->zoom(.5f); }), 4, 43, 40, 38);
+    root.add(zoom_);
+
+    status_ = std::make_shared<Surface>(10, [this](ScopedSurfaceDraw& d, layout::Rect b, const StyleTokens& t) {
+        text(d, map_->summary(), 12, t.foreground, 12, 0, b.width - 24 - (map_->has_stops() ? 72 : 0), b.height - 2, true);
+    });
+    undo_ = button(L"Undo last stop", L'\uE7A7', Face::icon, [this] { map_->pop(); });
+    clear_ = button(L"Clear trip", L'\uE74D', Face::icon, [this] { map_->clear(); });
+    place(*undo_, 181, 4, 34, 30);
+    place(*clear_, 215, 4, 34, 30);
+    root.add(status_);
+    scaleBar_ = std::make_shared<Surface>(6, [this](ScopedSurfaceDraw& d, layout::Rect, const StyleTokens& t) {
+        // A horizontal DIP at the center latitude. Pick the longest 1, 2 or 5 step that fits.
+        const auto& view = map_->view;
+        const double meters = distance(view.center, {view.center.x + 1 / view.scale(), view.center.y}) * 1000;
+        const double limit = meters * 69, base = std::pow(10., std::floor(std::log10(limit)));
+        const double step = base * (limit >= 5 * base ? 5 : limit >= 2 * base ? 2 : 1);
+        const auto label = step < 1000 ? std::format(L"{:.0f} m", step) : std::format(L"{:.0f} km", step / 1000);
+        text(d, label, 11, t.foreground, 5, 0, 61, 31, true);
+        const float end = 67 + static_cast<float>(step / meters);
+        auto* ink = d.solid_brush(t.foreground);
+        d.context()->DrawLine({67, 18}, {end, 18}, ink, 1.5f);
+        for (const auto x : {67.f, end}) { d.context()->DrawLine({x, 12}, {x, 19}, ink, 1.5f); }
+    });
+    root.add(scaleBar_);
+    credit_ = button(L"\u00A9 OpenStreetMap contributors", 0, Face::link, [this] {
+        ShellExecuteW(hwnd(), L"open", L"https://www.openstreetmap.org/copyright", nullptr, nullptr, SW_SHOWNORMAL);
+    });
+    root.add(credit_);
+
+    map_->changed = [this] {
+        status_->invalidate();
+        scaleBar_->invalidate();
+        const bool active = map_->has_stops();
+        if (active == (undo_->parent() != nullptr)) { return; }
+        if (active) {
+            status_->add(undo_);
+            status_->add(clear_);
+        } else {
+            if (undo_->focused() || clear_->focused()) { focus_element(*map_); }
+            status_->remove(*undo_);
+            status_->remove(*clear_);
+        }
+    };
+    map_->dismiss = [this] {
+        if (panel_ == Panel::closed) { return false; }
+        display(Panel::closed);
+        return true;
+    };
+    connections_.push_back(layers_->on_change([this](bool value) {
+        map_->streets = value;
+        if (!value && map_->view.zoom > 128) { map_->zoom(static_cast<float>(128 / map_->view.zoom)); }
+        map_->refresh();
+    }));
+    connections_.push_back(search_->on_text_changed([this, web] {
+        web->set_enabled(!search_->text().empty());
+        if (lastQuery_ != search_->text()) { display(Panel::places); }
+    }));
     connections_.push_back(results_->on_selection([this](auto i) {
         save_->set_enabled(i.has_value());
-        if (i) { map_->locate(map_->world.places[matches_[*i]]); }
+        if (!i) { return; }
+        const auto id = matches_[*i];
+        const auto& place = map_->world.places[id];
+        if (place.rank != 11) {
+            std::erase(recent_, id);
+            recent_.insert(recent_.begin(), id);
+            if (recent_.size() > 12) { recent_.pop_back(); }
+        }
+        map_->locate(place);
+    }));
+    connections_.push_back(results_->on_activate([this](std::size_t i) {
+        map_->locate(map_->world.places[matches_[i]]);
+        display(Panel::closed);
     }));
     connections_.push_back(on_key_preview([this](const KeyEvent& e) {
-        if (e.alt) { return false; }
-        if (e.control && e.key == 'F') { focus_element(*search_); search_->select(0, -1); return true; }
-        if (!e.control && search_->focused() && (e.key == VK_RETURN || e.key == VK_DOWN) && !search_->composing()) {
-            filter();
-            if (!matches_.empty()) { results_->select(0); focus_element(*results_); }
+        if (!e.down || e.alt || search_->composing()) { return false; }
+        if (e.control && e.key == 'F') {
+            display(Panel::places);
+            focus_element(*search_);
+            search_->select(0, -1);
+            return true;
+        }
+        if (e.key == VK_ESCAPE && panel_ != Panel::closed) { display(Panel::closed); return true; }
+        if (!e.control && !e.shift && search_->focused() && (e.key == VK_RETURN || e.key == VK_DOWN)) {
+            go();
             return true;
         }
         return false;
     }));
+    on_resize();
     on_appearance_changed();
+}
+
+void Atlas::on_resize() {
+    const auto b = client_bounds();
+    const auto w = b.width, h = b.height;
+    const auto width = std::clamp(w - 422.f, 250.f, 378.f);
+    place(*map_, 68, 0, w - 68, h);
+    place(*rail_, 0, 0, 68, h);
+    place(*bar_, 80, 11, width, 56);
+    place(*search_, 18, 10, width - 116, 34);
+    place(*bar_->children()[1], width - 94, 8, 38, 38);
+    place(*bar_->children()[2], width - 52, 8, 38, 38);
+    place(*cities_, 93 + width, 17, 90, 43);
+    place(*countries_, 185 + width, 17, 115, 43);
+    place(*add_, 302 + width, 17, 109, 43);
+    arrange_results();
+    place(*layers_, 80, h - 92, 84, 80);
+    place(*status_, 171, h - 49, 257, 39);
+    place(*homeCard_, w - 59, h - 178, 48, 48);
+    place(*zoom_, w - 59, h - 128, 48, 86);
+    place(*scaleBar_, w - 347, h - 36, w < 780 ? 0.f : 145.f, 33);
+    place(*credit_, w - 202, h - 36, 196, 33);
+    ElementWindow::on_resize();
+}
+
+void Atlas::arrange_results() {
+    const auto b = client_bounds();
+    const auto width = std::clamp(b.width - 422.f, 250.f, 378.f);
+    const auto height = std::clamp(103.f + 36.f * std::min<std::size_t>(matches_.size(), 9),
+                                   165.f, std::clamp(b.height - 175.f, 165.f, 427.f));
+    place(*sheet_, 80, 72, width, height);
+    place(*results_, 13, 47, width - 26, height - 101);
+    place(*save_, 15, height - 49, (width - 30) / 2, 38);
+    place(*sheet_->children()[2], width / 2, height - 49, (width - 30) / 2, 38);
+    place(*sheet_->children()[3], width - 49, 8, 33, 33);
+}
+
+void Atlas::display(Panel value) {
+    if (value == Panel::closed) {
+        if (sheet_->parent()) {
+            focus_element(*map_);
+            elements().root().remove(*sheet_);
+        }
+        panel_ = value;
+        return;
+    }
+    if (!sheet_->parent()) { elements().root().add(sheet_); }
+    if (panel_ != value) { lastQuery_.reset(); }
+    panel_ = value;
     filter();
+}
+
+void Atlas::go() {
+    display(Panel::places);
+    if (matches_.empty()) { return; }
+    if (results_->selected() == 0) { map_->locate(map_->world.places[matches_.front()]); }
+    results_->go_to(0);
+    focus_element(*results_);
 }
 
 void Atlas::filter(std::optional<std::size_t> keep) {
     const auto query = search_->text();
+    // Enter may already have handled this edit before the posted text change.
+    if (!keep && lastQuery_ == query) { return; }
+    lastQuery_ = query;
     auto& places = map_->world.places;
     matches_.clear();
+    sheet_->invalidate();
+    if (const auto pin = coordinates(query); panel_ == Panel::places && pin) {
+        const auto name = std::format(L"{:.6f}, {:.6f}", latitude(pin->y), pin->x - 180);
+        const auto found = std::ranges::find(places, name, &Place::name);
+        if (found != places.end()) {
+            matches_.push_back(static_cast<std::size_t>(found - places.begin()));
+        } else {
+            // Reuse an unsaved coordinate while the query is being edited.
+            const auto slot = std::ranges::find_if(places, [](const Place& p) { return p.rank == 11 && !p.saved; });
+            matches_.push_back(static_cast<std::size_t>(slot - places.begin()));
+            const Place result{*pin, 11, name, L"Pin"};
+            if (slot == places.end()) { places.push_back(result); }
+            else { *slot = result; }
+        }
+    }
     for (std::size_t i = 0; i < places.size(); ++i) {
         const auto& name = places[i].name;
+        if (panel_ == Panel::recent) { matches_ = recent_; break; }
+        if (panel_ == Panel::saved) { if (places[i].saved) { matches_.push_back(i); } continue; }
+        if (panel_ == Panel::cities || panel_ == Panel::countries) {
+            if (places[i].rank != 11 && places[i].country.empty() == (panel_ == Panel::countries)) { matches_.push_back(i); }
+            continue;
+        }
+        if (places[i].rank == 11 && (!places[i].saved || (!matches_.empty() && matches_.front() == i))) { continue; }
         if (query.empty() || FindNLSStringEx(LOCALE_NAME_USER_DEFAULT, FIND_FROMSTART | NORM_IGNORECASE |
             NORM_IGNORENONSPACE, name.c_str(), -1, query.c_str(), -1, nullptr, nullptr, nullptr, 0) >= 0) {
             matches_.push_back(i);
         }
     }
-    std::stable_partition(matches_.begin(), matches_.end(), [&](auto i) { return places[i].saved; });
+    if (panel_ != Panel::recent) {
+        std::stable_partition(matches_.begin(), matches_.end(), [&](auto i) { return places[i].saved; });
+    }
+    arrange_results();
     ui::Items items{matches_.size(), [this](std::size_t i) {
         const auto& place = map_->world.places[matches_[i]];
         return (place.saved ? L"★ " : L"") + place.label();
@@ -176,6 +464,10 @@ void Atlas::filter(std::optional<std::size_t> keep) {
             results_->reveal(row);
             return;
         }
+    }
+    if (save_->focused()) {
+        if (matches_.empty()) { focus_element(*search_); }
+        else { focus_element(*results_); }
     }
     results_->set_items(std::move(items));
     save_->set_enabled(false);
@@ -198,14 +490,15 @@ void Atlas::on_paint() {
 
 void Atlas::on_appearance_changed() {
     const auto& look = application().appearance();
-    const auto t = ui::StyleTokens::from(look);
+    const auto t = palette(look);
     set_dark_title_bar(look.dark);
-    rail_->set_tokens(t);
-    elements().set_background(t.background);
+    set_dark_tooltips(look.dark);
+    static_cast<ui::StyleScope&>(elements().root()).set_tokens(t);
+    elements().set_background(std::nullopt);
     auto style = search_->options();
     const auto rgb = [](unsigned color) { return RGB(GetBValue(color), GetGValue(color), GetRValue(color)); };
     style.foreground = rgb(t.foreground);
-    style.background = rgb(t.hover);
+    style.background = rgb(t.background);
     style.selectionColor = rgb(t.accent);
     style.selectedTextColor = rgb(t.accentForeground);
     search_->set_style(style);
@@ -213,8 +506,13 @@ void Atlas::on_appearance_changed() {
 }
 
 std::optional<LRESULT> Atlas::on_message(UINT message, WPARAM w, LPARAM l) {
+    if (message == WM_LBUTTONDOWN && elements().hit_test(pointer_position(l)) == search_.get()) {
+        display(Panel::places);
+    }
+    if (message == Tiles::ready) { map_->arrived(); return 0; }
+    if (message == WM_DESTROY && map_ && map_->source) { map_->source->stop(); }
     if (message == WM_GETMINMAXINFO && hwnd()) {
-        reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = {MulDiv(640, dpi(), 96), MulDiv(480, dpi(), 96)};
+        reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = {MulDiv(720, dpi(), 96), MulDiv(480, dpi(), 96)};
         return 0;
     }
     return ElementWindow::on_message(message, w, l);

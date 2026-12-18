@@ -57,9 +57,10 @@ if(COMPOSIA_BUILD_EXAMPLES)
     if(COMPOSIA_BUILD_CONTROLS)
         composia_test_target(composia-atlas-tests AtlasTests.cpp Composia::Controls)
         target_sources(composia-atlas-tests PRIVATE ../examples/atlas/Atlas.cpp ../examples/atlas/Map.cpp
-            ../examples/atlas/World.cpp ../examples/atlas/Earth.rc)
+            ../examples/atlas/World.cpp ../examples/atlas/Tiles.cpp ../examples/atlas/Earth.rc)
+        target_link_libraries(composia-atlas-tests PRIVATE shell32 wininet windowscodecs)
         target_include_directories(composia-atlas-tests PRIVATE ../examples/atlas)
-        composia_add_scenarios(composia-atlas-tests atlas WARP SCENARIOS navigation)
+        composia_add_scenarios(composia-atlas-tests atlas WARP SCENARIOS navigation tiles)
 
         composia_test_target(composia-lens-tests LensTests.cpp Composia::Controls)
         target_sources(composia-lens-tests PRIVATE ../examples/lens/Color.cpp ../examples/lens/LensModel.cpp

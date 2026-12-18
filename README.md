@@ -43,7 +43,7 @@ Build the Release preset and run the programs under `out\build\release\examples`
 | [Clock](examples/clock/README.md) | Float a timer above other windows or record laps | UI |
 | [Editor](examples/editor/README.md) | Edit a UTF-8 file, find and replace text, zoom and undo | UI |
 | [Lens](examples/lens/README.md) | Magnify a window, sample pixels and compare two frames | UI and Controls |
-| [Atlas](examples/atlas/README.md) | Explore a real offline map and measure a trip | UI and Controls |
+| [Atlas](examples/atlas/README.md) | Browse OpenStreetMap, bookmark places and measure a trip | UI and Controls |
 
 The [drawing comparison](benchmarks/README.md) measures startup, memory,
 executable size and render timings for Composia, Direct2D and GDI.

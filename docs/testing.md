@@ -84,7 +84,8 @@ Tests are named `<area>-<scenario>`; a `-warp` suffix runs the same scenario on 
 | `controls-behaviour`, `controls-popup`, `controls-virtualization` | Command availability, pointer capture, keyboard selection, popup lifetime, and bounded realization and label reads when jumping across a million rows |
 | `clock-timing` | Countdown limits, lap navigation, DPI layout and the floating clock |
 | `editor-document` | UTF-8 file round trips, native menus, search and replacement, zoom and undo |
-| `atlas-navigation` | Cursor zoom, distance, keyboard navigation and graphics recovery on a zoomed map |
+| `atlas-navigation` | Mercator bounds, floating controls, zoom at the pointer, search, bookmarks, stops and graphics recovery |
+| `atlas-tiles` | An in-memory PNG source exercises worker handoff, viewport replacement, decoding, repaint and closing the window. Neither Atlas scenario contacts a tile service. |
 | `lens-inspect`, `lens-capture` | Color conversion, shader output, pixel sampling and live capture of the test window |
 | `controls-interaction` | The playback fixture's rendered pixels before and after popup dismissal, native capture cancellation, and a UI Automation client expanding the dropdown, selecting a row and toggling mute |
 | `text-box-editing`, `text-box-rendering` | Unicode typing and undo, double-click selection, wrap and scroll geometry, partial pixel updates, a custom painter, device recovery and reattachment |
