@@ -391,21 +391,24 @@ LRESULT CALLBACK Window::window_proc(HWND handle, UINT message, WPARAM wparam, L
 void Window::update_hover(bool inside) {
     if (hovered_ == inside) { return; }
     hovered_ = inside;
+    const auto alive = alive_.get();
     on_hover(inside);
-    hoverChanged_.emit(inside);
+    if (*alive && hwnd_) { hoverChanged_.emit(inside); }
 }
 
 void Window::notify_capture_lost() {
+    const auto alive = alive_.get();
     on_capture_lost();
-    captureLost_.emit();
+    if (*alive && hwnd_) { captureLost_.emit(); }
 }
 
 void Window::refresh_enabled() {
     const bool now = enabled();
     if (now == reportedEnabled_) { return; }
     reportedEnabled_ = now;
+    const auto alive = alive_;   // A child may be notified outside its own dispatch.
     on_enabled(now);
-    enabledChanged_.emit(now);
+    if (*alive && hwnd_) { enabledChanged_.emit(now); }
 }
 
 // WM_ENABLE reaches only the window whose own state changed, but enabled() also depends on the
@@ -462,7 +465,9 @@ void Window::track(UINT message, WPARAM wparam, LPARAM lparam) {
     input.message = message;
     input.wParam = wparam;
     input.lParam = lparam;
+    const auto* alive = alive_.get();   // window_proc holds this flag throughout dispatch.
     application_.note_focus_cue(input);
+    if (!*alive || hwnd_.get() != input.hwnd) { return; }
     switch (message) {
     case WM_MOUSEMOVE:
     case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
@@ -486,12 +491,9 @@ void Window::track(UINT message, WPARAM wparam, LPARAM lparam) {
         if (!frame_ || !frame_->overMaximize) { update_hover(false); }
         break;
     case WM_SETFOCUS:
-        on_focus(true);
-        focusChanged_.emit(true);
-        break;
     case WM_KILLFOCUS:
-        on_focus(false);
-        focusChanged_.emit(false);
+        on_focus(message == WM_SETFOCUS);
+        if (*alive && hwnd_) { focusChanged_.emit(message == WM_SETFOCUS); }
         break;
     case WM_ACTIVATE:
         // Minimizing clears the focus before deactivating, so the message loop also records it.
@@ -507,7 +509,7 @@ void Window::track(UINT message, WPARAM wparam, LPARAM lparam) {
         if (captured_) {
             captured_ = false;  // The WM_CAPTURECHANGED that ReleaseCapture sends is not a second loss.
             ReleaseCapture();
-            notify_capture_lost();
+            if (*alive && hwnd_) { notify_capture_lost(); }
         }
         break;
     case WM_ENABLE:
@@ -541,10 +543,10 @@ void Window::track(UINT message, WPARAM wparam, LPARAM lparam) {
             captured_ = false;
             ReleaseCapture();
         }
-        const bool served = automationProvider_ != nullptr;
-        const auto releaseProvider = wil::scope_exit([&] {
-            if (served) { (void)UiaReturnRawElementProvider(hwnd_.get(), 0, 0, nullptr); }
-            set_automation_provider(nullptr);
+        if (!*alive) { return; }
+        const auto releaseProvider = wil::scope_exit([this, alive, handle = input.hwnd, served = automationProvider_ != nullptr] {
+            if (*alive && served) { (void)UiaReturnRawElementProvider(handle, 0, 0, nullptr); }
+            if (*alive) { set_automation_provider(nullptr); }
         });
         notify_destroy();
         break;
@@ -553,15 +555,27 @@ void Window::track(UINT message, WPARAM wparam, LPARAM lparam) {
 }
 
 LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam) {
-    if (frame_ && hwnd_) { translate_caption_input(handle, message, wparam, lparam); }
+    // During CreateWindowEx the handle is not attached yet. Once attached, losing it
+    // in a callback ends dispatch even when the C++ window is still alive.
+    const auto* alive = alive_.get();
+    const auto closed = [this, alive, initial = hwnd_.get()] {
+        return !*alive || hwnd_.get() != initial;
+    };
+    if (frame_ && hwnd_) {
+        translate_caption_input(handle, message, wparam, lparam);
+        if (closed()) { return 0; }
+    }
     track(message, wparam, lparam);
+    if (closed()) { return 0; }
     if (auto result = on_message(message, wparam, lparam)) {
         return *result;
     }
+    if (closed()) { return 0; }
     // Hosted controls handle their own notifications, color requests, and owner drawing.
     if (const auto source = notification_source(message, lparam)) {
         if (const auto handler = notification_handler(handle, source)) {
             if (const auto result = handler->notification(message, wparam, lparam)) { return *result; }
+            if (closed()) { return 0; }
         }
     }
     switch (message) {
@@ -592,6 +606,7 @@ LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam
         if (hwnd_ && wparam != SIZE_MINIMIZED) {
             if (frame_ && !frame_->shape.empty() && frame_->shapeMaximized != (IsZoomed(handle) != FALSE)) {
                 apply_shape();
+                if (closed()) { return 0; }
             }
             on_resize();
         }
@@ -600,16 +615,16 @@ LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam
         const auto rect = reinterpret_cast<RECT*>(lparam);
         THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(handle, nullptr, rect->left, rect->top,
             rect->right - rect->left, rect->bottom - rect->top, SWP_NOZORDER | SWP_NOACTIVATE));
-        if (!hwnd_) { return 0; }   // A resize handler may have closed the window.
+        if (closed()) { return 0; }   // A resize handler may have closed the window.
         if (frame_ && !frame_->shape.empty()) { apply_shape(); }
-        on_resize();
+        if (!closed()) { on_resize(); }
         return 0;
     }
     case WM_DPICHANGED_AFTERPARENT:
         on_resize();
         return 0;
     case WM_ACTIVATE:
-        if (topLevel_ && LOWORD(wparam) != WA_INACTIVE && !HIWORD(wparam) && restore_focus()) { return 0; }
+        if (topLevel_ && LOWORD(wparam) != WA_INACTIVE && !HIWORD(wparam) && (restore_focus() || closed())) { return 0; }
         return DefWindowProcW(handle, message, wparam, lparam);
     case WM_NEXTDLGCTL: {
         // Multiline edit controls hand Tab to their parent this way; only dialogs answer it by default.
@@ -624,7 +639,7 @@ LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam
     case WM_PAINT: {
         paintPending_ = false;
         painting_ = true;
-        const auto finished = wil::scope_exit([&] { painting_ = false; });
+        const auto finished = wil::scope_exit([&] { if (*alive) { painting_ = false; } });
         // An unredirected HWND can have an empty GDI paint clip even when a region of its
         // composition surface was invalidated. BeginPaint validates that region.
         RECT requested{};
@@ -632,9 +647,10 @@ LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam
         PAINTSTRUCT paint{};
         BeginPaint(handle, &paint);
         const auto endPaint = wil::scope_exit([&] {
-            paintRect_.reset();
-            EndPaint(handle, &paint);
+            if (*alive) { paintRect_.reset(); }
+            if (!closed()) { EndPaint(handle, &paint); }
         });
+        if (closed()) { return 0; }
         if (haveRegion) { paintRect_ = requested; }
         else if (!IsRectEmpty(&paint.rcPaint)) { paintRect_ = paint.rcPaint; }
         on_paint();

@@ -3,6 +3,7 @@
 #include <composia/NativeControl.hpp>
 #include "support/TestSupport.hpp"
 #include <functional>
+#include <memory>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -23,11 +24,13 @@ public:
     std::function<void()> timer;
     std::function<void()> paint;
     std::function<void()> recreated;
+    bool dispatchedAfterClose{};
 
 private:
     void on_graphics_recreated() override { if (recreated) { recreated(); } }
     void on_paint() override { if (paint) { paint(); } }
     std::optional<LRESULT> on_message(UINT message, WPARAM, LPARAM) override {
+        if (!hwnd()) { dispatchedAfterClose = true; }
         if (message == actionMessage && action) { action(); return 0; }
         if (message == WM_TIMER && timer) { timer(); return 0; }
         return std::nullopt;
@@ -36,6 +39,41 @@ private:
 
 int closed_window(const testing::Options&) {
     Application app{true};
+    // Each signal can close the HWND before the message reaches the application.
+    for (const auto message : {WM_LBUTTONDOWN, WM_SETFOCUS, WM_ENABLE, WM_CANCELMODE}) {
+        TestWindow window{app};
+        const auto close = [&] { THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd())); };
+        auto hover = window.on_hover_changed([&](bool inside) { if (inside && message == WM_LBUTTONDOWN) { close(); } });
+        auto focus = window.on_focus_changed([&](bool focused) { if (focused && message == WM_SETFOCUS) { close(); } });
+        auto enabled = window.on_enabled_changed([&](bool value) { if (!value && message == WM_ENABLE) { close(); } });
+        auto capture = window.on_pointer_capture_lost(close);
+        if (message == WM_CANCELMODE) { window.capture_pointer(); }
+        if (message == WM_ENABLE) { window.set_enabled(false); }
+        else { SendMessageW(window.hwnd(), message, 0, MAKELPARAM(5, 5)); }
+        window.rethrow_callback_error();
+        require(!window.hwnd() && !window.dispatchedAfterClose, "A closed window received the interrupted message");
+    }
+    {
+        TestWindow window{app};
+        window.show(SW_SHOWNOACTIVATE);
+        window.paint = [&] {
+            require(window.paint_rect().has_value(), "The paint did not start with an update rectangle");
+            THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd()));
+        };
+        window.invalidate();
+        SendMessageW(window.hwnd(), WM_PAINT, 0, 0);
+        window.rethrow_callback_error();
+        require(!window.hwnd() && !window.paint_rect(), "A window closed during paint retained its paint rectangle");
+        TestWindow other{app};
+        app.update(other, [] {});  // A surviving wrapper must not keep the application in a paint.
+    }
+    {
+        auto window = std::make_unique<TestWindow>(app);
+        const auto handle = window->hwnd();
+        auto destroy = window->on_destroy([&] { window.reset(); });
+        DestroyWindow(handle);
+        require(!window && !IsWindow(handle), "Destroy notification did not release the window");
+    }
     {
         TestWindow window{app};
         THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd()));
