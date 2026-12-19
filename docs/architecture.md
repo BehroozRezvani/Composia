@@ -15,15 +15,14 @@ Use `Application::post` to hand work back from a worker.
 | Buttons, toggles, sliders and scrolling | `Control.hpp` | `Composia::Controls` |
 | Lists, dropdowns and menus | `List.hpp`, `Picker.hpp` | `Composia::Controls` |
 
-`Controls.hpp` includes the whole optional controls API. The UI library builds
-without that target. Each public header compiles on its own. The build checks
-that value types, element declarations, commands and basic controls stay free of
-`windows.h`. The [layers test](../tests/CheckLayers.cmake) checks literal includes
-in the library sources and the dependency direction between these headers.
-On the Ninja presets it also checks the compiler's recorded dependencies for
-the UI sources and standalone UI headers against the controls directory. After a full build, run `ctest -R "^layers$" -V`
-from the build directory to see each standalone header's dependency count.
-Compare counts on the same toolchain, since they include system headers.
+`Controls.hpp` includes the optional controls API. UI builds independently.
+Each public header compiles on its own. Value types, element declarations,
+commands and basic controls stay free of `windows.h`.
+
+The [layers test](../tests/CheckLayers.cmake) checks include direction. On Ninja
+it also checks transitive UI dependencies for controls headers. After a full
+Release build, run `ctest --preset release -R '^layers$' -V` for per-header
+dependency counts. Compare on the same toolchain since counts include system headers.
 
 ## From input to pixels
 
@@ -34,7 +33,8 @@ Compare counts on the same toolchain, since they include system headers.
    detach a node. Dispatch skips nodes that have left the tree.
 3. Hover enters parent first and leaves child first. A nested transition can
    supersede the route. Keep the tree and window alive for the entire dispatch.
-   Use `Application::retire` or post window destruction when appropriate.
+   Use `Application::retire` to release a window handling a message. A posted
+   callback can run before dispatch returns if a handler opens a modal loop.
 4. Invalidation schedules one update until the host drains the dirty bounds.
    Several rectangles merge into a bounding rectangle. A repaint rebuilds every
    layer intersecting that area. A new graphics generation requires a full image.

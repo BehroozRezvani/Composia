@@ -1,12 +1,8 @@
 # Releases and compatibility
 
-Use the latest patch of the minor line your application has tested. An annotated
-`vMAJOR.MINOR.PATCH` tag identifies the source, submodule pin, public headers,
-and build recipes. Published version tags and release assets are immutable.
-Corrections get a new patch version.
-
-The initial 0.3.0 release was reissued once to correct the editor menu bar.
-The changelog identifies the original build and the updated vcpkg port revision.
+An annotated `vMAJOR.MINOR.PATCH` tag pins the source, vcpkg revision and build
+recipes. Published tags and release assets are immutable. Corrections ship as
+new patches. See the [changelog](../CHANGELOG.md) for the 0.3.0 reissue.
 
 | Change | Compatibility commitment |
 | --- | --- |
@@ -14,22 +10,21 @@ The changelog identifies the original build and the updated vcpkg port revision.
 | 0.x minor | May add or change public APIs. Source-breaking changes and upgrade steps go in the changelog. |
 | 1.0 and later | Breaking documented API changes require a new major version. Backward-compatible features can ship in a minor release. |
 
-The CMake package uses `SameMinorVersion`. Use
-`find_package(Composia 0.3 CONFIG REQUIRED)` for the line, or
-`find_package(Composia 0.3.0 EXACT CONFIG REQUIRED)` to pin a patch.
+The policy covers public headers and exported targets. Rebuild consumers when
+upgrading the static library. Private headers, examples and test helpers can
+change between releases. Binary compatibility across toolsets, runtimes or
+configurations is outside this policy.
 
-This development checkout builds **0.4.0-dev**. Use
-`find_package(Composia 0.4 CONFIG REQUIRED)` for that line. A development
-install cannot satisfy an exact request for 0.3.0 or 0.4.0. CMake's
-`Composia_VERSION` and the header's `COMPOSIA_VERSION_STRING` include the
-suffix. The numeric `COMPOSIA_VERSION` omits it. Pin a commit to reproduce
-a development build. The vcpkg overlay still installs the published 0.3.0
-library and its consumer test requests that exact version.
+CMake uses `SameMinorVersion`. Match the version in `find_package` to your SDK.
 
-Public headers and exported targets are covered. Private headers, examples and
-test helpers can evolve between releases. Rebuild consumers when upgrading
-the static library. Binary compatibility across toolsets, runtime choices or
-configurations is outside the compatibility commitment.
+| Source | Request |
+| --- | --- |
+| Published vcpkg overlay | `0.3` for the minor line or `0.3.0 EXACT` for the published patch |
+| Development checkout | `0.4` and pin the source commit for reproducible builds |
+
+Development builds report `0.4.0-dev` in `Composia_VERSION` and
+`COMPOSIA_VERSION_STRING`. The numeric `COMPOSIA_VERSION` omits the suffix.
+A development install cannot satisfy `0.4.0 EXACT`.
 
 ## Moving a 0.3 application to 0.4
 
@@ -54,9 +49,10 @@ after a theme change. In 0.4 pass `std::nullopt` to resume inheritance,
 or `StyleTokens{}` for the default palette. A bare `{}` now selects
 inheritance. Use `own_tokens()` to inspect an explicit override.
 
-The installed package test builds each public header independently and
-runs separate UI and controls applications. The overlay test runs the
-same applications against the tagged SDK in Debug and Release.
+Store scroll offsets and limits as `double`. This applies to `Element` and
+`ScrollView::ScrollPosition`. Match the types in calls such as
+`std::clamp(offset, 0.0, limit)`. Whole-list overlays and `row_bounds()` still
+use single-precision coordinates.
 
 ## Installing release assets
 

@@ -1,16 +1,14 @@
 # Composia guide
 
-This guide explains how Composia's parts work together and what each one expects. The
-public headers in `include/composia` document every function; the examples in
-`examples/` show the pieces in use.
-
-For splitters and moving child panes, follow the [shared-pane update contract](resizing.md).
-It covers composition window creation, coordinated painting, and buffered native text fields.
+See the [UI headers](../include/composia) and [control headers](../controls/include/composia)
+for API contracts, the [examples](../examples) for complete applications and the
+[shared-pane guide](resizing.md) for coordinated resizing and native text fields.
 
 - [The application and its thread](#the-application-and-its-thread)
 - [Windows](#windows)
 - [Drawing](#drawing)
 - [Content inside one window](#content-inside-one-window)
+- [Lookless controls](#lookless-controls)
 - [Accessibility](#accessibility)
 - [Text input and native controls](#text-input-and-native-controls)
 - [System appearance](#system-appearance)
@@ -38,14 +36,12 @@ that are tab stops, as in a dialog. It also watches for graphics device removal 
 idle (see [Graphics device loss](#graphics-device-loss)), and rethrows the first
 exception that escaped a window's message handler or a posted callback.
 
-The message loop commits Composition changes after dispatch. If a callback
-repeatedly creates, paints and destroys a window before its first commit, pending
-work can accumulate. In a WARP run, handle counts rose and stayed high while idle.
-They fell after several commits with a live Composition target. Private memory
-stayed higher. Reuse a window when possible. For a window that needs a frame
-before the callback returns, `app.update(window, layout)` runs the layout callback,
-paints pending changes and commits at the end of the outermost update. Keep the
-window alive through that update. A commit does not guarantee screen presentation.
+The message loop commits Composition changes after dispatch. Reuse transient windows
+when possible. Creating and destroying many before their first commit can accumulate
+[pending work](../benchmarks/README.md#window-lifetime-and-input). To submit changes
+before returning from a callback, use `app.update(window, layout)`. The outermost
+update paints pending changes and commits them. Keep the window alive throughout.
+The display may present the frame later.
 
 To shut down, destroy the window objects and any Composition objects you hold, then call
 `app.close()`. It drops posted callbacks that have not run, drains the dispatcher queue
@@ -61,12 +57,11 @@ surfaces use physical pixels, and each window's visual tree applies the DPI scal
 
 ## Windows
 
-`Application::retire` destroys a window now, or, while the window is handling a message, as
-soon as that handling is over, so a handler, or a callback a modal loop runs inside one, can
-let go of the window it belongs to. `Window::dispatching` says whether that handling is going on.
-The retired window lives through nested messages and paint cleanup. Calling `app.close()`
-while it is still dispatching throws `std::logic_error`. Close the application after
-`run()` returns and all window objects have gone.
+To release a window from a message handler, call `app.retire(std::move(window))`
+with its owning `unique_ptr`. If `Window::dispatching()` is true, destruction waits
+for nested messages and paint cleanup to finish. Otherwise it happens immediately.
+Hide the window first if necessary. Calling `app.close()` during that dispatch
+throws `std::logic_error`.
 
 `Window` owns an HWND: a top-level window, or a child when given a parent HWND. Child
 windows are tab stops. Derive from it and override the hooks you need: `on_paint`,
@@ -285,19 +280,20 @@ the field keeps the keyboard and forwards keys to it. It closes on Escape, `WM_C
 losing the activation (to anything but a popup it owns), its owner being minimized or destroyed,
 and with the popup that owns it; `on_closed` reports why, once per showing.
 
-A press or the wheel outside the popup closes it too (`Options::lightDismiss`), after the press
-has reached what it was on; the wheel over the popup goes to the popup even when Windows sends it
-to the focus window. A press on the rectangle the popup was shown below closes it without
-reaching anything (`Options::consumeAnchorPress`), so the button there does not open it again on
-release; with that off, the button gets the press and `closed_by_anchor_press` tells it the popup
-just closed for it. The owner moving, deactivating, being disabled or entering a modal state also
-closes the popup. Thread hooks watch for these only while a popup is open, and close it after the
-message, never inside the hook. A popup with
-`Options::menu` raises UI Automation's MenuOpened and MenuClosed. Keep a popup and show it again rather than
-make one per showing: `on_closed` can run while the popup handles one of its own messages, and a
-callback posted from it can run inside a modal loop one of the popup's handlers started, so
-destroy a popup only when none of its handlers can be running, or through `Application::retire`,
-which waits for them, and post modal loops out of them.
+With `Options::lightDismiss`, an outside press or wheel event dismisses the popup.
+The target receives the press first. With `Options::consumeAnchorPress`, the popup
+consumes a press on its anchor to prevent immediate reopening. Otherwise the anchor
+can check `closed_by_anchor_press`. Wheel events over the popup go to it even when
+Windows sends them to the focus window.
+
+Moving, deactivating or disabling the owner, or entering a modal state, also closes
+the popup. Thread hooks run only while the popup is open and defer closing until
+after the message. `Options::menu` raises UI Automation's MenuOpened and MenuClosed.
+
+Reuse the popup across showings. `on_closed` can run inside a popup handler.
+Use `Application::retire` if you must release it there. Post any modal dialog
+to open after the handler returns.
+
 For a window with a native Win32 menu bar, pass `Window::Content::native` before
 the root element. Windows can then paint the menu into the window's backing bitmap
 while Composia renders the document into a standalone Composition target.
@@ -388,11 +384,12 @@ under the pointer's resting place again, so content that appears, goes or moves 
 pointer, as when rows are replaced or a view scrolls, is hovered without the pointer moving. Pointer and key events bubble up the original path until a handler
 returns true. Pointer positions are relative to each recipient.
 
-Input handlers can remove elements during dispatch, their own element included, and a control's
-action can destroy the control. Destroying the window or the tree from inside its own handler is
-not safe: post the destruction (`Application::post`) instead. `post()` callbacks and `Timer`s
-also run inside modal loops, such as a native menu's or a dialog's, so a callback can find its
-window disabled or gone. `measure_content`, `arrange` and `paint` must leave tree properties and
+Input handlers can remove their own elements and control actions can destroy the
+control. Keep the tree alive throughout dispatch. Use `Application::retire` to
+release a window handling a message. A posted callback or timer can run inside a
+nested modal loop, even while the window is disabled. See [callback lifetime](architecture.md#callback-lifetime).
+
+`measure_content`, `arrange` and `paint` must leave tree properties and
 structure alone. An element that calls `observe_layout()` hears of its own layout in
 `on_layout_updated`, once its bounds are final. Moving an ancestor can leave the element's
 own layout unchanged. To place a window over a pane, observe the container that moves the
@@ -646,14 +643,10 @@ heights throw `std::invalid_argument` and leave the old geometry in place.
 When constructing a row the list queries its label, content, command and
 metadata. Keep the model and the list intact until those queries finish.
 
-For a tree, the first request for a row's position or set size reads levels
-up to the nearest shallower row in each direction. For a top-level row this
-can scan the entire model on the UI thread. The list counts the nested groups
-on the same walk and skips branches it has already counted. Screen readers,
-`Element::position_in_set()` and the Left key share these results. Keep
-`level` cheap and the old model's levels available until `set_items` or
-`replace_items` finishes replacing its rows. A tree with `expanded` and only
-top-level rows can omit `level` to avoid the scan.
+For a tree, keep `Items::level` cheap. The first request for a top-level row's
+position or set size can [scan the whole model](architecture.md#large-lists) on
+the UI thread. Keep the old levels available until `set_items` or `replace_items`
+returns. A tree with `expanded` and only top-level rows can omit `level`.
 
 `set_overlay` lays a `HostedVisual` over all the rows. It scrolls with them, and `row_bounds`
 gives each row's place in it, so an application can glide an indicator from row to row with a
