@@ -1,38 +1,22 @@
 # Composia
 
-A small C++23 library for native Windows applications built on Windows Composition:
-windowing, Direct2D and DirectWrite drawing into Composition surfaces, Direct3D 11 interop,
-and platform integration (input state, focus, accessibility, native controls), without
-prescribing an application architecture.
+Composia is a small C++23 library for native Windows applications. Draw with Direct2D,
+DirectWrite or Direct3D 11. Windows Composition keeps the pixels and runs animations
+while the UI thread waits for input.
 
-- Each window hosts a Composition visual tree; animations run in the system compositor,
-  with no render loop.
-- A retained element tree lays out, draws, and routes input for custom content on one surface.
-- Every helper exposes its HWND, COM interfaces, or C++/WinRT objects.
-- A static library whose only dependencies are the header-only WIL and C++/WinRT.
-- Recovers from graphics device loss, including while idle.
+- `Composia::UI` provides windows, retained layout, drawing, native controls, text
+  editing, accessibility and graphics device recovery. Native handles remain available.
+- `Composia::Controls` adds optional [lookless controls](docs/guide.md#lookless-controls).
+  Composia handles interaction and your application draws the controls.
 
-Use stack, flex, grid, and scroll containers for custom-drawn elements. A retained
-`TextBox` paints editable Unicode text on the same surface and exposes native text ranges
-to screen readers. Standard Win32
-controls and Composia's accessible `Button` can share the same application.
-
-Applications that draw their own controls can link `Composia::Controls` for button,
-toggle, slider, textbox, scroll view, dropdown, menu and virtual list behaviours.
-See the [controls guide](docs/guide.md#lookless-controls) and the painters in
-[Lens](examples/lens/LensWindow.cpp) and [Atlas](examples/atlas/Atlas.cpp).
-
-For resizable panes, use [shared composition targets and coordinated updates](docs/resizing.md).
-They keep pane placement, clipping and painting together; native EDIT controls can opt into
-buffered painting while panes move around them.
+Both targets are static libraries. The only external dependencies are the WIL and
+C++/WinRT headers.
 
 ## Requirements
 
-- Windows 10 version 1903 or later, x64 (tested on Windows 11). `TextureSurface` needs a
-  recent Windows 11.
-- Visual Studio C++ build tools (tested with Visual Studio 2026) and Windows SDK
-  10.0.26100.0 or later
-- clang-cl with C++23 support (tested with clang 21), CMake 3.25 or later, Ninja, Git
+- Windows 10 version 1903 or later on x64. `TextureSurface` requires Windows 11 with composition texture support.
+- Visual Studio C++ build tools and Windows SDK 10.0.26100.0 or later
+- clang-cl with C++23 support, CMake 3.25 or later, Ninja and Git
 
 ## Examples
 
@@ -91,13 +75,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int showCommand) {
 ```powershell
 git clone --recurse-submodules https://github.com/BehroozRezvani/Composia.git
 cd Composia
-.\scripts\build.ps1 -Preset release -Test
+.\scripts\build.ps1 -Preset release -Test -TestLabel core
 ```
 
-The script enters the Visual Studio developer environment, bootstraps the pinned vcpkg
-submodule, which supplies WIL and C++/WinRT, and configures, builds, and tests a preset:
-`debug`, `release`, `asan` or `coverage`. Output goes to `out\build\<preset>`, with any examples
-in its `examples` folder.
+The script sets up Visual Studio and the pinned vcpkg dependencies. This command
+builds Release and runs the core tests without opening windows. See
+[testing](docs/testing.md) for desktop tests and other presets, and
+[contributing](CONTRIBUTING.md) for the development workflow.
 
 ## Using Composia
 
@@ -116,14 +100,13 @@ cmake -S . -B build -G "Ninja Multi-Config" -DCMAKE_CXX_COMPILER=clang-cl `
 cmake --build build --config Release
 ```
 
-Set `CMAKE_MSVC_RUNTIME_LIBRARY` before defining application targets, as shown
-below. The overlay installs both configurations and resolves WIL and C++/WinRT.
-[Consumer CMake project](tests/consumer/CMakeLists.txt) · [Example manifest](tests/port/vcpkg.json)
+The overlay installs Debug and Release libraries. In the CMake example below,
+keep the static runtime setting and use `find_package(Composia 0.3 CONFIG REQUIRED)`.
+[Consumer project](tests/consumer/CMakeLists.txt) · [Example manifest](tests/port/vcpkg.json)
 
 ### With CMake
 
-Install the development checkout and request the 0.4 line. The published
-vcpkg overlay and the tagged source example below still provide 0.3.0.
+To install the development checkout, run the following after building Release.
 
 ```powershell
 cmake --install out/build/release --prefix C:/libs/composia
@@ -136,12 +119,12 @@ add_executable(my_app WIN32 main.cpp ${COMPOSIA_MANIFEST})
 target_link_libraries(my_app PRIVATE Composia::UI)
 ```
 
-The package is built with the static CRT, so the application must set
-`CMAKE_MSVC_RUNTIME_LIBRARY` to `MultiThreaded$<$<CONFIG:Debug>:Debug>`. WIL and C++/WinRT
-must be available to `find_package`, for example through vcpkg.
+Set `CMAKE_PREFIX_PATH` to the install directory. Match the SDK's static CRT
+before defining application targets. Supply WIL and C++/WinRT through your toolchain.
 
-From source, with FetchContent or `add_subdirectory`, Composia uses the application's
-runtime library and builds no tests or examples:
+For a source build, `add_subdirectory` and FetchContent inherit the parent project's
+runtime. This example pins the published release. See [version selection](docs/releases.md)
+for the difference between the release and development APIs.
 
 ```cmake
 include(FetchContent)
@@ -152,60 +135,22 @@ FetchContent_Declare(composia
 FetchContent_MakeAvailable(composia)
 ```
 
-`COMPOSIA_MANIFEST` is the application manifest Composia expects: per-monitor DPI
-awareness (PerMonitorV2) and common controls version 6. Embed it, or put the same
-declarations in your own manifest.
-
-`COMPOSIA_BUILD_EXAMPLES`, `COMPOSIA_BUILD_TESTS`, `COMPOSIA_INSTALL`, and
-`COMPOSIA_WARNINGS_AS_ERRORS` are on only when Composia is the top-level project.
+Embed `COMPOSIA_MANIFEST` or declare PerMonitorV2 DPI awareness and common controls
+version 6 in your own application manifest.
 
 ## Headers
 
-| Header | Provides |
-| --- | --- |
-| `Application.hpp` | The UI thread's message loop, compositor, graphics device recovery, and system appearance |
-| `Appearance.hpp` | Dark mode, high contrast, accent color, text scale, and system colors |
-| `Window.hpp` | An HWND with input, focus, enabled state, key previews, invalidation, and DPI tracking |
-| `CompositionWindowTarget.hpp` | Standalone or shared pane visuals, clipping, backgrounds, and drawing surfaces |
-| `ScopedSurfaceDraw.hpp` | Direct2D drawing into a Composition surface |
-| `GraphicsDevice.hpp` | The Direct3D 11, Direct2D, DirectWrite, and Composition devices |
-| `SwapChainSurface.hpp` | Direct3D 11 frames in the visual tree |
-| `TextureSurface.hpp` | A Direct3D 11 texture in the visual tree, without a copy (Windows 11) |
-| `VirtualSurface.hpp` | A sparse surface up to 2²⁴ pixels square, drawn in tiles |
-| `ScreenCapture.hpp` | Windows Graphics Capture of a window, monitor, or visual |
-| `TextLayout.hpp` | DirectWrite text layout and measurement |
-| `TextBox.hpp` | Retained plain-text editing, IME, clipboard, undo, selection geometry and custom painting |
-| `NativeControl.hpp` | Standard Win32 controls hosted in a window |
-| `Accessible.hpp` | A UI Automation element for a window |
-| `ElementAccessibility.hpp` | Nested UI Automation fragments, names, relationships and interaction patterns on a retained surface |
-| `Button.hpp` | An accessible push button whose look a painter supplies |
-| `AnimationHelpers.hpp` | Visual and animation shortcuts |
-| `Layout.hpp` | DIP geometry and stack placement |
-| `Input.hpp` | Pointer and key events for retained elements and key previews |
-| `Element.hpp` | Retained elements, layout, clipped drawing, routed input, focus, tooltips, and dirty regions |
-| `ElementWindow.hpp` | A window or child pane that hosts and repaints an element tree |
-| `HostedWindow.hpp` | A child window placed, clipped and tab-ordered as a retained element |
-| `HostedVisual.hpp` | Composition visuals that follow element layout and clipping |
-| `PopupWindow.hpp` | Owned popups, activation, positioning and dismissal |
-| `Timer.hpp` | Dispatcher-based timers on the UI thread |
-| `Lifetime.hpp` | Guarded callbacks for work that can outlive a UI object |
-| `Signal.hpp` | Signals and connections |
-| `Log.hpp` | A handler for Composia's diagnostic events |
-| `Version.hpp` | The library version |
+Include the header for the type you use. Browse [UI headers](include/composia),
+[optional controls](controls/include/composia) or the [API reference](https://behroozrezvani.github.io/Composia/docs/api/).
+The [dependency guide](docs/architecture.md#choosing-a-dependency) maps headers to targets.
 
 ## Documentation
 
-- [Developer website](website/README.md) explains how to run the searchable documentation,
-  API cheat sheet and interactive C++ lessons locally.
-
-- [Architecture and ownership](docs/architecture.md) explains the module boundaries, event flow and data exposed to Windows.
-
-- [Releases and compatibility](docs/releases.md) covers version selection, SDK downloads and the public API policy.
-
-- [Guide](docs/guide.md): how the library works and how to use each part
-- [Testing](docs/testing.md): the tests, coverage, and what is not verified
-- [Changelog](CHANGELOG.md): changes and upgrade steps. Before 1.0, a minor version may
-  change the API.
+- [Guide](docs/guide.md) and [resizable panes](docs/resizing.md)
+- [Architecture and ownership](docs/architecture.md)
+- [Engineering principles and development guidelines](docs/engineering-principles.md)
+- [Contributing](CONTRIBUTING.md), [testing](docs/testing.md) and [developer website](website/README.md)
+- [Releases and compatibility](docs/releases.md) and [changelog](CHANGELOG.md)
 
 ## License
 

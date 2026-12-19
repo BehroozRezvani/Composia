@@ -4,9 +4,7 @@ This Astro site builds static HTML from the surrounding Composia checkout. It ru
 
 ## Engineering principle
 
-> Every byte, dependency, abstraction and redraw should justify its existence.
-
-Use the browser’s layout, controls, SVG, Canvas and animation APIs directly. Astro generates static pages and Shiki highlights code during the build. Keep the initial page useful before scripts arrive. Load optional tools on demand and update only the parts that changed. Document the measurable benefit of a new dependency or a larger budget in the change that introduces it.
+Apply [Composia’s engineering principles](../docs/engineering-principles.md) to the site. Use browser APIs directly. Astro generates static pages and Shiki highlights code at build time. Keep pages useful before scripts arrive. Load optional tools on demand and update only what changed. Document the measurable benefit of any new dependency or larger budget.
 
 [Performance tests](tests/performance.spec.ts) run in the existing Pages workflow. Each test opens a clean Chromium context, measures the responses actually requested through network idle, and gzips each text body separately. The limits include the document, CSS, scripts, images, icons and the first lesson’s active module. HTTP headers and user-triggered downloads are excluded.
 

@@ -47,7 +47,7 @@ Use an x64 Windows desktop environment. The build script finds the Visual Studio
 
 {{build}}
 
-The script initializes the pinned vcpkg checkout, installs WIL and C++/WinRT and builds the Release preset with Ninja. The full test suite opens windows. On a machine without an interactive desktop, use `-Test -TestLabel core` in place of `-Test`.
+The script initializes the pinned vcpkg checkout, installs WIL and C++/WinRT and builds the Release preset with Ninja. This command runs the core tests without opening windows. See [testing](/docs/testing/) for the full suite and desktop isolation.
 
 Run the first example from the Composia root.
 
