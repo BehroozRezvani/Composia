@@ -158,7 +158,7 @@ composia_add_scenarios(composia-dpi-tests dpi WARP SCENARIOS monitors messages s
 
 # Drawing into a window's composition surface.
 composia_test_target(composia-surface-tests SurfaceTests.cpp)
-composia_add_scenarios(composia-surface-tests surface WARP SCENARIOS pixels)
+composia_add_scenarios(composia-surface-tests surface WARP SCENARIOS pixels resize)
 
 # The animation helpers, through composited pixels.
 composia_test_target(composia-animation-tests AnimationTests.cpp)

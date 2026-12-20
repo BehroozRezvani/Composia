@@ -219,6 +219,9 @@ A successful request lets Windows choose the rendering under the user's settings
 `root()`, scaled for the window's DPI so that its children are laid out in DIPs, with a
 canvas sprite at the bottom that shows a drawing surface the size of the client area.
 Add your own visuals above the canvas through `root().Children()`.
+The canvas uses a virtual drawing surface so a partial repaint in one window
+keeps its pixels while another window resizes. A change in client pixel size
+replaces the surface. Keep the brush or call `surface()` again after a resize.
 
 `render(window, painter)` paints the canvas in one call. It sizes the surface to the
 client area at the window's DPI, opens a drawing scope through `Application::render`
