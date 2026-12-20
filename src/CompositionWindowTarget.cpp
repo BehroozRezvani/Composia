@@ -11,6 +11,15 @@ namespace composia {
 namespace {
 constexpr wchar_t hostProperty[] = L"Composia.CompositionHost";
 
+// With ordinary surfaces, Composition can copy past the backing texture
+// when retaining pixels across draws in two windows. A virtual surface keeps
+// its own updated regions, even when another window changes size.
+composition::CompositionDrawingSurface window_surface(const composition::CompositionGraphicsDevice& device, SIZE pixels) {
+    return device.CreateVirtualDrawingSurface({pixels.cx, pixels.cy},
+        winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
+        winrt::Windows::Graphics::DirectX::DirectXAlphaMode::Premultiplied);
+}
+
 HWND checked_window(Window& window, CompositionWindowTarget::Hosting hosting) {
     (void)window.client_pixels();
     const auto hwnd = window.hwnd();
@@ -150,15 +159,13 @@ CompositionWindowTarget::CompositionWindowTarget(Window& window, Hosting hosting
 }
 
 CompositionWindowTarget::CompositionWindowTarget(const composition::Compositor& compositor,
-    GraphicsDevice& graphics, HWND hwnd) : hwnd_(hwnd) {
+    GraphicsDevice& graphics, HWND hwnd) : device_(graphics.composition_device()), hwnd_(hwnd) {
     THROW_IF_FAILED(compositor.as<ABI::Windows::UI::Composition::Desktop::ICompositorDesktopInterop>()
         ->CreateDesktopWindowTarget(hwnd, FALSE,
             reinterpret_cast<ABI::Windows::UI::Composition::Desktop::IDesktopWindowTarget**>(winrt::put_abi(target_))));
     root_ = compositor.CreateContainerVisual();
     target_.Root(root_);
-    surface_ = graphics.composition_device().CreateDrawingSurface({1, 1},
-        winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
-        winrt::Windows::Graphics::DirectX::DirectXAlphaMode::Premultiplied);
+    surface_ = window_surface(device_, {1, 1});
     brush_ = compositor.CreateSurfaceBrush(surface_);
     brush_.Stretch(composition::CompositionStretch::Fill);
     canvas_ = compositor.CreateSpriteVisual();
@@ -211,7 +218,11 @@ void CompositionWindowTarget::resize(SIZE pixels, UINT dpi) {
     }
     if (pixels.cx != pixels_.cx || pixels.cy != pixels_.cy) {
         detail::checkpoint(detail::FailurePoint::surfaceResize, DXGI_ERROR_DEVICE_REMOVED);
-        THROW_IF_FAILED(surface_.as<ABI::Windows::UI::Composition::ICompositionDrawingSurfaceInterop>()->Resize(pixels));
+        // A resized virtual surface can still report its original Size() to
+        // ScopedSurfaceDraw. Bind one at the new pixel size to the same brush.
+        auto next = window_surface(device_, pixels);
+        brush_.Surface(next);
+        surface_ = std::move(next);
         pixels_ = pixels;
         complete_ = false;  // Resizing discards the content.
     }

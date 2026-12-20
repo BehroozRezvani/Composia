@@ -195,6 +195,10 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Fixed
 
+- Resizing one window could leave its contents in another window after a partial
+  repaint. `CompositionWindowTarget` now replaces the drawing surface when the
+  pixel size changes. Use `brush()` for a stable reference or reacquire `surface()`
+  after a resize.
 - Keyboard entry gives a multiple-selection list a current row without changing selection.
   Upward navigation shows the separator above a group when it fits with the first item.
 

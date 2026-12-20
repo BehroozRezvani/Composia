@@ -57,6 +57,51 @@ void verify_pixels(Application& app, const composition::CompositionDrawingSurfac
     std::cout << "dpi=" << dpi << " atlas_offset=" << offset.x << ',' << offset.y << " text_pixels=" << textPixels << '\n';
 }
 
+// A small repaint in one window must preserve its own pixels while another
+// window is resizing. These sizes reproduce a bad retained copy in Composition
+// on both hardware (Direct3D debug layer) and WARP (device removal).
+int resize(const testing::Options& options) {
+    Application app{options.warp};
+    Window inbox{app, L"Inbox", 1662, 990}, compose{app, L"Compose", 1130, 720};
+    auto& graphics = app.graphics();
+    CompositionWindowTarget back{app.compositor(), graphics, inbox.hwnd()};
+    CompositionWindowTarget front{app.compositor(), graphics, compose.hwnd()};
+    constexpr unsigned background = 0x143C85, foreground = 0xCC4010;
+    back.resize({1662, 990}, 96);
+    {
+        ScopedSurfaceDraw draw{back.surface(), graphics, 96};
+        draw.clear_opaque(background);
+        draw.finish();
+    }
+    app.commit();
+    const RECT dirty{0, 160, 253, 328};
+    for (LONG i = 0; i < 16; ++i) {
+        const SIZE size{1130 + i * 11, 720 + i * 7};
+        front.resize(size, 96);
+        const auto current = front.surface();
+        front.resize(size, 96);
+        require(current == front.surface() && current.SizeInt32().Width == size.cx && current.SizeInt32().Height == size.cy,
+            "The window did not keep its correctly sized surface");
+        const unsigned status = i % 2 ? 0x60C040 : 0xD09020;
+        ScopedSurfaceDraw draw{front.surface(), graphics, 96};
+        draw.clear_opaque(foreground);
+        draw.finish();
+        ScopedSurfaceDraw partial{back.surface(), graphics, 96, dirty};
+        partial.clear_opaque(status);
+        partial.finish();
+        app.commit();
+        require(front.brush().Surface() == front.surface(), "The brush kept the previous window surface");
+        require(testing::matches(testing::surface_pixel(app, front.surface(), size.cx - 1, size.cy - 1), foreground),
+            "The resized window did not paint its new corner");
+        require(testing::matches(testing::surface_pixel(app, back.surface(), 25, 180), status),
+            "The background window lost its partial update");
+        require(testing::matches(testing::surface_pixel(app, back.surface(), 25, 25), background) &&
+            testing::matches(testing::surface_pixel(app, back.surface(), 900, 540), background),
+            "The resizing window overwrote retained pixels in the background window");
+    }
+    return 0;
+}
+
 int pixels(const testing::Options& options) {
     Application app{options.warp};
     {
@@ -90,5 +135,5 @@ int pixels(const testing::Options& options) {
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"pixels", pixels}});
+    return testing::run(argc, argv, {{"pixels", pixels}, {"resize", resize}});
 }
