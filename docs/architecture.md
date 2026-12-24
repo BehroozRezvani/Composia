@@ -10,6 +10,7 @@ Use `Application::post` to hand work back from a worker.
 | --- | --- | --- |
 | Geometry, input values, signals, callback guards | `Layout.hpp`, `Input.hpp`, `Signal.hpp`, `Lifetime.hpp` | `Composia::UI` |
 | Retained layout, hit testing, input and focus | `Element.hpp` | `Composia::UI` |
+| Measured, accessible labels | `Text.hpp` | `Composia::UI` |
 | Native window, composition and UI Automation | `ElementWindow.hpp`, `ElementAccessibility.hpp` | `Composia::UI` |
 | Observable state and actions | `Command.hpp` | `Composia::Controls` |
 | Buttons, toggles, sliders and scrolling | `Control.hpp` | `Composia::Controls` |

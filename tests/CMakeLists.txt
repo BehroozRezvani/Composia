@@ -109,7 +109,7 @@ target_compile_definitions(composia-testing PRIVATE COMPOSIA_TESTING)
 
 # Signals, layout, and text measurement: no window or graphics device.
 composia_test_target(composia-core-tests CoreTests.cpp)
-composia_add_scenarios(composia-core-tests core CORE TIMEOUT 10 SCENARIOS signal layout text)
+composia_add_scenarios(composia-core-tests core CORE TIMEOUT 10 SCENARIOS signal layout text retained-text)
 
 # The Application and its graphics device: replacement, WARP fallback, shutdown, and threading.
 composia_test_target(composia-application-tests ApplicationTests.cpp composia-testing)

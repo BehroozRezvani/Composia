@@ -64,6 +64,7 @@ set(COMPOSIA_SOURCES
     ScopedSurfaceDraw.cpp
     ScreenCapture.cpp
     SwapChainSurface.cpp
+    Text.cpp
     TextBox.cpp
     TextBoxAttributes.cpp
     TextBoxAutomation.cpp

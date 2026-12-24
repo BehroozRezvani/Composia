@@ -3,6 +3,8 @@
 #include <composia/Log.hpp>
 #include <composia/Signal.hpp>
 #include <composia/TextLayout.hpp>
+#include <composia/Text.hpp>
+#include <composia/ElementAccessibility.hpp>
 #include "support/TestSupport.hpp"
 #include <array>
 #include <cmath>
@@ -176,6 +178,53 @@ int stacking(const testing::Options&) {
     return 0;
 }
 
+int retained_text(const testing::Options&) {
+    auto panel = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+    auto label = std::make_shared<Text>(L"One two three four five six");
+    panel->add(label);
+    ElementTree tree(panel);
+    tree.set_viewport({500, 200});
+    tree.update_layout();
+    const auto line = label->desired_size();
+    require(line.width > 50 && line.width < 500 && line.height > 0, "Text did not measure its contents");
+    auto centered = label->style();
+    centered.alignment = DWRITE_TEXT_ALIGNMENT_CENTER;
+    centered.vertical = DWRITE_PARAGRAPH_ALIGNMENT_CENTER;
+    label->set_style(centered);
+    tree.update_layout();
+    require(label->desired_size().width == line.width && label->desired_size().height == line.height,
+            "Centering changed the label's intrinsic dimensions");
+    auto info = *label->accessibility();
+    info.automationId = L"summary";
+    label->set_accessibility(std::move(info));
+    auto style = label->style();
+    style.wrap = true;
+    label->set_style(style);
+    tree.set_viewport({64, 200});
+    tree.update_layout();
+    require(label->desired_size().height > line.height, "Text did not wrap to a narrower viewport");
+    label->set_text(L"Hi");
+    tree.update_layout();
+    require(label->desired_size().height == line.height && label->desired_size().width < 64, "Stale text size");
+    const auto& a = *label->accessibility();
+    require(a.name == L"Hi" && a.automationId == L"summary" && a.controlType == UIA_TextControlTypeId &&
+            !tree.next_focus(), "Changing a label lost its accessibility information or added a tab stop");
+    (void)tree.take_dirty_bounds();
+    label->set_text(L"Hi");
+    label->set_style(style);
+    require(!tree.take_dirty_bounds(), "Identical text or style caused a repaint");
+    style.fontSize *= 1.5f;
+    label->set_style(style);
+    tree.update_layout();
+    require(label->desired_size().height > line.height, "Font size did not affect measurement");
+    label->clear_accessibility();
+    label->set_text(L"");
+    require(!label->accessibility(), "Decorative text reappeared in UI Automation");
+    tree.update_layout();
+    require(label->desired_size().width == 0 && label->desired_size().height == 0, "Empty label took space");
+    return 0;
+}
+
 int text(const testing::Options&) {
     // Text measurement needs DirectWrite only, not a window or a graphics device.
     wil::com_ptr<IDWriteFactory7> factory;
@@ -221,5 +270,6 @@ int main(int argc, char** argv) {
         {"signal", signals},
         {"layout", stacking},
         {"text", text},
+        {"retained-text", retained_text},
     });
 }

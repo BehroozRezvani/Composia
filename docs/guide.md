@@ -260,6 +260,19 @@ callback's are, and without the `WM_TIMER` a window procedure would have to tell
 
 ## Content inside one window
 
+For labels, use `Text` from `<composia/Text.hpp>`. It measures its content, keeps a
+DirectWrite layout across paints and exposes the full text to UI Automation. Its
+preferred size sets a minimum before parent constraints. Set the final font size
+and color again when the application's appearance changes.
+
+```cpp
+auto label = std::make_shared<composia::Text>(L"Ready", composia::Text::Style{
+    .fontSize = 14 * app.appearance().textScale,
+    .foreground = app.appearance().colors.windowText, .wrap = true});
+panel->add(label);
+label->set_text(L"Changes saved");
+```
+
 `ElementWindow` hosts a tree in a top-level window or a child pane. It sizes the root
 to the client area, forwards mouse and keyboard input, and schedules partial paints.
 Pass a parent HWND to place a pane in the tab order beside native controls.
