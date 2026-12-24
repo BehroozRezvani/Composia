@@ -835,7 +835,8 @@ on `text_services()` for the range, position and page to draw your own over it, 
 `EM_SETSCROLLPOS` to move the view. Selection offsets count UTF-16 code units, with one carriage return per
 paragraph. `select(0, -1)` selects the document. `replace_selection` participates in
 undo and redo. `set_text` installs a new document and clears its history. Attached
-editors coalesce text change callbacks on the application thread. `set_read_only(true)`
+editors coalesce text change callbacks on the application thread, and so does
+`on_selection_changed`, which a status bar can use to follow the caret. `set_read_only(true)`
 keeps selection and copying available.
 
 The default painter uses the font, padding and colors in `Options`. `set_style` changes

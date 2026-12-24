@@ -363,14 +363,20 @@ HRESULT TextBox::Host::TxNotify(DWORD code, void*) {
     wil::com_ptr<Host> self = this;
     if (code == EN_CHANGE || code == EN_SELCHANGE || code == EN_VSCROLL || code == EN_HSCROLL) { invalidate(); }
     if (code == EN_CHANGE || code == EN_SELCHANGE) { notify_edit(code); }
-    if (code == EN_CHANGE && box && !changePending && box->host_window()) {
-        try {
-            changePending = box->host_window()->application().post([self] {
-                self->changePending = false;
-                if (self->box && self->box->host_window()) { self->box->changed_.emit(); }
-            });
-        } catch (...) { return E_FAIL; }
-    }
+    // Rich Edit is still in the middle of the change. Report it from the message loop, once.
+    const auto report = [&](bool Host::* pending, Signal<> TextBox::* signal) {
+        if (!box || this->*pending || !box->host_window()) { return; }
+        this->*pending = box->host_window()->application().post([self, pending, signal] {
+            (*self).*pending = false;
+            if (self->box && self->box->host_window()) { (self->box->*signal).emit(); }
+        });
+    };
+    try {
+        if (code == EN_CHANGE) { report(&Host::changePending, &TextBox::changed_); }
+        if (code == EN_SELCHANGE && box && box->selectionChanged_.connected()) {
+            report(&Host::selectionPending, &TextBox::selectionChanged_);
+        }
+    } catch (...) { return E_FAIL; }
     return S_OK;
 }
 

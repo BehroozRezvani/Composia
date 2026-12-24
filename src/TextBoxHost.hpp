@@ -163,7 +163,7 @@ struct TextBox::Host final : ITextHost2,
     // reach the text services whichever element has the focus, and no window procedure sees them.
     std::map<UINT, std::unique_ptr<Timer>> timers;
     std::unique_ptr<Timer> blinkTimer;
-    bool inPlace{}, active{}, captured{}, showCaret{}, caretOn{}, nativeCaret{}, ole{}, changePending{};
+    bool inPlace{}, active{}, captured{}, showCaret{}, caretOn{}, nativeCaret{}, ole{}, changePending{}, selectionPending{};
     bool tsfInitialized{};
 };
 

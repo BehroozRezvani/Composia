@@ -454,7 +454,7 @@ std::optional<UiaRect> selection_rectangle(ITextProvider& pattern) {
     return UiaRect{p[0], p[1], p[2], p[3]};
 }
 
-// Word wrap, the ranges an application draws its scrollbars from and font styles.
+// Word wrap, the ranges an application draws its scrollbars from, font styles and selection changes.
 int view(const testing::Options& options) {
     testing::reset_keyboard();
     Application app{options.warp};
@@ -515,6 +515,29 @@ int view(const testing::Options& options) {
         require(check(SCF_SELECTION), "A new document lost the font style");
         style.fontWeight = 0;
         require(testing::throws<std::invalid_argument>([&] { edit->set_style(style); }), "An invalid font weight was taken");
+
+        const auto settle = [&] {
+            require(app.post([&] { PostQuitMessage(0); }), "Could not queue a stop");
+            app.run();
+        };
+        settle();   // Finish reporting the new document.
+        unsigned moves{}, changes{};
+        auto moved = edit->on_selection_changed([&] { ++moves; });
+        auto changed = edit->on_text_changed([&] { ++changes; });
+        edit->select(1, 1);
+        edit->select(3, 5);
+        settle();
+        require(moves == 1 && changes == 0, "Two selections in a row were not reported once");
+        SendMessageW(window.hwnd(), WM_KEYDOWN, VK_RIGHT, 1);
+        settle();
+        require(moves == 2, "Moving the caret with the keyboard was not reported");
+        edit->replace_selection(L"word");
+        settle();
+        require(moves == 3 && changes == 1, "An edit did not report the text and the caret once each");
+        moved.disconnect();
+        edit->select(0, 0);
+        settle();
+        require(moves == 3, "A disconnected selection callback ran");
     }
     app.close();
     return 0;

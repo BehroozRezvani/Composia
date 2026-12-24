@@ -90,6 +90,9 @@ public:
     // Visible selection rectangles in local DIPs, including wrapped and bidirectional runs.
     [[nodiscard]] std::vector<layout::Rect> selection_rectangles() const;
     Connection on_text_changed(std::function<void()> f) { return changed_.connect(std::move(f)); }
+    // After the caret or the selection moves, from the keyboard, the pointer, UI Automation, an edit
+    // or select(). Moves before the callback runs coalesce, as text changes do.
+    Connection on_selection_changed(std::function<void()> f) { return selectionChanged_.connect(std::move(f)); }
     // Raised when the editor takes or loses the keyboard: once per change, after Rich Edit knows.
     Connection on_focus(std::function<void(bool)> f) { return focusChanged_.connect(std::move(f)); }
 
@@ -107,7 +110,7 @@ private:
     void on_detaching() noexcept override;
     Options options_;
     Painter painter_;
-    Signal<> changed_;
+    Signal<> changed_, selectionChanged_;
     Signal<bool> focusChanged_;
     wil::com_ptr<Host> host_;
 };
