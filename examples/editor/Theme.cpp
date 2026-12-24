@@ -129,13 +129,12 @@ ui::Control::Renderer button_renderer(const Theme* theme, ButtonLook look) {
 }
 
 std::shared_ptr<TextBox> make_field(const Theme& theme, std::wstring name, std::wstring hint) {
-    auto field = std::make_shared<TextBox>(TextBox::Options{.name = std::move(name), .fontSize = 14, .padding = 6});
-    field->set_painter([&theme, hint = std::move(hint), label = Label{}](ScopedSurfaceDraw& draw, TextBox& box) mutable {
+    auto field = std::make_shared<TextBox>(TextBox::Options{.name = std::move(name), .fontSize = 14, .padding = 6, .placeholder = std::move(hint)});
+    field->set_painter([&theme](ScopedSurfaceDraw& draw, TextBox& box) {
         const auto b = box.bounds();
         auto* dc = draw.context().get();
         const D2D1_ROUNDED_RECT face{{.5f, .5f, b.width - .5f, b.height - .5f}, 4, 4};
         dc->FillRoundedRectangle(face, draw.solid_brush(theme.page));
-        if (!length_of(box)) { label.draw(draw, hint, {8, 0, b.width - 12, b.height}, theme.muted, {.size = 14 * theme.scale}); }
         box.draw_text(draw);
         box.draw_caret(draw);
         dc->DrawRoundedRectangle(face, draw.solid_brush(theme.tokens.border));
@@ -152,6 +151,7 @@ void style_field(TextBox& field, const Theme& theme) {
     style.background = colorref(theme.page);
     style.selectionColor = colorref(theme.tokens.accent);
     style.selectedTextColor = colorref(theme.tokens.accentForeground);
+    style.placeholderColor = colorref(theme.muted);
     field.set_style(style);
 }
 

@@ -130,12 +130,8 @@ std::shared_ptr<ui::Button> button(const wchar_t* title, wchar_t glyph, Face fac
 void search_box(ScopedSurfaceDraw& d, TextBox& box, const StyleTokens& t) {
     const auto b = box.bounds();
     d.context()->FillRectangle({0, 0, b.width, b.height}, d.solid_brush(t.background));
-    if (!box.focused() && box.text().empty()) {
-        text(d, L"Search Atlas", 15, t.foreground, 6, 0, b.width - 8, b.height);
-    } else {
-        box.draw_text(d);
-        box.draw_caret(d);
-    }
+    box.draw_text(d);
+    box.draw_caret(d);
     if (box.focus_visible()) { d.context()->DrawLine({4, b.height - 1}, {b.width - 4, b.height - 1}, d.solid_brush(t.focus), 2); }
 }
 
@@ -222,7 +218,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
       map_(std::make_shared<Map>(app)), rail_(std::make_shared<Surface>(0)),
       bar_(std::make_shared<Surface>(24)), zoom_(std::make_shared<Surface>(9)),
       layers_(std::make_shared<ui::Button>(L"Map", [this] { choose_layer(); })),
-      search_(std::make_shared<TextBox>(TextBox::Options{.name=L"Search Atlas", .maxLength=96})),
+      search_(std::make_shared<TextBox>(TextBox::Options{.name=L"Search Atlas", .maxLength=96, .placeholder=L"Search Atlas"})),
       results_(std::make_shared<ui::List>(L"Places", ui::Items{}, 36, 64)),
       save_(button(L"Bookmark", 0, Face::action, [this] { bookmark(); })), file_(std::move(file)),
       pause_(app, [this] { keep(); }), online_(online), shapes_(std::move(servers.shapes)),
@@ -1251,6 +1247,7 @@ void Atlas::on_appearance_changed() {
     style.background = rgb(t.background);
     style.selectionColor = rgb(t.accent);
     style.selectedTextColor = rgb(t.accentForeground);
+    style.placeholderColor = rgb(look.highContrast ? t.foreground : look.dark ? 0xB4BCC4 : 0x5F6D75);
     search_->set_style(style);
     if (layer_ == Layer::drawn) { show_layer(wanted_); }   // In the colors of the new theme.
     map_->refresh();
