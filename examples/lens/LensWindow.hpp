@@ -62,6 +62,7 @@ private:
     void copy(ColorFormat);
     void copy_text(const std::wstring&);
     void save_color();
+    void set_measuring(bool);
     void feedback(std::wstring);
     [[nodiscard]] const GpuFrame* primary() const noexcept;
     [[nodiscard]] const GpuFrame* secondary() const noexcept;
@@ -89,7 +90,7 @@ private:
     std::shared_ptr<std::atomic_bool> queued_;   // One wake-up at a time from the capture thread.
 
     std::shared_ptr<ui::Command> choose_, stop_;
-    std::shared_ptr<ui::Toggle> freeze_, compare_, grid_;
+    std::shared_ptr<ui::Toggle> freeze_, compare_, grid_, measure_;
     std::shared_ptr<ui::Button> storeA_, storeB_, zoomOut_, zoomIn_, slotA_, slotB_, swap_, save_, clear_;
     std::vector<std::shared_ptr<ui::Button>> copies_;
     std::shared_ptr<ui::Slider> zoom_;

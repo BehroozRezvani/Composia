@@ -348,6 +348,12 @@ bool LensModel::record_current_swatch() {
     return record_swatch(*primaryColor_, inspected_pixel(), active_source_label());
 }
 
+std::optional<Measurement> LensModel::measurement() const noexcept {
+    const auto size = active_frame_size();
+    const auto inside = [&](IntPoint p) { return p.x >= 0 && p.y >= 0 && p.x < size.width && p.y < size.height; };
+    return measurement_ && inside(measurement_->from) && inside(measurement_->to) ? measurement_ : std::nullopt;
+}
+
 void LensModel::clamp_center() {
     const auto size = active_frame_size();
     if (size.empty()) {

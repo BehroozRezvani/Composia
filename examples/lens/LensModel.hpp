@@ -40,6 +40,13 @@ struct FloatSize {
     bool operator==(const FloatSize&) const = default;
 };
 
+// A rectangle of whole pixels, from the first pressed to the last, both included.
+struct Measurement {
+    IntPoint from{}, to{};
+    [[nodiscard]] IntSize size() const noexcept { return {(to.x > from.x ? to.x - from.x : from.x - to.x) + 1, (to.y > from.y ? to.y - from.y : from.y - to.y) + 1}; }
+    bool operator==(const Measurement&) const = default;
+};
+
 enum class ViewMode { empty, live, frozen_a, frozen_b, compare_ab };
 
 struct SlotInfo {
@@ -127,6 +134,11 @@ public:
     [[nodiscard]] std::optional<IntPoint> hit_pixel(FloatPoint localDip, FloatSize viewportDip) const noexcept;
     void set_hover_pixel(std::optional<IntPoint> pixel) noexcept { hoverPixel_ = pixel; }
 
+    // Kept while the picture keeps its size.
+    void measure(IntPoint from, IntPoint to) noexcept { measurement_ = {from, to}; }
+    void clear_measurement() noexcept { measurement_.reset(); }
+    [[nodiscard]] std::optional<Measurement> measurement() const noexcept;
+
     // Color inspection & history
     void set_sampled_colors(std::optional<RgbColor> primary, std::optional<RgbColor> secondary = std::nullopt) noexcept;
     bool record_swatch(RgbColor color, IntPoint pixel, std::wstring_view sourceName);
@@ -148,6 +160,7 @@ private:
     FloatPoint center_{};
     float splitRatio_{0.5f};
     std::optional<IntPoint> hoverPixel_;
+    std::optional<Measurement> measurement_;
 
     std::optional<RgbColor> primaryColor_;
     std::optional<RgbColor> secondaryColor_;

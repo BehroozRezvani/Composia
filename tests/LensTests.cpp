@@ -276,7 +276,15 @@ void test_gpu_renderer_and_single_pixel_readback(bool warp) {
     require(splitRight && *splitRight == RgbColor{0, 200, 255, 255}, "Split compare right side (Slot B) mismatch");
 }
 
-void test_contrast_grades() {
+// Measuring and contrast grades. None of it needs a window.
+void test_measuring() {
+    LensModel model;
+    model.on_live_frame({100, 50}, L"Source");
+    model.set_mode(ViewMode::live);
+    model.measure({10, 20}, {4, 22});
+    require(model.measurement() && model.measurement()->size() == IntSize{7, 3}, "A measurement does not count both ends");
+    model.on_live_frame({8, 50}, L"Source");
+    require(!model.measurement(), "A measurement outside a smaller picture stayed");
     require(contrast_grade(contrast_ratio({0, 0, 0}, {255, 255, 255})) == L"AAA" && contrast_grade(4.5) == L"AA" && contrast_grade(3.2) == L"AA large" &&
         contrast_grade(1) == L"fails AA", "A contrast grade is wrong");
 }
@@ -369,7 +377,7 @@ int window(const composia::testing::Options& options) {
         const auto paint = [&] { lens.invalidate(); UpdateWindow(lens.hwnd()); lens.rethrow_callback_error(); app.commit(); };
         paint();
         // Nothing is on view, so none of these may start or throw.
-        for (const wchar_t key : std::wstring_view{L"FAVXSCG\x1B"}) { PostMessageW(lens.hwnd(), WM_KEYDOWN, key, 1); }
+        for (const wchar_t key : std::wstring_view{L"FAVXSCGM\x1B"}) { PostMessageW(lens.hwnd(), WM_KEYDOWN, key, 1); }
         app.post([] { PostQuitMessage(0); });
         app.run();
         require(lens.model().mode() == ViewMode::empty && !lens.model().can_compare() && !lens.model().show_grid(), "A command ran without a picture, or the grid did not turn off");
@@ -389,7 +397,7 @@ int inspect(const composia::testing::Options& options) {
     test_lens_model_navigation_and_zoom();
     test_lens_model_freeze_compare_and_history();
     test_gpu_renderer_and_single_pixel_readback(options.warp);
-    test_contrast_grades();
+    test_measuring();
     return 0;
 }
 }

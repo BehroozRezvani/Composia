@@ -76,6 +76,7 @@ void LensWindow::build() {
         .resized = [this] { fit_swap_chain(); },
         .viewChanged = [this] { refresh_view(); },
         .hoverChanged = [this] { present(); },
+        .measured = [this] { status_->invalidate(); },
         .freeze = [this] { freeze(); },
         .save = [this] { save_color(); },
         .copy = [this](ColorFormat format) { copy(format); }});
@@ -126,6 +127,7 @@ std::shared_ptr<Element> LensWindow::build_toolbar() {
     storeB_ = button(L"Store B", [this] { store(false); }, 68, L"Keep this frame in slot B (B)");
     compare_ = toggle(L"Compare", 76, L"Compare the slots side by side (V)", [this](bool) { compare(); });
     bar->add(spacer(4));
+    measure_ = toggle(L"Measure", 76, L"Drag to measure in pixels (M, or hold Shift)", [this](bool on) { set_measuring(on); });
     grid_ = toggle(L"Grid", 52, L"Show the pixel grid (G)", [this](bool on) { model_.set_show_grid(on); present(); });
     bar->add(spacer(8, 1));
     zoomOut_ = button(L"\u2212", [this] { model_.zoom_step(-1); refresh_view(); }, 32, L"Zoom out (\u2212)");
@@ -231,6 +233,7 @@ void LensWindow::refresh() {
     storeB_->set_enabled(ready && frame);
     compare_->set_enabled(ready && model_.can_compare());
     compare_->set_checked(model_.mode() == ViewMode::compare_ab);
+    measure_->set_enabled(frame);
     grid_->set_checked(model_.show_grid());
     slotA_->set_enabled(model_.slot_a().populated);
     slotB_->set_enabled(model_.slot_b().populated);
@@ -526,6 +529,13 @@ void LensWindow::present() {
 
 // ---- Colors
 
+void LensWindow::set_measuring(bool on) {
+    viewport_->set_measuring(on);
+    if (!on) { model_.clear_measurement(); }
+    viewport_->sync();
+    status_->invalidate();
+}
+
 void LensWindow::copy(ColorFormat format) {
     const auto color = model_.primary_color();
     if (!color) { return; }
@@ -569,6 +579,7 @@ void LensWindow::feedback(std::wstring text) {
 
 bool LensWindow::on_shortcut(const KeyEvent& e) {
     if (!e.down || picking_ || closeAfterPick_) { return false; }
+    const bool frame = model_.mode() != ViewMode::empty;
     if (e.control) {
         if (e.key == 'C') { copy(e.alt ? ColorFormat::hsl : e.shift ? ColorFormat::rgb : ColorFormat::hex); return true; }
         if (e.alt) { return false; }
@@ -580,6 +591,7 @@ bool LensWindow::on_shortcut(const KeyEvent& e) {
     case 'C': copy(e.shift ? ColorFormat::rgb : ColorFormat::hex); return true;
     case 'F': freeze(); return true;
     case 'G': model_.toggle_grid(); refresh(); present(); return true;
+    case 'M': measure_->set_checked(!measure_->checked()); return true;
     case 'A': store(true); return true;
     case 'B': store(false); return true;
     case 'V': compare(); return true;
@@ -591,6 +603,7 @@ bool LensWindow::on_shortcut(const KeyEvent& e) {
         refresh_view();
         return true;
     case VK_ESCAPE:
+        if (frame && model_.measurement()) { model_.clear_measurement(); viewport_->sync(); status_->invalidate(); return true; }
         if (model_.mode() == ViewMode::compare_ab) { compare(); return true; }
         return false;
     default: return false;

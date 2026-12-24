@@ -65,10 +65,10 @@ void Launch::paint(ScopedSurfaceDraw& draw) {
     }
     dc->FillRectangle({x - 3, y - 3, x + 3, y + 3}, accent);
     title_.draw(draw, L"Composia Lens", {left + 24, top + 70, left + width - 24, top + 100}, theme_.text, {.size = 20 * theme_.textScale, .weight = semibold, .align = center});
-    detail_.draw(draw, supported_ ? L"Magnify and pick colors from a window or monitor.\nNothing is captured until you choose." :
+    detail_.draw(draw, supported_ ? L"Magnify, measure and pick colors from a window or monitor.\nNothing is captured until you choose." :
         L"This Windows session does not support screen capture.",
         {left + 28, top + 106, left + width - 28, top + 150}, theme_.muted, {.size = 12.5f * theme_.textScale, .align = center, .wrap = true});
-    hints_.draw(draw, L"Drag to pan  \u00B7  Wheel to zoom\nSpace freezes  \u00B7  A and B store frames  \u00B7  C copies the color",
+    hints_.draw(draw, L"Drag to pan  \u00B7  Shift-drag to measure  \u00B7  Wheel to zoom\nSpace freezes  \u00B7  A and B store frames  \u00B7  C copies the color",
         {left + 20, top + height - 58, left + width - 20, top + height - 12}, theme_.muted, {.size = 11.5f * theme_.textScale, .align = center, .wrap = true});
 }
 
@@ -97,6 +97,10 @@ void StatusBar::paint(ScopedSurfaceDraw& draw) {
         text = model_.mode() == ViewMode::compare_ab ? std::format(L"A {:.0f}% of the width", model_.split_ratio() * 100)
                                                      : std::format(L"{}  {} × {}", model_.active_source_label(), size.width, size.height);
         text += std::format(L"  \u00B7  {}, {}", pixel.x, pixel.y);
+        if (const auto measured = model_.measurement()) {
+            const auto box = measured->size();
+            text += std::format(L"  \u00B7  {} × {} px, diagonal {:.1f}", box.width, box.height, std::hypot(box.width, box.height));
+        }
     }
     const auto& other = !feedback_.empty() ? feedback_ : model_.mode() == ViewMode::empty ? std::wstring{} : notice_;
     const float room = other.empty() ? 0 : std::min(260.f, b.width * .42f);

@@ -9,20 +9,30 @@ using namespace composia;
 namespace lens {
 Viewport::Viewport(const LensTheme& theme, LensModel& model, const composition::Compositor& compositor, const SwapChainSurface& swapChain, Events events)
     : Element({.kind = ElementLayout::Kind::overlay, .padding = layout::Insets::all(frame)}), theme_(theme), model_(model), events_(std::move(events)),
-      stage_(compositor.CreateContainerVisual()), picture_(compositor.CreateSpriteVisual()),
-      clip_(compositor.CreateRoundedRectangleGeometry()) {
+      stage_(compositor.CreateContainerVisual()), picture_(compositor.CreateSpriteVisual()), measure_(compositor.CreateShapeVisual()),
+      box_(compositor.CreateRectangleGeometry()), clip_(compositor.CreateRoundedRectangleGeometry()),
+      ink_(compositor.CreateColorBrush()), casing_(compositor.CreateColorBrush({200, 0, 0, 0})) {
     set_focusable(true);
     set_flex_grow(1);
     observe_layout();
     set_accessibility({.name = L"Magnifier viewport", .automationId = L"LensViewport",
-        .helpText = L"Drag to pan, click a pixel to inspect it, and turn the wheel or press plus and minus to zoom. Arrows step a pixel.",
+        .helpText = L"Drag to pan, click a pixel to inspect it, Shift-drag to measure, and turn the wheel or press plus and minus to zoom. Arrows step a pixel.",
         .controlType = UIA_PaneControlTypeId, .value = ElementAccessibility::Value{L"No source selected"}});
     stage_.RelativeSizeAdjustment({1, 1});
     clip_.CornerRadius({cornerRadius, cornerRadius});
     stage_.Clip(compositor.CreateGeometricClip(clip_));
     picture_.Brush(swapChain.brush());
     picture_.RelativeSizeAdjustment({1, 1});
+    measure_.RelativeSizeAdjustment({1, 1});
+    // A dark casing keeps the outline visible on any picture.
+    for (const auto& [brush, thickness] : {std::pair{casing_, 4.f}, std::pair{ink_, 2.f}}) {
+        const auto outline = compositor.CreateSpriteShape(box_);
+        outline.StrokeBrush(brush);
+        outline.StrokeThickness(thickness);
+        measure_.Shapes().Append(outline);
+    }
     stage_.Children().InsertAtTop(picture_);
+    stage_.Children().InsertAtTop(measure_);
     show_picture(false);
     host_ = std::make_shared<HostedVisual>(stage_);
     add(host_);
@@ -40,18 +50,35 @@ FloatSize Viewport::inner_size() const noexcept { return {std::max(0.f, bounds()
 
 void Viewport::show_picture(bool visible) {
     picture_.IsVisible(visible);
+    place_measurement();
 }
 
 void Viewport::sync() {
+    place_measurement();
     if (model_.mode() == ViewMode::empty) { set_accessible_value(std::wstring{L"No source selected"}); return; }
     const auto pixel = model_.inspected_pixel();
     set_accessible_value(std::format(L"{}, pixel {}, {}, {}, {:.0f}×", model_.active_source_label(), pixel.x, pixel.y,
         model_.primary_color() ? format_hex(*model_.primary_color()) : L"no color", model_.zoom()));
 }
 
+void Viewport::place_measurement() {
+    const auto measured = model_.measurement();
+    const bool visible = measured && picture_.IsVisible();
+    measure_.IsVisible(visible);
+    if (!visible) { return; }
+    const auto size = inner_size();
+    const auto first = model_.source_to_dip({static_cast<float>(std::min(measured->from.x, measured->to.x)), static_cast<float>(std::min(measured->from.y, measured->to.y))}, size);
+    const auto pixels = measured->size();
+    box_.Offset({first.x, first.y});
+    box_.Size({static_cast<float>(pixels.width) * model_.zoom(), static_cast<float>(pixels.height) * model_.zoom()});
+    const auto rgb = theme_.controls.accent;
+    ink_.Color({255, static_cast<std::uint8_t>(rgb >> 16), static_cast<std::uint8_t>(rgb >> 8), static_cast<std::uint8_t>(rgb)});
+}
+
 void Viewport::on_layout_updated() {
     const auto size = picture_size();
     if (size.width > 0 && size.height > 0) { clip_.Size({size.width, size.height}); }
+    place_measurement();
     events_.resized();
 }
 
@@ -92,10 +119,12 @@ bool Viewport::on_pointer(const PointerEvent& e) {
     }
     if (e.kind == Kind::down) {
         if (e.button != Button::left) { return false; }
-        const auto wanted = model_.hit_split_handle(p, size) ? Drag::split : Drag::press;
+        const auto pixel = model_.hit_pixel(p, size);
+        const auto wanted = model_.hit_split_handle(p, size) ? Drag::split : (measuring_ || (e.modifiers & MK_SHIFT)) && pixel ? Drag::measure : Drag::press;
         if (!capture_pointer()) { return true; }
         drag_ = wanted;
         press_ = last_ = p;
+        if (drag_ == Drag::measure) { model_.measure(*pixel, *pixel); place_measurement(); events_.measured(); }
         return true;
     }
     if (e.kind == Kind::move) {
@@ -103,6 +132,16 @@ bool Viewport::on_pointer(const PointerEvent& e) {
         case Drag::split:
             if (size.width > 1) { model_.set_split_ratio(p.x / size.width); events_.viewChanged(); }
             return true;
+        case Drag::measure: {
+            // The rectangle stops at the edge of the picture.
+            const auto at = model_.dip_to_source(p, size);
+            const auto bounds = model_.active_frame_size();
+            model_.measure(model_.measurement()->from, {std::clamp(static_cast<int>(std::floor(at.x)), 0, bounds.width - 1),
+                std::clamp(static_cast<int>(std::floor(at.y)), 0, bounds.height - 1)});
+            place_measurement();
+            events_.measured();
+            return true;
+        }
         case Drag::press:
             if (std::hypot(p.x - press_.x, p.y - press_.y) < 3) { return true; }
             drag_ = Drag::pan;
@@ -125,6 +164,7 @@ bool Viewport::on_pointer(const PointerEvent& e) {
     const auto finished = std::exchange(drag_, Drag::none);
     release_pointer();
     if (const auto pixel = model_.hit_pixel(p, size); finished == Drag::press && pixel) {
+        model_.clear_measurement();
         model_.center_on_pixel(*pixel);
         events_.viewChanged();
     }

@@ -1,6 +1,6 @@
 # Composia Lens
 
-Magnify and pick colors from a window or monitor. From the repository root,
+Magnify, measure and pick colors from a window or monitor. From the repository root,
 run `.\out\build\release\examples\lens\composia-lens.exe`. Lens captures nothing until you
 choose.
 
@@ -9,6 +9,7 @@ choose.
 - **Choose** opens the Windows capture picker for one window or monitor (Ctrl+O).
 - Drag to pan, click a pixel to inspect it and turn the wheel to zoom. The arrows move one
   pixel, or ten with Shift. G toggles the grid.
+- Shift-drag, or **Measure** (M), draws a rectangle and reports its size in pixels.
 - F, or Space on the picture, freezes it in slot A and resumes. A and B store frames. V
   compares them side by side, with the contrast between the two pixels and its WCAG grade.
   Drag the divider or use the bracket keys to move it. X swaps the slots.
@@ -20,10 +21,10 @@ choose.
 | Source | What it shows |
 | --- | --- |
 | [LensWindow.cpp](LensWindow.cpp) | `ScreenCapture`, the system picker, device loss and commands |
-| [Viewport.cpp](Viewport.cpp) | A `SwapChainSurface` in a `HostedVisual` |
+| [Viewport.cpp](Viewport.cpp) | A `SwapChainSurface` in a `HostedVisual`, with a composition shape over it |
 | [LensRenderer.cpp](LensRenderer.cpp) | A Direct3D shader that magnifies texels and draws the grid |
 | [Panels.cpp](Panels.cpp) | Renderers for the controls and the list of colors |
-| [LensModel.cpp](LensModel.cpp) | Zoom, slots and history without any graphics |
+| [LensModel.cpp](LensModel.cpp) | Zoom, slots, measuring and history without any graphics |
 
 Frames and both slots stay on the GPU. A capture event wakes the window for each new frame,
 and a still or frozen picture leaves it asleep. Sampling reads back one
