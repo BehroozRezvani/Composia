@@ -296,8 +296,8 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
     tool(*center, home, 4, 3, 40, 40);
     root.add(center);
     homeCard_ = center;
-    tool(*zoom_, button(L"Zoom in", L'\uE710', Face::icon, [this] { map_->zoom(2); }), 4, 4, 40, 38);
-    tool(*zoom_, button(L"Zoom out", L'\uE738', Face::icon, [this] { map_->zoom(.5f); }), 4, 43, 40, 38);
+    tool(*zoom_, button(L"Zoom in", L'\uE710', Face::icon, [this] { map_->zoom(1); }), 4, 4, 40, 38);
+    tool(*zoom_, button(L"Zoom out", L'\uE738', Face::icon, [this] { map_->zoom(-1); }), 4, 43, 40, 38);
     root.add(zoom_);
 
     status_ = std::make_shared<Surface>(10, [this](ScopedSurfaceDraw& d, layout::Rect b, const StyleTokens& t) {
@@ -349,7 +349,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
     };
     connections_.push_back(layers_->on_change([this](bool value) {
         map_->streets = value;
-        if (!value && map_->view.zoom > Map::simpleZoom) { map_->zoom(static_cast<float>(Map::simpleZoom / map_->view.zoom)); }
+        map_->zoom(0);   // Within what this layer can show.
         map_->refresh();
         name_layer();
         pause_.start(std::chrono::seconds{1});

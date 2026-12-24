@@ -2,6 +2,7 @@
 #include "../examples/atlas/Atlas.hpp"
 #include <atomic>
 #include <cmath>
+#include <mutex>
 
 using namespace composia;
 using testing::require;
@@ -81,6 +82,44 @@ int tiles(const testing::Options& options) {
     window.rethrow_callback_error();
     require(app.graphics().virtual_update_pending(), "Decoded tiles did not repaint the virtual surface");
     app.commit();
+
+    // Down to the houses, at both ends of the world. The surface is a window on it there.
+    const auto paint = [&] { window.invalidate(); UpdateWindow(window.hwnd()); window.rethrow_callback_error(); app.commit(); };
+    const auto wanted = std::make_shared<std::mutex>();
+    const auto asked = std::make_shared<std::vector<atlas::Tile>>();
+    map.source = std::make_unique<atlas::Tiles>(window.hwnd(), [wanted, asked](atlas::Tile key) {
+        const std::scoped_lock lock{*wanted};
+        asked->push_back(key);
+        return blue();
+    });
+    for (const atlas::Point place : {atlas::Point{179.8722, 122.5}, {359.99, 1}, {0.01, 359}, {179.8722, 122.5}, {179.9, 122.55}}) {
+        map.center(place);
+        map.zoom(40);
+        map.center(place);
+        map.add_stop({180, 180});   // Far away, so its line crosses here.
+        paint();
+        require(std::abs(map.view.level() - 19) < 1e-6, "The map did not reach the deepest level");
+        const double count = 1 << 19;
+        const atlas::Tile middle{19, static_cast<int>(map.view.center.x / 360 * count), static_cast<int>(map.view.center.y / 360 * count)};
+        const auto due = GetTickCount64() + 5000;
+        while (!map.source->pixels(middle)) { require(GetTickCount64() < due, "The street under the center was never loaded"); Sleep(1); }
+        while (PeekMessageW(&message, window.hwnd(), atlas::Tiles::ready, atlas::Tiles::ready, PM_REMOVE)) { DispatchMessageW(&message); }
+        window.rethrow_callback_error();
+    }
+    {
+        const std::scoped_lock lock{*wanted};
+        require(std::ranges::all_of(*asked, [](atlas::Tile key) { return key.x >= 0 && key.y >= 0 && key.x < 1 << key.z && key.y < 1 << key.z; }),
+            "A tile outside the world was requested");
+    }
+    map.clear();
+
+    // Every step is a whole level, whatever the size of the window, so names are never resampled.
+    for (const int width : {900, 1117, 1300}) {
+        SetWindowPos(window.hwnd(), nullptr, 0, 0, width, 700, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        paint();
+        map.zoom(-3);
+        require(std::abs(map.view.level() - std::round(map.view.level())) < 1e-6, "The map stopped between two levels");
+    }
     // Close with both workers blocked. The third request must never start.
     map.source.reset();
     gate->calls = 0;
@@ -108,6 +147,8 @@ int trips(const testing::Options&) {
     trip.add({at(48.8566, 2.3522), L"Paris & <Orly>"});
     trip.add({at(52.52, 13.405), {}});
     require(trip.leg(0) == 0 && std::abs(trip.leg(1) - 343.6) < 1 && std::abs(trip.length() - trip.leg(1) - trip.leg(2)) < 1e-9, "The legs do not add up");
+    const auto near_text = atlas::distance_text(.2904);
+    require(near_text == L"290 m" || near_text == L"0.2 mi", "A short walk is not measured in meters");
     trip.move(2, 0);
     require(trip.stops()[0].name.empty() && trip.stops()[1].name == L"London" && trip.stops()[2].name.starts_with(L"Paris"), "Moving a stop forward lost the order");
     trip.move(0, 2);
@@ -257,7 +298,7 @@ int layers(const testing::Options& options) {
             paint();
         };
         if (first) {
-            map.zoom(1024);
+            map.zoom(10);
             press();
             require(!map.streets && map.view.zoom <= atlas::Map::simpleZoom * 1.01 && map.summary() == L"Choose Streets to look closer" &&
                 layer.tooltip() == L"Show streets from OpenStreetMap", "The simple map did not say where to find more");
@@ -381,8 +422,8 @@ int navigation(const testing::Options& options) {
     SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, click);
     require(map.summary().starts_with(L"1 stop") && !window.pointer_captured(), "Map click did not leave one stop");
     map.clear();
-    map.zoom(1000000);
-    require(map.view.scale() * 360 <= 16777216.01, "Map exceeded the maximum tile resolution");
+    map.zoom(40);
+    require(std::abs(map.view.level() - atlas::View::deepest) < 1e-6, "The deepest zoom is not the last level of tiles");
     paint();
     map.streets = false;
     map.fit();

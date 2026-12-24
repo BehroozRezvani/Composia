@@ -33,7 +33,8 @@ public:
     void mark(std::optional<Point>);
     void render();
     void locate(const Place&);
-    void zoom(float factor);
+    // By powers of two, around a point of the map or its center.
+    void zoom(int levels, std::optional<Point> anchor = {});
     void fit();
     void refresh();
     void pop();
@@ -69,10 +70,15 @@ private:
     std::optional<float> covered_;       // For show_trip, until there is a layout.
     Point anchor_{};
     composia::layout::Point press_{};
+    // Composition limits a surface to 2^24 pixels and places it with floats. Past this many tiles
+    // across, the surface is a window on the world that moves when the view nears its edge.
+    static constexpr int windowTiles = 4096;
     int level_{};
+    Tile base_{};                        // The tile at the surface's corner.
+    float rolled_{};                     // Wheel movement short of a whole level.
     bool pressed_{}, dragging_{}, dirty_{true}, repaint_{true};
     std::uint64_t generation_{};
-    LONG labelWidth_{};
+    int labelLevel_{-1};
 };
 
 class Atlas final : public composia::ElementWindow {

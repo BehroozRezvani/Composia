@@ -6,10 +6,10 @@ plan a trip. From the repository root, run
 `Composia::Controls` and needs no API key. Start with `--offline` to use only
 the embedded Natural Earth map.
 
-![Atlas listing a trip through five cities on the offline map](atlas.png)
+![Atlas showing a walk through the streets of Soho, London](atlas.png)
 
-- Drag the map to pan, or roll the wheel to zoom at the pointer. With the map
-  focused, use arrows to pan, Shift for a larger step, + and − to zoom, and
+- Drag the map to pan, or roll the wheel to zoom at the pointer, down to
+  street names, shops and house numbers. With the map focused, use arrows to pan, Shift for a larger step, + and − to zoom, and
   Home or **World** for the world view. The scale is local to the map center.
 - Press Ctrl+F or click **Search Atlas**. Type a city or country name, or
   paste decimal coordinates such as `51.5074, -0.1278`. Enter selects the
@@ -50,7 +50,10 @@ which asks nothing of any server, and back to **Streets**.
 The map uses Web Mercator to about 85° north and south. A `VirtualSurface`
 retains the viewport and a margin drawn locally. Natural Earth fills in while
 street tiles load or when they are unavailable. Atlas supports tile zoom
-levels 0 through 16. Two workers fetch and decode PNGs off the UI thread.
+levels 0 through 19, and stops only at whole levels, where the names on the
+tiles are as sharp as they were drawn. Composition limits a surface to 2^24
+pixels, so from level 13 the surface is a window that moves over the world.
+Two workers fetch and decode PNGs off the UI thread.
 Dragging a stop repaints only the tiles that it and its two lines cross.
 
 To change providers, set `COMPOSIA_ATLAS_TILE_URL` to an HTTPS template

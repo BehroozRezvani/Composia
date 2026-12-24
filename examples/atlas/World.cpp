@@ -36,10 +36,17 @@ void View::move(Point p) {
     center = {std::clamp<double>(p.x, dx, 360 - dx), std::clamp<double>(p.y, dy, 360 - dy)};
 }
 
-void View::magnify(Point anchor, float factor) {
+double View::level() const { return std::log2(scale() * 360 / 256); }
+
+void View::step(Point anchor, int levels) {
+    const double now = level(), nearest = std::round(now);
+    const double from = levels == 0 || std::abs(now - nearest) < .01 ? nearest : levels > 0 ? std::floor(now) : std::ceil(now);
+    magnify(anchor, std::exp2(from + levels - now));
+}
+
+void View::magnify(Point anchor, double factor) {
     const auto before = at(anchor);
-    // A 2^24-pixel world at z16 keeps Composition's float offset accurate to one pixel.
-    const double maximum = 16777216. / std::max({1.f, size.width, size.height});
+    const double maximum = 256. * (1 << deepest) / std::max({1.f, size.width, size.height});
     zoom = std::clamp(zoom * factor, 1., std::max(1., maximum));
     const auto after = at(anchor);
     move({center.x + before.x - after.x, center.y + before.y - after.y});
@@ -113,6 +120,18 @@ World::World(ID2D1Factory7* factory) {
     places.resize(input.word());
     for (auto& place : places) { place = {input.point(), input.word(), input.text(), input.text()}; }
     std::ranges::sort(places, {}, &Place::name);
+}
+
+bool World::land(Point p) const {
+    bool inside{};
+    for (const auto& feature : features_) {
+        const D2D1_POINT_2F at{static_cast<float>(p.x), static_cast<float>(p.y)};
+        BOOL hit{};
+        if (at.x < feature.box.left || at.x > feature.box.right || at.y < feature.box.top || at.y > feature.box.bottom ||
+            FAILED(feature.path->FillContainsPoint(at, nullptr, 0.001f, &hit)) || !hit) { continue; }
+        inside = !feature.lake;   // The lakes come after the land.
+    }
+    return inside;
 }
 
 void World::draw(ID2D1RenderTarget& dc, composia::layout::Point origin, float scale, Size size, ID2D1Brush* land,

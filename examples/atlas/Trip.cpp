@@ -77,6 +77,7 @@ std::wstring distance_text(double kilometers) {
         return GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IMEASURE | LOCALE_RETURN_NUMBER, reinterpret_cast<PWSTR>(&system),
             sizeof(system) / sizeof(wchar_t)) && system == 1;
     }();
+    if (!miles && kilometers > 0 && kilometers < .9995) { return std::format(L"{:.0f} m", kilometers * 1000); }
     const double value = miles ? kilometers / 1.609344 : kilometers;
     return std::format(L"{:.{}f} {}", value, value < 1000 ? 1 : 0, miles ? L"mi" : L"km");
 }

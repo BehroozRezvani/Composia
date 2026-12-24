@@ -20,7 +20,13 @@ struct View {
     Point at(Point screen) const;
     Point screen(Point location) const;
     void move(Point location);
-    void magnify(Point anchor, float factor);
+    void magnify(Point anchor, double factor);
+    // Street tiles are pictures 256 pixels wide, 2^level of them around the world. Level 19 shows
+    // house numbers and is the last.
+    static constexpr int deepest = 19;
+    double level() const;
+    // To the next whole level, or with 0 to the nearest. Only there do names look as they were drawn.
+    void step(Point anchor, int levels);
 };
 
 double distance(Point a, Point b);
@@ -37,6 +43,7 @@ class World {
 public:
     explicit World(ID2D1Factory7*);
     std::vector<Place> places;
+    bool land(Point) const;
     void draw(ID2D1RenderTarget&, composia::layout::Point origin, float scale, Size size, ID2D1Brush* land,
               ID2D1Brush* water, ID2D1Brush* border = nullptr) const;
 private:

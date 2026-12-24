@@ -45,7 +45,9 @@ void Map::on_layout_updated() {
     layer.Offset({b.x, b.y, 0});
     view.size = {b.width, b.height};
     if (const auto covered = std::exchange(covered_, std::nullopt)) { show_trip(*covered); }
-    view.magnify({b.width / 2, b.height / 2}, 1);
+    // A new size keeps the level and shows more or less of the map. The world still fills the window.
+    if (streets && view.zoom > 1) { view.step({b.width / 2, b.height / 2}, 0); }
+    else { view.magnify({b.width / 2, b.height / 2}, 1); }
     update();
 }
 
@@ -57,8 +59,10 @@ void Map::fit() {
     update();
 }
 
-void Map::zoom(float factor) {
-    view.magnify({view.size.width / 2, view.size.height / 2}, streets ? factor : std::min(factor, static_cast<float>(simpleZoom / view.zoom)));
+void Map::zoom(int levels, std::optional<Point> anchor) {
+    const auto at = anchor.value_or(Point{view.size.width / 2, view.size.height / 2});
+    if (streets) { view.step(at, levels); }
+    else { view.magnify(at, std::min(std::exp2(levels), simpleZoom / view.zoom)); }
     update();
 }
 
@@ -74,8 +78,10 @@ void Map::mark(std::optional<Point> p) {
 
 void Map::locate(const Place& place) {
     marker_ = place.at;
-    view.zoom = place.country.empty() ? 8.f : (streets ? 2048.f : 32.f);
-    view.magnify({view.size.width / 2, view.size.height / 2}, 1);
+    // A country, a city, or the streets around a pasted position.
+    view.zoom = place.country.empty() ? 8 : !streets ? 32 : place.rank == 11 ? 16384 : 2048;
+    if (streets) { view.step({view.size.width / 2, view.size.height / 2}, 0); }
+    else { view.magnify({view.size.width / 2, view.size.height / 2}, 1); }
     view.move(place.at);
     refresh();
 }
@@ -99,8 +105,9 @@ void Map::show_trip(float covered) {
     if (view.size.width - covered < 4 * edge) { covered = 0; }
     view.zoom = 1;
     const auto fits = [&](float room, double extent) { return (room - 2 * edge) / (std::max(extent, 1e-6) * view.scale()); };
-    view.zoom = std::min({fits(view.size.width - covered, east.at.x - west.at.x), fits(view.size.height, south.at.y - north.at.y), streets ? 2048. : 32.});
-    view.magnify({view.size.width / 2, view.size.height / 2}, 1);
+    view.zoom = std::min({fits(view.size.width - covered, east.at.x - west.at.x), fits(view.size.height, south.at.y - north.at.y), streets ? 32768. : 32.});
+    if (streets) { view.step({view.size.width / 2, view.size.height / 2}, -1); }   // The whole level that still fits it.
+    else { view.magnify({view.size.width / 2, view.size.height / 2}, 1); }
     view.move({(west.at.x + east.at.x) / 2 - covered / 2 / view.scale(), (north.at.y + south.at.y) / 2});
     refresh();
 }
@@ -138,9 +145,10 @@ void Map::damage(std::size_t stop) {
         top = std::min(top, route[i].at.y);
         bottom = std::max(bottom, route[i].at.y);
     }
-    const double scale = tiles_->size().cx / 360.;
-    tiles_->invalidate({static_cast<LONG>(left * scale) - 10, static_cast<LONG>(top * scale) - 10,
-        static_cast<LONG>(right * scale) + 10, static_cast<LONG>(bottom * scale) + 10});
+    // On the surface, which can be a part of the world.
+    const double scale = 256. * (1 << level_) / 360, width = tiles_->size().cx;
+    const auto across = [&](double at, int base, int by) { return static_cast<LONG>(std::clamp(at * scale - 256. * base + by, 0., width)); };
+    tiles_->invalidate({across(left, base_.x, -10), across(top, base_.y, -10), across(right, base_.x, 10), across(bottom, base_.y, 10)});
 }
 
 void Map::drag_stop(std::size_t stop, Point to) {
@@ -189,9 +197,11 @@ std::wstring Map::summary() const {
 bool Map::on_pointer(const PointerEvent& e) {
     using Kind = PointerEvent::Kind;
     if (e.kind == Kind::wheel) {
-        const auto factor = std::exp2(e.wheelDelta / 2);
-        view.magnify({e.position.x, e.position.y}, streets ? factor : std::min(factor, static_cast<float>(simpleZoom / view.zoom)));
-        update();
+        // A notch is a level. A touchpad rolls in small parts, which add up to one.
+        rolled_ += std::abs(e.wheelDelta) >= 1 ? e.wheelDelta : e.wheelDelta / 2;
+        const auto levels = static_cast<int>(rolled_);
+        rolled_ -= static_cast<float>(levels);
+        if (levels) { zoom(levels, Point{e.position.x, e.position.y}); }
         return true;
     }
     if (e.kind == Kind::down && e.button == PointerEvent::Button::left) {
@@ -246,8 +256,8 @@ bool Map::on_key(const KeyEvent& e) {
     case VK_RIGHT: p.x += step; break;
     case VK_UP: p.y -= step; break;
     case VK_DOWN: p.y += step; break;
-    case VK_ADD: case VK_OEM_PLUS: zoom(2); return true;
-    case VK_SUBTRACT: case VK_OEM_MINUS: zoom(0.5f); return true;
+    case VK_ADD: case VK_OEM_PLUS: zoom(1); return true;
+    case VK_SUBTRACT: case VK_OEM_MINUS: zoom(-1); return true;
     case VK_HOME: fit(); return true;
     case VK_RETURN: if (!(e.keyData & (1L << 30))) { add_stop(p); } return true;
     case VK_BACK: pop(); return true;
@@ -290,12 +300,24 @@ void Map::render() {
         return;
     }
     const auto width = view.scale() * 360;
-    level_ = std::clamp(static_cast<int>(std::round(std::log2(width / 256))), 0, 16);
+    const int before = std::exchange(level_, std::clamp(static_cast<int>(std::round(std::log2(width / 256))), 0, View::deepest));
     // Keep the viewport within the decoded tile budget even on very large displays.
     while (level_ > 0 && (view.size.width * (1 << level_) / width + 2) *
            (view.size.height * (1 << level_) / width + 2) > 512) { --level_; }
-    const LONG pixels = 256 << level_;
-    const float level = static_cast<float>(pixels);
+    const int count = 1 << level_, side = std::min(count, windowTiles);
+    const LONG pixels = 256 * side;
+    const double ratio = width / (256. * count);
+    const auto corner = view.screen({});   // Of the world.
+    // The world's tiles in view, then where the surface has to be to hold them.
+    const auto first = [&](double at) { return static_cast<int>(std::floor(-at / ratio / 256)); };
+    const auto last = [&](double at, float extent) { return static_cast<int>(std::floor((extent - at) / ratio / 256)); };
+    const Tile low{level_, first(corner.x), first(corner.y)}, high{level_, last(corner.x, view.size.width), last(corner.y, view.size.height)};
+    const auto holds = [&](int base, int from, int to) { return (base == 0 || from > base) && (base + side == count || to < base + side - 1); };
+    if (before != level_ || !holds(base_.x, low.x, high.x) || !holds(base_.y, low.y, high.y)) {
+        const auto around = [&](int from, int to) { return std::clamp((from + to - side) / 2, 0, count - side); };
+        base_ = {level_, around(low.x, high.x), around(low.y, high.y)};
+        repaint_ = true;
+    }
     // Recreate at the current zoom. A resized virtual surface can revert to its
     // original extent when Composition replaces the rendering device.
     if (!tiles_ || generation_ != app_.graphics().generation()) {
@@ -308,20 +330,22 @@ void Map::render() {
         const auto rgb = look.highContrast ? look.colors.highlight : 0xFF7030u;
         cursor_.Brush(app_.compositor().CreateColorBrush({255, GetBValue(rgb), GetGValue(rgb), GetRValue(rgb)}));
     }
-    if (pixels != labelWidth_) { place_names(level / 360); labelWidth_ = static_cast<LONG>(level); }
-    const double ratio = width / pixels;
-    const auto origin = view.screen({});
+    if (level_ != labelLevel_) { place_names(256.f * static_cast<float>(count) / 360); labelLevel_ = level_; }
+    const bool whole = std::abs(ratio - 1) < 1e-4;
+    Point origin{corner.x + 256. * base_.x * ratio, corner.y + 256. * base_.y * ratio};
+    // At a whole level each map pixel gets one of its own on the screen, and names stay sharp.
+    if (whole) {
+        const double dots = host_window()->scale();
+        origin = {std::round(origin.x * dots) / dots, std::round(origin.y * dots) / dots};
+    }
     const RECT visible{static_cast<LONG>(std::floor(-origin.x / ratio)), static_cast<LONG>(std::floor(-origin.y / ratio)),
         static_cast<LONG>(std::ceil((view.size.width - origin.x) / ratio)),
         static_cast<LONG>(std::ceil((view.size.height - origin.y) / ratio))};
     if (source) {
         std::vector<Tile> keys;
-        const int count = 1 << level_;
         if (streets) {
-            for (int y = std::max(0L, visible.top / 256); y < count && y * 256 < visible.bottom; ++y) {
-                for (int x = std::max(0L, visible.left / 256); x < count && x * 256 < visible.right; ++x) {
-                    keys.push_back({level_, x, y});
-                }
+            for (int y = std::max(0, low.y); y <= std::min(high.y, count - 1); ++y) {
+                for (int x = std::max(0, low.x); x <= std::min(high.x, count - 1); ++x) { keys.push_back({level_, x, y}); }
             }
         }
         std::ranges::sort(keys, {}, [&](Tile key) {
@@ -331,13 +355,15 @@ void Map::render() {
         // Overscan can already contain the local fallback. Only invalidate tiles
         // completed at this zoom, including notifications queued behind this paint.
         for (auto key : source->request(std::move(keys))) {
-            if (key.z == level_) {
-                tiles_->invalidate({256 * key.x, 256 * key.y, 256 * key.x + 256, 256 * key.y + 256});
+            if (key.z == level_ && key.x >= base_.x && key.y >= base_.y && key.x < base_.x + side && key.y < base_.y + side) {
+                const LONG x = 256 * (key.x - base_.x), y = 256 * (key.y - base_.y);
+                tiles_->invalidate({x, y, x + 256, y + 256});
             }
         }
     }
     tiles_->update(visible, [this](ScopedSurfaceDraw& d, const RECT& rect) { tile(d, rect); });
-    brush_.Scale({static_cast<float>(ratio), static_cast<float>(ratio)});
+    const auto drawn = whole ? 1.f : static_cast<float>(ratio);
+    brush_.Scale({drawn, drawn});
     brush_.Offset({static_cast<float>(origin.x), static_cast<float>(origin.y)});
     generation_ = app_.graphics().generation();
     dirty_ = repaint_ = false;
@@ -373,28 +399,30 @@ void Map::tile(ScopedSurfaceDraw& draw, const RECT& tile) {
     const auto land = look.highContrast ? c.buttonFace : look.dark ? 0x395349u : 0xF6F4E5u;
     const auto border = look.highContrast ? c.windowText : look.dark ? 0x93A99Au : 0x819B8Du;
     const auto ink = look.highContrast ? c.windowText : look.dark ? 0xFFFAEBu : 0x203E45u;
-    const auto accent = look.highContrast ? c.hotlight : look.dark ? 0xFFAD80u : 0xCA432Bu;
     const auto& dc = draw.context();
     dc->Clear(D2D1::ColorF(water));
-    const float mapWidth = static_cast<float>(tiles_->size().cx);
-    const float scale = mapWidth / 360;
-    const layout::Point origin{static_cast<float>(-tile.left), static_cast<float>(-tile.top)};
     constexpr float w = 256, h = 256;
-    const auto data = source && streets ? source->pixels({level_, tile.left / 256, tile.top / 256}) : nullptr;
+    const Tile key{level_, base_.x + tile.left / 256, base_.y + tile.top / 256};
+    const double mapWidth = 256. * (1 << level_);
+    const auto near_tile = [&](Point p) { return Point{p.x * mapWidth / 360 - 256. * key.x, p.y * mapWidth / 360 - 256. * key.y}; };
+    const auto dot = [](Point p) { return D2D1_POINT_2F{static_cast<float>(p.x), static_cast<float>(p.y)}; };
+    const auto pixel = [&](Point p) { return dot(near_tile(p)); };
+    const auto data = source && streets ? source->pixels(key) : nullptr;
+    // The street map is light in either theme.
+    const auto accent = look.highContrast ? c.hotlight : look.dark && !data ? 0xFFAD80u : 0xCA432Bu;
     if (data) {
         wil::com_ptr<ID2D1Bitmap1> bitmap;
         const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
         THROW_IF_FAILED(dc->CreateBitmap({256, 256}, data->data(), 1024, &props, bitmap.put()));
         dc->DrawBitmap(bitmap.get(), {0, 0, w, h});
-    } else {
-        world.draw(*dc.get(), origin, scale, {w, h}, draw.solid_brush(land),
-                   draw.solid_brush(water), draw.solid_brush(border));
+    } else if (level_ <= 14) {
+        world.draw(*dc.get(), {-256.f * static_cast<float>(key.x), -256.f * static_cast<float>(key.y)}, static_cast<float>(mapWidth / 360),
+                   {w, h}, draw.solid_brush(land), draw.solid_brush(water), draw.solid_brush(border));
+    } else if (world.land({(key.x + .5) * 256 * 360 / mapWidth, (key.y + .5) * 256 * 360 / mapWidth})) {
+        // The outlines are far coarser than a tile here, and floats would misplace them.
+        dc->Clear(D2D1::ColorF(land));
     }
-    const auto pixel = [&](Point p) {
-        return D2D1_POINT_2F{static_cast<float>(p.x * mapWidth / 360 + origin.x),
-                            static_cast<float>(p.y * mapWidth / 360 + origin.y)};
-    };
 
     for (const auto& place : world.places) {
         const auto p = pixel(place.at);
@@ -414,20 +442,35 @@ void Map::tile(ScopedSurfaceDraw& draw, const RECT& tile) {
         dc->DrawEllipse({p, 8, 8}, draw.solid_brush(0xFFFFFF), 6);
         dc->DrawEllipse({p, 8, 8}, draw.solid_brush(accent), 3);
     }
+    // Close in, the next stop can be a hundred million pixels away. Draw only the part near the tile.
+    const auto leg = [&](Point a, Point b) {
+        double from{}, to{1};
+        for (const auto axis : {&Point::x, &Point::y}) {
+            const double by = b.*axis - a.*axis;
+            if (std::abs(by) < 1e-9) { if (a.*axis < -8 || a.*axis > w + 8) { return; } continue; }
+            const double enter = (-8 - a.*axis) / by, leave = (w + 8 - a.*axis) / by;
+            from = std::max(from, std::min(enter, leave));
+            to = std::min(to, std::max(enter, leave));
+        }
+        if (from >= to) { return; }
+        const auto along = [&](double t) { return dot({a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t}); };
+        dc->DrawLine(along(from), along(to), draw.solid_brush(accent), 3);
+    };
     const auto& route = trip_.stops();
     for (std::size_t i = 0; i < route.size(); ++i) {
         const auto p = pixel(route[i].at);
         if (i) {
-            auto a = pixel(route[i - 1].at);
-            if (std::abs(a.x - p.x) > mapWidth / 2) {
-                const auto shift = a.x < p.x ? mapWidth : -mapWidth;
-                dc->DrawLine(a, {p.x - shift, p.y}, draw.solid_brush(accent), 3);
+            auto a = near_tile(route[i - 1].at);
+            const auto b = near_tile(route[i].at);
+            if (std::abs(a.x - b.x) > mapWidth / 2) {
+                const auto shift = a.x < b.x ? mapWidth : -mapWidth;
+                leg(a, {b.x - shift, b.y});
                 a.x += shift;
             }
-            dc->DrawLine(a, p, draw.solid_brush(accent), 3);
+            leg(a, b);
         }
-        dc->FillEllipse({p, 6, 6}, draw.solid_brush(accent));
-        dc->FillEllipse({p, 3, 3}, draw.solid_brush(land));
+        dc->FillEllipse({p, 7, 7}, draw.solid_brush(accent));
+        dc->FillEllipse({p, 3, 3}, draw.solid_brush(data ? 0xFFFFFF : land));
     }
 }
 }

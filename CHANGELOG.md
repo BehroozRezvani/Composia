@@ -184,8 +184,8 @@ an intermediate checkout should assign the wheel fields by name.
   parts that move. Running times carry on while it is closed.
 - The lens example follows the pointer across monitors, measures in pixels, saves frames as
   PNG and exports the colors it keeps.
-- Atlas shows OpenStreetMap street tiles and includes a Natural Earth map for
-  offline use. Search the local index or paste coordinates, plan a trip by
+- Atlas shows OpenStreetMap street tiles down to house numbers and includes a
+  Natural Earth map for offline use. Search the local index or paste coordinates, plan a trip by
   dragging its stops, save it as GPX and open directions between two stops in a
   browser. Bookmarks and the trip are kept between runs.
 
