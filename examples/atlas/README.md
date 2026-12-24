@@ -21,8 +21,9 @@ the embedded Natural Earth map and the areas you downloaded.
 - Press Ctrl+F or click **Search Atlas**. Type the start of any word in
   the name of a country or of a town with 500 people or more, or paste
   decimal coordinates such as `51.5074, -0.1278`. Accents do not matter.
-  Large and near places come first. In a downloaded area, search also finds
-  streets, stations, parks, lakes and parts of town. Enter selects the first
+  Large and near places come first. Search also finds streets, stations,
+  parks, lakes and parts of town in a downloaded area, and those you have
+  seen up close on the **Drawn** map. Enter selects the first
   match. Use the arrows to browse. **Cities** and **Countries** list the
   largest ones. Escape or a click on the map closes the results.
 - **Bookmark** adds a result to **Saved**. Press it again to remove it.
@@ -39,7 +40,8 @@ the embedded Natural Earth map and the areas you downloaded.
   units of your region. The lines sketch the trip and do not follow roads.
 - Right-click the map to add or remove a stop, center the map or copy the
   coordinates of that point.
-- Bookmarks, the trip, the view and the downloaded areas are kept in
+- Bookmarks, the trip, the view, the downloaded areas and the names you
+  have seen are kept in
   `%LOCALAPPDATA%\Composia\Atlas` for the next start.
 - **Web search ↗** sends the search text to OpenStreetMap in your browser.
   The directions arrow in the search bar opens the last stop, selected
@@ -93,7 +95,9 @@ A download holds every level of the area in `offline.db`, a SQLite database
 that Windows' own `winsqlite3` reads and writes. It keeps to what OpenFreeMap
 allows for one that a user starts: up to 3,000 tiles and 50 MB, four at a
 time. Tiles younger than 30 days are not asked for again, and areas share
-the ones they have in common. **Streets** falls back to a downloaded area
+the ones they have in common. The file also keeps the names of the last 2,000
+tiles of level 14 that you looked at on the **Drawn** map. Delete it to forget
+them all. **Streets** falls back to a downloaded area
 when its server does not answer.
 
 To use another server, set `COMPOSIA_ATLAS_SHAPE_URL` to the HTTPS address of

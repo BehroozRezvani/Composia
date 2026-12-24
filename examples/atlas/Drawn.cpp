@@ -35,7 +35,8 @@ std::string user_language() {
     return winrt::to_string(name);
 }
 
-Drawn::Drawn(Stored stored, Fetch online) : stored_(std::move(stored)), online_(std::move(online)), language_(user_language()) {}
+Drawn::Drawn(Stored stored, Fetch online, std::function<void(Tile, const Shapes&)> seen)
+    : stored_(std::move(stored)), online_(std::move(online)), seen_(std::move(seen)), language_(user_language()) {}
 
 std::shared_ptr<Drawn::Sheet> Drawn::sheet(Tile key, bool online) {
     std::promise<std::shared_ptr<Sheet>> made;
@@ -53,10 +54,11 @@ std::shared_ptr<Drawn::Sheet> Drawn::sheet(Tile key, bool online) {
     lock.unlock();
 
     std::shared_ptr<Sheet> sheet;
-    bool busy{};
+    bool busy{}, asked{};
     try {
         auto bytes = stored_ ? stored_(key) : std::vector<unsigned char>{};
         if (bytes.empty() && online && online_) {
+            asked = true;
             auto answer = online_(key);
             busy = answer.busy();
             bytes = std::move(answer.bytes);
@@ -68,6 +70,7 @@ std::shared_ptr<Drawn::Sheet> Drawn::sheet(Tile key, bool online) {
         }
     } catch (...) { LOG_CAUGHT_EXCEPTION(); }
     made.set_value(sheet);
+    if (sheet && asked && seen_) { seen_(key, sheet->shapes); }
 
     lock.lock();
     if (!sheet) {

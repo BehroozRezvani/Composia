@@ -555,8 +555,12 @@ void Atlas::show_layer(Layer choice) {
     map_->pale = !night;
     if (!drawn_) {
         Drawn::Stored stored;
-        if (offline_) { stored = [offline = offline_](Tile key) { return offline->shapes(key); }; }
-        drawn_ = std::make_shared<Drawn>(std::move(stored), online_ ? shapes_ : Offline::Get{});
+        std::function<void(Tile, const Shapes&)> seen;
+        if (offline_) {
+            stored = [offline = offline_](Tile key) { return offline->shapes(key); };
+            seen = [offline = offline_](Tile key, const Shapes& shapes) { offline->remember(key, shapes); };
+        }
+        drawn_ = std::make_shared<Drawn>(std::move(stored), online_ ? shapes_ : Offline::Get{}, std::move(seen));
     }
     if (layer == Layer::drawn) { map_->source->use([drawn = drawn_, night](Tile key) { return drawn->picture(key, night); }); }
     if (layer == Layer::streets) {
@@ -809,8 +813,8 @@ void Atlas::go() {
     focus_element(*results_);
 }
 
-// Everything by that name, the best first: what Atlas labels itself, the towns of the world and
-// what is in the downloaded areas.
+// Everything by that name, the best first: what Atlas labels itself, the towns of the world, and
+// the streets in downloaded areas or seen before.
 void Atlas::look_up(const std::wstring& query) {
     const auto wanted = fold(query);
     const auto& places = map_->world.places;

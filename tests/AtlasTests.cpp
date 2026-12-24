@@ -508,6 +508,21 @@ int offline(const testing::Options&) {
     const auto heavy = fetch(store, area(5000.1, 0, 5000.9, .9), [&](Tile) { return atlas::Http::Answer{noise, 200}; });
     require(heavy.state == State::full && heavy.bytes < Offline::mostBytes + Offline::parallel * 6'100'000, "The size of a download has no limit");
 
+    // Names that were only seen are kept without their tiles, the last ones of them.
+    {
+        Offline glance{folder / L"seen.db"};
+        const auto shapes = atlas::read_shapes(countryside(town), "en");
+        glance.remember({13, 4093, 2723}, shapes);
+        require(!std::filesystem::exists(folder / L"seen.db"), "Names were kept from a level without streets");
+        glance.remember(town, shapes);
+        glance.remember(town, shapes);
+        require(glance.search(L"lane", {}).size() == 1 && glance.search(L"testford", {}).size() == 1 && glance.areas().empty() && glance.shapes(town).empty(), "The names of a tile that was seen were not kept, or more than them");
+    }
+    Offline glance{folder / L"seen.db"};
+    require(glance.search(L"lane", {}).size() == 1, "The names that were seen did not outlive the store");
+    for (int i = 0; i < Offline::mostSeen + 100; ++i) { glance.remember({town.z, i, 1}, {}); }
+    require(glance.search(L"lane", {}).empty(), "The names of tiles seen long ago are never forgotten");
+
     // A place it cannot write to.
     std::filesystem::create_directories(folder / L"taken.db");
     Offline blocked{folder / L"taken.db"};
@@ -785,6 +800,25 @@ int downloads(const testing::Options& options) {
         THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd()));
         window.rethrow_callback_error();
     };
+    // A street on the drawn map can be found once it was seen.
+    open->SetEvent();
+    run(true, [&](atlas::Atlas& window, Element& root, atlas::Map& map, auto&& paint, auto&& until, auto&&) {
+        window.show_layer(Layer::drawn);
+        map.zoom(16 - static_cast<int>(std::lround(map.view.level())));
+        map.center(home);
+        paint();
+        auto& search = *find<TextBox>(root);
+        window.focus_element(search);
+        until([&] {
+            search.set_text(search.text().ends_with(L'7') ? L"lane 8186 544" : L"lane 8186 5447");
+            const auto* list = find<controls::List>(root);
+            return list && list->items().count == 1 && list->items().label(0) == L"Lane 8186 5447, Testford";
+        }, "A street that was seen cannot be found");
+        window.show_layer(Layer::streets);
+        map.fit();
+    });
+    open->ResetEvent();
+    *calls = 0;
     run(true, [&](atlas::Atlas& window, Element& root, atlas::Map& map, auto&& paint, auto&& until, auto&& press) {
         press(L"Offline");
         auto* list = find<controls::List>(root);

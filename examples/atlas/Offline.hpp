@@ -12,11 +12,11 @@ struct sqlite3;
 
 namespace atlas {
 
-// Areas of the drawn map kept in one file, with an index of their names. Windows brings the
-// database. Reading never waits for a download that writes.
+// Areas of the drawn map kept in one file, with an index of their names and of those seen elsewhere.
+// Windows brings the database. Reading never waits for a download that writes.
 class Offline {
 public:
-    // The file appears with the first download. One that cannot be read counts as empty.
+    // The file appears with the first download or name. One that cannot be read counts as empty.
     explicit Offline(std::filesystem::path file);
     ~Offline();
     Offline(const Offline&) = delete;
@@ -51,6 +51,10 @@ public:
     void download(const Bounds&, Get, std::string language, std::function<void(Progress)> report);
     void stop() noexcept { worker_.request_stop(); }
 
+    // Keeps the names of a tile that was only looked at, for the last tiles of the closest level.
+    // From any thread.
+    static constexpr int mostSeen = 2000;
+    void remember(Tile, const Shapes&);
     // Places, stations, streets, parks and lakes, the best first.
     [[nodiscard]] std::vector<Found> search(std::wstring_view query, Point from, std::size_t most = 40) const;
 
@@ -59,6 +63,8 @@ private:
     using Database = std::unique_ptr<sqlite3, Close>;
     struct Spot { std::wstring name; Caption kind{}; double x{}, y{}; };
     Database open(bool create) const;
+    void show_reader();   // Once there is a file.
+    static void index(sqlite3*, Tile, const Shapes&);
     std::size_t store(sqlite3*, std::int64_t area, Tile, const std::vector<unsigned char>&, const std::string& language);
     // "Soho, London" for a street, or "London" for an area. With the reader locked.
     [[nodiscard]] std::wstring around(double x, double y, bool precise) const;
@@ -66,6 +72,8 @@ private:
     std::filesystem::path file_;
     mutable std::mutex reading_;
     mutable Database reader_;
+    std::mutex writing_;
+    Database writer_;                        // For the names of tiles that were looked at.
     mutable std::vector<Spot> places_;       // For the names around a street.
     mutable std::atomic<bool> stale_{true};
     std::jthread worker_;

@@ -11,6 +11,8 @@ namespace atlas {
 namespace {
 constexpr int closest = 14;
 constexpr int month = 30 * 24 * 60 * 60;
+constexpr auto unused = "DELETE FROM names WHERE NOT EXISTS(SELECT 1 FROM tiles t WHERE t.z=14 AND t.x=names.tx AND t.y=names.ty)"
+    " AND NOT EXISTS(SELECT 1 FROM seen s WHERE s.x=names.tx AND s.y=names.ty)";
 constexpr auto forget = "DELETE FROM members WHERE area NOT IN (SELECT id FROM areas)";
 
 struct Finish { void operator()(sqlite3_stmt* s) const noexcept { sqlite3_finalize(s); } };
@@ -107,6 +109,7 @@ Offline::Database Offline::open(bool create) const {
                 "CREATE TABLE IF NOT EXISTS areas(id INTEGER PRIMARY KEY, name TEXT, west REAL, south REAL, east REAL, north REAL, bytes INTEGER, whole INTEGER);"
                 "CREATE TABLE IF NOT EXISTS members(area INTEGER, z INTEGER, x INTEGER, y INTEGER, PRIMARY KEY(area, z, x, y)) WITHOUT ROWID;"
                 "CREATE TABLE IF NOT EXISTS names(id INTEGER PRIMARY KEY, key TEXT, name TEXT, kind INTEGER, x REAL, y REAL, tx INTEGER, ty INTEGER);"
+                "CREATE TABLE IF NOT EXISTS seen(id INTEGER PRIMARY KEY, x INTEGER, y INTEGER, UNIQUE(x, y));"
                 "CREATE INDEX IF NOT EXISTS name_tiles ON names(tx, ty); CREATE INDEX IF NOT EXISTS name_kinds ON names(kind); PRAGMA user_version=1");
         }
         Query version{db.get(), "PRAGMA user_version"};
@@ -115,7 +118,38 @@ Offline::Database Offline::open(bool create) const {
     } catch (const std::exception&) { LOG_CAUGHT_EXCEPTION(); return {}; }
 }
 
+void Offline::show_reader() {
+    const std::scoped_lock lock{reading_};
+    if (!reader_) { reader_ = open(false); }
+}
+
+void Offline::remember(Tile key, const Shapes& shapes) {
+    if (key.z != closest) { return; }
+    const std::scoped_lock lock{writing_};
+    try {
+        if (!writer_ && !(writer_ = open(true))) { return; }
+        auto* db = writer_.get();
+        {
+            Query known{db, "SELECT 1 FROM tiles WHERE z=14 AND x=?1 AND y=?2 UNION ALL SELECT 1 FROM seen WHERE x=?1 AND y=?2"};
+            if (known.with(key.x, key.y).row()) { return; }
+        }
+        Change change{db};
+        index(db, key, shapes);
+        Query{db, "INSERT INTO seen(x, y) VALUES(?1, ?2)"}.with(key.x, key.y).run();
+        // The oldest go a hundred at a time, since that looks through all names.
+        const auto last = sqlite3_last_insert_rowid(db);
+        if (last % 100 == 0) {
+            Query{db, "DELETE FROM seen WHERE id <= ?1"}.with(last - mostSeen).run();
+            run(db, unused);
+        }
+        change.commit();
+        stale_ = true;
+    } catch (const std::exception&) { LOG_CAUGHT_EXCEPTION(); return; }
+    show_reader();
+}
+
 std::vector<Offline::Area> Offline::areas() const {
+
     std::vector<Area> result;
     const std::scoped_lock lock{reading_};
     if (!reader_) { return result; }
@@ -166,22 +200,24 @@ std::size_t Offline::store(sqlite3* db, std::int64_t area, Tile key, const std::
     Change change{db};
     Query{db, "INSERT OR REPLACE INTO tiles VALUES(?1, ?2, ?3, CAST(strftime('%s', 'now') AS INTEGER), ?4)"}.with(key.z, key.x, key.y, packed).run();
     Query{db, "INSERT OR IGNORE INTO members VALUES(?1, ?2, ?3, ?4)"}.with(area, key.z, key.x, key.y).run();
-    if (key.z == closest) {
-        Query{db, "DELETE FROM names WHERE tx=?1 AND ty=?2"}.with(key.x, key.y).run();
-        Query insert{db, "INSERT INTO names(key, name, kind, x, y, tx, ty) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)"};
-        const double count = 1 << closest;
-        for (const auto& text : shapes.texts) {
-            if (text.kind == Caption::number) { continue; }
-            const auto p = shapes.points[text.first + text.count / 2];
-            if (p.x < 0 || p.y < 0 || p.x >= 1 || p.y >= 1) { continue; }   // A neighbor has it.
-            const auto shown = text.local.empty() ? text.name : text.name + L"  " + text.local;
-            insert.with(fold(text.local.empty() ? text.name : text.name + L"\n" + text.local), shown, static_cast<int>(text.kind),
-                (key.x + static_cast<double>(p.x)) / count, (key.y + static_cast<double>(p.y)) / count, key.x, key.y).run();
-        }
-    }
+    if (key.z == closest) { index(db, key, shapes); }
     change.commit();
     stale_ = true;
     return packed.size();
+}
+
+void Offline::index(sqlite3* db, Tile key, const Shapes& shapes) {
+    Query{db, "DELETE FROM names WHERE tx=?1 AND ty=?2"}.with(key.x, key.y).run();
+    Query insert{db, "INSERT INTO names(key, name, kind, x, y, tx, ty) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)"};
+    const double count = 1 << closest;
+    for (const auto& text : shapes.texts) {
+        if (text.kind == Caption::number) { continue; }
+        const auto p = shapes.points[text.first + text.count / 2];
+        if (p.x < 0 || p.y < 0 || p.x >= 1 || p.y >= 1) { continue; }   // A neighbor has it.
+        const auto shown = text.local.empty() ? text.name : text.name + L"  " + text.local;
+        insert.with(fold(text.local.empty() ? text.name : text.name + L"\n" + text.local), shown, static_cast<int>(text.kind),
+            (key.x + static_cast<double>(p.x)) / count, (key.y + static_cast<double>(p.y)) / count, key.x, key.y).run();
+    }
 }
 
 void Offline::download(const Bounds& bounds, Get get, std::string language, std::function<void(Progress)> report) {
@@ -194,7 +230,7 @@ void Offline::download(const Bounds& bounds, Get get, std::string language, std:
             const auto wanted = tiles(bounds);
             const auto db = open(true);
             if (!db) { end(State::unsaved); return; }
-            { const std::scoped_lock lock{reading_}; if (!reader_) { reader_ = open(false); } }
+            show_reader();
             Query{db.get(), "INSERT INTO areas(name, west, south, east, north, bytes, whole) VALUES('', ?1, ?2, ?3, ?4, 0, 0)"}.with(bounds.west, bounds.south, bounds.east, bounds.north).run();
             const auto area = sqlite3_last_insert_rowid(db.get());
 
@@ -268,8 +304,8 @@ void Offline::remove(std::int64_t area, std::function<void()> done) {
                 Change change{db.get()};
                 Query{db.get(), "DELETE FROM areas WHERE id=?1"}.with(area).run();
                 run(db.get(), forget);
-                run(db.get(), "DELETE FROM tiles WHERE NOT EXISTS(SELECT 1 FROM members m WHERE m.z=tiles.z AND m.x=tiles.x AND m.y=tiles.y);"
-                    "DELETE FROM names WHERE NOT EXISTS(SELECT 1 FROM tiles t WHERE t.z=14 AND t.x=names.tx AND t.y=names.ty)");
+                run(db.get(), "DELETE FROM tiles WHERE NOT EXISTS(SELECT 1 FROM members m WHERE m.z=tiles.z AND m.x=tiles.x AND m.y=tiles.y)");
+                run(db.get(), unused);
                 change.commit();
                 stale_ = true;
                 run(db.get(), "PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE)");
