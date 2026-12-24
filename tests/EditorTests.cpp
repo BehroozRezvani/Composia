@@ -258,6 +258,19 @@ int tabs(const testing::Options& options) {
         require(workspace.recent().size() == 2 && workspace.recent().front() == second, "The recent files are out of order");
         require(window.document().focused(), "Switching tabs lost the keyboard");
 
+        // A diary gets the time each time it opens, and is not saved until asked.
+        const auto diary = folder.path / L"diary.txt";
+        write_bytes(diary, ".LOG\r\nFirst entry");
+        workspace.open(window, diary);
+        const auto dated = window.document().text();
+        require(dated.starts_with(L".LOG\rFirst entry\r") && dated.size() > 24 && dated.ends_with(L"\r") && window.page().modified() &&
+            window.document().selection().start == static_cast<long>(dated.size()) && file_bytes(diary) == ".LOG\r\nFirst entry",
+            "Opening a diary did not add the time");
+        script.answers = {Answer::no};
+        window.close(window.page());
+        script.asked.clear();
+        workspace.open(window, first);
+
         // The unsaved mark follows the text, back to the saved state too.
         type(app, hwnd, L"!");
         require(window.page().modified() && window.page().tab->modified() && title(hwnd).starts_with(L"*first.txt"), "Typing did not mark the tab");

@@ -480,11 +480,19 @@ void Editor::activate(Page& page) {
 
 void Editor::load(const std::filesystem::path& path, std::optional<Encoding> encoding) {
     auto document = read_document(path, encoding);
+    // A file that starts with .LOG is a diary. Opening it adds the time below what is there.
+    const bool diary = !encoding && (document.text == L".LOG" || document.text.starts_with(L".LOG\r"));
     // An untouched empty tab makes way for the file, and a new encoding reads the same file again.
     auto* replaced = active_ && active_->path.empty() && !active_->modified() && !length_of(*active_->field) ? active_ : nullptr;
     for (const auto& page : pages_) { if (same_file(page->path, path) && !page->modified()) { replaced = page.get(); } }
     if (!replaced) { add_page(std::move(document), path); }
     else { reload(*replaced, std::move(document), path); }
+    if (diary) {
+        auto& field = *active_->field;
+        const auto end = static_cast<long>(length_of(field));
+        field.select(end, end);
+        field.replace_selection(L"\r" + time_and_date() + L"\r");
+    }
 }
 
 void Editor::reload(Page& page, Document document, const std::filesystem::path& path) {

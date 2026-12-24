@@ -18,7 +18,8 @@ and a session of its own.
   replaces a file that another program changed.
 - Ctrl+F searches and Ctrl+H replaces, with match case, whole word and wrap around.
   Replace all is one undo step. Ctrl+G goes to a line, counted by paragraph as Notepad
-  does. F5 inserts the time and date. Ctrl+E searches the web for the selection.
+  does. Ctrl+E searches the web for the selection.
+- F5 inserts the time and date. A file that starts with `.LOG` gets them whenever it opens.
 - The View menu zooms from 10% to 500% and turns word wrap and the status bar on or off.
   Ctrl with the wheel zooms too.
 - A toolbar writes Markdown: headings, lists, bold (Ctrl+B), italic (Ctrl+I), links (Ctrl+K)
