@@ -112,7 +112,7 @@ composia_test_target(composia-core-tests CoreTests.cpp)
 composia_add_scenarios(composia-core-tests core CORE TIMEOUT 10 SCENARIOS signal layout text retained-text)
 
 composia_test_target(composia-display-tests DisplayTests.cpp)
-composia_add_scenarios(composia-display-tests display CORE WARP SCENARIOS panel image)
+composia_add_scenarios(composia-display-tests display CORE WARP SCENARIOS panel image placeholder)
 
 # The Application and its graphics device: replacement, WARP fallback, shutdown, and threading.
 composia_test_target(composia-application-tests ApplicationTests.cpp composia-testing)

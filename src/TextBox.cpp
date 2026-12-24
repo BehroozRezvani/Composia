@@ -124,6 +124,8 @@ void TextBox::set_style(const Options& style) {
     options_.background = style.background;
     options_.selectionColor = style.selectionColor;
     options_.selectedTextColor = style.selectedTextColor;
+    options_.placeholderColor = style.placeholderColor;
+    if (resize) { host_->placeholder.reset(); }
     host_->restyle();
     if (resize) { set_preferred_size(size_for(options_)); }
     invalidate();
@@ -176,6 +178,27 @@ void TextBox::draw_text(ScopedSurfaceDraw& draw) {
     if (IsRectEmpty(&update)) { return; }
     const auto restore = wil::scope_exit([&] { dc->SetTransform(transform); });
     THROW_IF_FAILED(host_->engine->TxDrawD2D(dc, &box, &update, host_->inPlace ? TXTVIEW_ACTIVE : TXTVIEW_INACTIVE));
+    if (options_.placeholder.empty()) { return; }
+    GETTEXTLENGTHEX query{GTL_PRECISE | GTL_NUMCHARS, 1200};
+    // Rich Edit includes preedit in the document length. Avoid querying TSF on each blink.
+    if (host_->send(EM_GETTEXTLENGTHEX, reinterpret_cast<WPARAM>(&query))) { return; }
+    const auto b = bounds();
+    const float pad = options_.padding;
+    if (b.width <= 2 * pad || b.height <= 2 * pad) { return; }
+    if (!host_->placeholder) {
+        auto label = std::make_unique<TextLayout>(draw.text_factory().get(), options_.placeholder,
+            options_.fontSize, DWRITE_FONT_WEIGHT_NORMAL, options_.fontFamily);
+        if (!options_.multiline) {
+            THROW_IF_FAILED(label->layout()->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
+        }
+        host_->placeholder = std::move(label);
+    }
+    host_->placeholder->resize(b.width - 2 * pad, b.height - 2 * pad);
+    dc->SetTransform(transform);
+    auto* ink = draw.solid_brush(color(options_.placeholderColor));
+    dc->PushAxisAlignedClip({pad, pad, b.width - pad, b.height - pad}, D2D1_ANTIALIAS_MODE_ALIASED);
+    dc->DrawTextLayout({pad, pad}, host_->placeholder->layout().get(), ink);
+    dc->PopAxisAlignedClip();
 }
 layout::Rect TextBox::caret_bounds() const noexcept {
     const auto r = host_->caret;

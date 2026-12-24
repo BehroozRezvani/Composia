@@ -18,6 +18,7 @@ an intermediate checkout should assign the wheel fields by name.
 - `Text` measures and paints a retained DirectWrite label with wrapping, trimming and UI Automation.
 - `Panel` paints behind its children through a callback, without subclassing `Element`.
 - `Image` displays decoded pixels with DPI-aware sizing and device recovery.
+- `TextBox::Options::placeholder` gives an empty field a hint outside its document.
 
 - A top-level `Window` can be borderless, fixed or resizable. `set_frame_hit_test` gives
   Windows a drag area and a maximize button for Snap Layouts. `set_shape` clips the window

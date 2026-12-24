@@ -472,6 +472,11 @@ the surface's actual update area, including exposed layers after a move and full
 after device loss. Use `invalidate(localRect)` for paint changes and
 `invalidate_measure()` when custom content changes its desired size.
 
+Give an empty `TextBox` a hint with `TextBox::Options{.name = L"City", .placeholder = L"Enter a city"}`.
+`draw_text` shows it outside IME composition. The hint stays outside the document,
+selection and undo history. It supplies UI Automation help when no help text or tooltip
+is present. A style can change `placeholderColor` without changing the hint.
+
 ## Lookless controls
 
 Link the optional controls target and include `<composia/Controls.hpp>`. The installed

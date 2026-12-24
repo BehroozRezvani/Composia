@@ -32,6 +32,9 @@ public:
         wchar_t passwordChar{};
         // The most UTF-16 code units the user can enter; 0 for no limit. set_text is not limited.
         long maxLength{};
+        // Hint for an empty field, never inserted into the document. Also fallback UIA help text.
+        std::wstring placeholder{};
+        COLORREF placeholderColor{GetSysColor(COLOR_GRAYTEXT)};
     };
     struct Selection {
         long start{}, end{};

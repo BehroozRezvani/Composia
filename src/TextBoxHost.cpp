@@ -185,7 +185,9 @@ void TextBox::Host::deactivate() noexcept {
 void TextBox::Host::invalidate(const RECT* r) noexcept {
     if (!box) { return; }
     try {
-        if (!r) {
+        // IME preedit can hide or reveal the entire hint without EN_CHANGE.
+        // Only the host's own caret updates can safely stay local in that case.
+        if (!r || (r != &caret && !box->options().placeholder.empty())) {
             box->invalidate();
         } else if (!IsRectEmpty(r)) {
             box->invalidate({float(r->left), float(r->top), float(r->right - r->left), float(r->bottom - r->top)});

@@ -71,6 +71,12 @@ HRESULT TextBox::Host::GetPropertyOverrideValue(PROPERTYID property, VARIANT* ou
         out->bstrVal = SysAllocString(box->options().name.c_str());
         return out->bstrVal ? S_OK : E_OUTOFMEMORY;
     }
+    if (property == UIA_HelpTextPropertyId && !box->options().placeholder.empty() &&
+        (!box->accessibility() || box->accessibility()->helpText.empty()) && box->tooltip().empty()) {
+        out->vt = VT_BSTR;
+        out->bstrVal = SysAllocString(box->options().placeholder.c_str());
+        return out->bstrVal ? S_OK : E_OUTOFMEMORY;
+    }
     if (property == UIA_IsPasswordPropertyId) {
         out->vt = VT_BOOL;
         out->boolVal = box->options().passwordChar ? VARIANT_TRUE : VARIANT_FALSE;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <composia/TextBox.hpp>
+#include <composia/TextLayout.hpp>
 #include <composia/ElementWindow.hpp>
 #include <composia/ScopedSurfaceDraw.hpp>
 #include <composia/Timer.hpp>
@@ -27,6 +28,7 @@ struct TextBox::Host final : ITextHost2,
     void notify_edit(DWORD code) noexcept;
     bool connecting{};
     unsigned editRevision{};
+    std::unique_ptr<TextLayout> placeholder;
     explicit Host(TextBox&);
     void initialize();
     void shutdown() noexcept;

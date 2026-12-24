@@ -3,12 +3,63 @@
 #include <composia/ElementAccessibility.hpp>
 #include <composia/ScopedSurfaceDraw.hpp>
 #include <composia/Text.hpp>
+#include <composia/TextBox.hpp>
+#include <composia/ElementWindow.hpp>
 #include "support/TestSupport.hpp"
 
 using namespace composia;
 using testing::require;
 
 namespace {
+int placeholder(const testing::Options& options) {
+    Application app{options.warp};
+    {
+        using namespace winrt::Windows::Graphics::DirectX;
+        auto field = std::make_shared<TextBox>(TextBox::Options{.name = L"Query", .fontSize = 24,
+            .background = RGB(0, 0, 0), .placeholder = L"\u2588", .placeholderColor = RGB(255, 0, 0)});
+        ElementWindow owner(app, L"Placeholder", 160, 80, field);
+        SendMessageW(owner.hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
+        auto peer = automation_peer(*field);
+        require(!!peer, "Missing text box automation peer");
+        wil::unique_variant hint;
+        THROW_IF_FAILED(peer->GetPropertyValue(UIA_HelpTextPropertyId, hint.addressof()));
+        require(hint.vt == VT_BSTR && std::wstring_view(hint.bstrVal) == L"\u2588", "Missing hint in UIA help");
+        const auto surface = app.graphics().composition_device().CreateDrawingSurface({160, 80},
+            DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied);
+        owner.elements().set_viewport({160, 80});
+        auto red = [&](int y) {
+            owner.elements().update_layout();
+            ScopedSurfaceDraw draw(surface, app.graphics(), 96);
+            owner.elements().paint(draw);
+            draw.finish();
+            app.commit();
+            return testing::surface_pixel(app, surface, 11, y).r;
+        };
+        require(red(20) > 200 && red(48) == 0 && field->text().empty() && !field->can_undo(),
+                "Hint misplaced or affected the document");
+        field->set_text(L" ");
+        require(red(20) == 0, "Hint covered nonempty text");
+    }
+    {
+        auto field = std::make_shared<TextBox>(TextBox::Options{.name = L"Note", .multiline = true});
+        ElementWindow owner(app, L"Collapse", 240, 100, field);
+        owner.elements().set_viewport({240, 100});
+        owner.elements().update_layout();
+        (void)owner.snapshot({0, 0, 200, 80});
+        field->set_collapsed(true);
+        auto style = field->options();
+        style.fontSize = 18;
+        field->set_style(style);
+        field->set_text(L"Some short text");
+        field->set_collapsed(false);
+        owner.elements().update_layout();
+        (void)owner.snapshot({0, 0, 200, 80});
+        require(field->send(EM_GETLINECOUNT) == 1, "Hidden edit changed wrapping after expansion");
+    }
+    app.close();
+    return 0;
+}
+
 int image(const testing::Options& options) {
     using namespace winrt::Windows::Graphics::DirectX;
     Application app{options.warp};
@@ -79,5 +130,5 @@ int panel(const testing::Options& options) {
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"panel", panel}, {"image", image}});
+    return testing::run(argc, argv, {{"panel", panel}, {"image", image}, {"placeholder", placeholder}});
 }
