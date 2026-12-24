@@ -279,8 +279,7 @@ void LensWindow::refresh() {
     clear_->set_enabled(!model_.history().empty());
     savePalette_->enabled.set(!model_.history().empty());
     viewport_->show_picture(frame);
-    if (!frame && !launch_->parent()) { viewport_->add(launch_); }
-    if (frame && launch_->parent()) { viewport_->remove(*launch_); }
+    launch_->set_collapsed(frame);
     refresh_color();
     status_->invalidate();
     watch_frames();

@@ -195,6 +195,10 @@ void Editor::build() {
     find_->set_z_index(2);
     goTo_ = std::make_shared<GoToBar>(theme_, factory, [this] { run(Command::goTo); }, [this] { hide_bars(); });
     goTo_->set_z_index(2);
+    body_->add(find_);
+    body_->add(goTo_);
+    find_->set_collapsed(true);
+    goTo_->set_collapsed(true);
 
     statusBar_ = std::make_shared<Panel>(theme_, ElementLayout{.kind = Kind::flex, .axis = layout::Axis::horizontal,
         .gap = 28, .padding = {16, 0, 16, 0}, .crossAlign = layout::Align::center}, Panel::top);
@@ -275,8 +279,7 @@ void Editor::apply_settings() {
     const bool material = !theme_.contrast && set_backdrop(Backdrop::mica);
     elements().set_background(material ? std::nullopt : std::optional{theme_.base});
     for (const auto& page : pages_) { style(*page); }
-    if (tools_->parent() && !workspace_.settings.formatting) { menuRow_->remove(*tools_); }
-    if (!tools_->parent() && workspace_.settings.formatting) { menuRow_->insert(heads_.size(), tools_); }
+    tools_->set_collapsed(!workspace_.settings.formatting);
     if (active_) { present(); }
     find_->restyle();
     goTo_->restyle();
@@ -284,9 +287,8 @@ void Editor::apply_settings() {
     for (const auto& head : heads_) {
         head->set_preferred_size({text_width(application().graphics().text_factory().get(), head->name(), 14 * theme_.scale) + 22, 30});
     }
-    if (statusBar_->parent() && !workspace_.settings.statusBar) { root_->remove(*statusBar_); }
-    if (!statusBar_->parent() && workspace_.settings.statusBar && !settings_page()) { root_->add(statusBar_); }
-    if (page_) { page_->refresh(); }
+    statusBar_->set_collapsed(!workspace_.settings.statusBar || settings_page());
+    if (settings_page()) { page_->refresh(); }
     proofread();
     arrange();
     refresh();
@@ -319,7 +321,7 @@ void Editor::arrange() {
     if (!titleBar_) { return; }   // The base class sizes itself before the tree exists.
     const auto [x, y, width, height] = client_bounds();
     const float row = std::ceil(menuHeight * std::max(1.f, theme_.scale * .9f));
-    const float foot = statusBar_->parent() ? std::ceil(statusHeight * std::max(1.f, theme_.scale)) : 0;
+    const float foot = statusBar_->collapsed() ? 0 : std::ceil(statusHeight * std::max(1.f, theme_.scale));
     const float top = TitleBar::height + row, body = std::max(0.f, height - top - foot);
     titleBar_->arrange(width, IsZoomed(hwnd()) != FALSE);
     place(*menuRow_, {0, TitleBar::height, width, row});
@@ -344,21 +346,18 @@ void Editor::show_settings(bool show) {
         if (!page_) {
             page_ = std::make_shared<SettingsPage>(theme_, application().graphics().text_factory().get(), workspace_.settings,
                 SettingsPage::Actions{.changed = [this] { workspace_.apply(); }, .back = [this] { show_settings(false); }});
+            root_->add(page_);
         }
-        page_->refresh();
-        root_->add(page_);
-        for (const auto& part : {std::shared_ptr<Element>{menuRow_}, std::shared_ptr<Element>{body_}}) { root_->remove(*part); }
-        if (statusBar_->parent()) { root_->remove(*statusBar_); }
-        arrange();
-        focus_element(*page_->children().front()->children().front());
-        return;
+        page_->set_collapsed(false);
+        page_->refresh();   // Not before, as nothing can be chosen in it while it is collapsed.
     }
-    root_->add(menuRow_);
-    root_->add(body_);
-    if (workspace_.settings.statusBar) { root_->add(statusBar_); }
-    if (active_) { focus_element(document()); }
-    root_->remove(*page_);
+    menuRow_->set_collapsed(show);
+    body_->set_collapsed(show);
+    statusBar_->set_collapsed(show || !workspace_.settings.statusBar);
+    if (!show && active_) { focus_element(document()); }
+    if (!show) { page_->set_collapsed(true); }
     arrange();
+    if (show) { focus_element(*page_->children().front()->children().front()); }
 }
 
 // ---- Pages
@@ -633,12 +632,13 @@ void Editor::present() {
                 }
             });
             view_->set_z_index(1);
+            body_->insert(1, view_);
         }
         hide_bars();
-        if (!view_->parent()) { body_->insert(1, view_); }
+        view_->set_collapsed(false);
         arrange();
         view_->show(active_->field->text(), static_cast<float>(workspace_.settings.fontSize) * 96 / 72 * static_cast<float>(zoom_) / 100);
-    } else if (view_ && view_->parent()) { body_->remove(*view_); }
+    } else if (view_) { view_->set_collapsed(true); }
     active_->field->set_enabled(!wanted);
     vertical_->set_enabled(!wanted);
     refresh();
@@ -664,7 +664,7 @@ void Editor::correct(std::wstring_view word) {
 // ---- Search
 
 void Editor::show_find(bool replace) {
-    if (goTo_->parent()) { body_->remove(*goTo_); }
+    goTo_->set_collapsed(true);
     const auto selection = document().selection();
     if (const auto length = selection.end - selection.start; length > 0 && length <= 200 && document().focused()) {
         const auto text = text_range(document(), selection.start, selection.end);
@@ -672,7 +672,7 @@ void Editor::show_find(bool replace) {
     }
     if (!replace && find_->replacement().focused()) { focus_element(find_->query()); }
     find_->set_replacing(replace);
-    if (!find_->parent()) { body_->add(find_); }
+    find_->set_collapsed(false);
     find_->set_message({});
     arrange();
     focus_element(find_->query());
@@ -682,8 +682,8 @@ void Editor::show_find(bool replace) {
 void Editor::hide_bars() {
     if (!active_) { return; }
     focus_element(document());
-    if (find_->parent()) { body_->remove(*find_); }
-    if (goTo_->parent()) { body_->remove(*goTo_); }
+    find_->set_collapsed(true);
+    goTo_->set_collapsed(true);
 }
 
 bool Editor::find(bool forward) {
@@ -698,7 +698,7 @@ bool Editor::find(bool forward) {
     // The card covers the first lines. Bring a match out from under it when there is text above.
     POINTL at{};
     document().send(EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&at), match->range.start);
-    if (const float covered = 16 + find_->height() - static_cast<float>(at.y); find_->parent() && covered > 0) {
+    if (const float covered = 16 + find_->height() - static_cast<float>(at.y); find_bar() && covered > 0) {
         vertical_->scroll_to(vertical_->range().position - covered);
     }
     return true;
@@ -886,11 +886,11 @@ void Editor::run(Command command) {
         case Command::findNext: this->find(true); break;
         case Command::findPrevious: this->find(false); break;
         case Command::goTo:
-            if (!goTo_->parent()) {
+            if (!go_to_bar()) {
                 hide_bars();
                 goTo_->line().set_text(std::to_wstring(position().line));
                 goTo_->set_message({});
-                body_->add(goTo_);
+                goTo_->set_collapsed(false);
                 arrange();
                 focus_element(goTo_->line());
                 goTo_->line().select(0, -1);
@@ -1017,7 +1017,7 @@ bool Editor::on_shortcut(const KeyEvent& e) {
     }
     if (!e.control && !e.alt) {
         auto& field = focused_field();
-        const bool bar = find_->parent() || goTo_->parent();
+        const bool bar = find_bar() || go_to_bar();
         if (e.key == VK_ESCAPE && bar) { hide_bars(); return true; }
         if (e.key == VK_RETURN && &field == &find_->query()) { find(!e.shift); return true; }
         if (e.key == VK_RETURN && &field == &find_->replacement()) { replace(); return true; }

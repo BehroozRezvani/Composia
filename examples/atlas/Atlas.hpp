@@ -206,6 +206,7 @@ private:
     std::optional<Navigator::Progress> making_;   // Roads, from the download until they are ready.
     std::uint64_t question_{};             // Counts them, so that only the last answer shows.
     std::wstring way_;                     // Under the list of the trip.
+    bool guided_{};                        // The button below that has something to offer.
     bool offered_{};
     std::vector<std::string> plain_;     // The built-in places, folded for the search.
     static constexpr std::size_t firstFound = 1 << 30;

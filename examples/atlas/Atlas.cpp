@@ -262,7 +262,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
         const bool noted = panel_ == Panel::offline && !notice_.empty();
         text(d, title, 17, t.foreground, 20, noted ? 4.f : 9.f, b.width - 75, noted ? 26.f : 34.f);
         if (noted) { text(d, notice_, 12, t.foreground, 20, 27, b.width - 34, 19); }
-        if (panel_ == Panel::trip && !way_.empty()) { text(d, way_, 13, t.foreground, 20, b.height - 49 - (guide_->parent() ? 38 : 0) - 27, b.width - 40, 26, true); }
+        if (panel_ == Panel::trip && !way_.empty()) { text(d, way_, 13, t.foreground, 20, b.height - 49 - (guided_ ? 38 : 0) - 27, b.width - 40, 26, true); }
         if (panel_ == Panel::trip ? !map_->has_stops() : panel_ == Panel::offline ? areas_.empty() && kept_.empty() && regions_.empty() && progress_.state != Offline::State::running : matches_.empty()) {
             const auto hint = panel_ == Panel::trip ? L"Click the map to add stops." :
                 panel_ == Panel::offline ? L"Move the map to a town and download what is in view." : panel_ == Panel::saved ? L"Bookmark a result to save it here." :
@@ -308,7 +308,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
         if (const auto i = results_->selected()) { direct({spot(matches_[*i]).at, spot(matches_[*i]).label()}, map_->wantsStart); }
     });
     to_->set_enabled(false);
-    if (!file_.empty()) { sheet_->add(to_); }
+    sheet_->add(to_);
     travel_ = std::make_shared<ui::RadioGroup>(L"Way to travel", std::vector<std::wstring>{L"Line", L"Walk", L"Cycle"}, 0, layout::Axis::horizontal);
     for (std::size_t i = 0; i < 3; ++i) {
         travel_->option(i).set_preferred_size({72, 33});
@@ -346,6 +346,10 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
     fetch_ = button(L"Download this area", 0, Face::action, [this] { download(); });
     names_ = button(L"Street names", 0, Face::action, [this] { download_names(); });
     drop_ = button(L"Delete area", L'\uE74D', Face::icon, [this] { delete_area(); });
+    sheet_->add(travel_);
+    for (const auto& tool : {guide_, fetch_, names_, drop_, up_, down_, remove_, import_, export_}) { sheet_->add(tool); }
+    sheet_->set_z_index(1);
+    root.add(sheet_);
     layers_->set_enabled(map_->source != nullptr);
     layers_->set_cursor(Cursor::hand);
     layers_->set_renderer([this, overview = Overview{}](ScopedSurfaceDraw& d, const ui::Control&, ui::State s,
@@ -373,6 +377,10 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
     clear_ = button(L"Clear trip", L'\uE74D', Face::icon, [this] { map_->clear(); });
     place(*undo_, 181, 4, 34, 30);
     place(*clear_, 215, 4, 34, 30);
+    for (const auto& tool : {undo_, clear_}) {
+        tool->set_collapsed(true);
+        status_->add(tool);
+    }
     root.add(status_);
     scaleBar_ = std::make_shared<Surface>(6, [this](ScopedSurfaceDraw& d, layout::Rect, const StyleTokens& t) {
         // A horizontal DIP at the center latitude. Pick the longest 1, 2 or 5 step that fits.
@@ -398,15 +406,8 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
         status_->invalidate();
         scaleBar_->invalidate();
         const bool active = map_->has_stops();
-        if (active == (undo_->parent() != nullptr)) { return; }
-        if (active) {
-            status_->add(undo_);
-            status_->add(clear_);
-        } else {
-            if (undo_->focused() || clear_->focused()) { focus_element(*map_); }
-            status_->remove(*undo_);
-            status_->remove(*clear_);
-        }
+        if (!active && (undo_->focused() || clear_->focused())) { focus_element(*map_); }
+        for (const auto& tool : {undo_, clear_}) { tool->set_collapsed(!active); }
     };
     map_->dismiss = [this] {
         // These are used together with the map.
@@ -497,6 +498,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
     }));
     show_layer(Layer::streets);
     restore();
+    sheet_->set_collapsed(true);   // Only now, as nothing can be chosen in it while it is.
     offer_names();
     if (!gazetteer_.here().empty()) { open_names(); }   // A large country takes a few seconds.
     on_resize();
@@ -542,12 +544,12 @@ void Atlas::arrange_results() {
     const auto width = sheet_width();
     const auto rows = panel_ == Panel::trip ? rows_.size() : panel_ == Panel::offline ? areas_.size() + kept_.size() + regions_.size() : matches_.size();
     // A second row of them, and a line about the way.
-    const float tools = panel_ == Panel::offline ? 38.f : panel_ == Panel::trip ? (guide_->parent() ? 38.f : 0.f) + (way_.empty() ? 0.f : 27.f) : 0.f;
+    const float tools = panel_ == Panel::offline ? 38.f : panel_ == Panel::trip ? (guided_ ? 38.f : 0.f) + (way_.empty() ? 0.f : 27.f) : 0.f;
     const auto height = std::clamp(103.f + tools + 36.f * static_cast<float>(std::min<std::size_t>(rows, 9)),
                                    165.f + tools, std::clamp(b.height - 175.f, 165.f + tools, 427.f + tools));
     place(*sheet_, sheetLeft, 72, width, height);
     place(*results_, 13, 47, width - 26, height - 101 - tools);
-    const float web = (width - 30) * (to_->parent() ? .38f : .5f), rest = (width - 30 - web) / (to_->parent() ? 2 : 1);
+    const float web = (width - 30) * (to_->collapsed() ? .5f : .38f), rest = (width - 30 - web) / (to_->collapsed() ? 1 : 2);
     place(*save_, 15, height - 49, rest, 38);
     place(*to_, 15 + rest, height - 49, rest, 38);
     place(*web_, width - 15 - web, height - 49, web, 38);
@@ -570,30 +572,28 @@ void Atlas::arrange_results() {
 void Atlas::choose_tools() {
     const bool trip = panel_ == Panel::trip;
     const auto show = [&](const std::shared_ptr<ui::Control>& tool, bool wanted) {
-        if (wanted && !tool->parent()) { sheet_->add(tool); }
-        if (!wanted && tool->parent()) {
-            if (tool->focused() || std::ranges::any_of(tool->children(), [](const auto& part) { return part->focused(); })) { focus_element(*results_); }
-            sheet_->remove(*tool);
-        }
+        if (!wanted && (tool->focused() || std::ranges::any_of(tool->children(), [](const auto& part) { return part->focused(); }))) { focus_element(*results_); }
+        tool->set_collapsed(!wanted);
     };
     const bool offline = panel_ == Panel::offline;
     for (const auto& tool : {save_, web_}) { show(tool, !trip && !offline); }
     show(to_, !trip && !offline && !file_.empty());
     show(travel_, trip && !file_.empty());
+    show(guide_, trip && guided_);
     for (const auto& tool : {fetch_, names_, drop_}) { show(tool, offline); }
     for (const auto& tool : {up_, down_, remove_, import_, export_}) { show(tool, trip); }
 }
 
 void Atlas::display(Panel value) {
     if (value == Panel::closed) {
-        if (sheet_->parent()) {
+        if (!sheet_->collapsed()) {
             focus_element(*map_);
-            elements().root().remove(*sheet_);
+            sheet_->set_collapsed(true);
         }
         panel_ = value;
         return;
     }
-    if (!sheet_->parent()) { elements().root().add(sheet_); }
+    sheet_->set_collapsed(false);
     if (panel_ != value) { lastQuery_.reset(); }
     panel_ = value;
     if (value == Panel::places || value == Panel::offline) { open_names(); }
@@ -839,7 +839,6 @@ void Atlas::offer_names() {
     decline_ = button(L"Not now", 0, Face::action, [this] { answered(); });
     offer_->add(accept_);
     offer_->add(decline_);
-    // Under the sheet, which can grow over it.
     elements().root().add(offer_);
 }
 
@@ -916,15 +915,12 @@ void Atlas::set_travel(Travel travel) {
 
 void Atlas::say_way(std::wstring text, std::wstring button) {
     way_ = std::move(text);
-    if (button.empty() == (guide_->parent() != nullptr)) {
-        if (!button.empty()) { sheet_->add(guide_); }
-        else {
-            if (guide_->focused()) { focus_element(*results_); }
-            sheet_->remove(*guide_);
-        }
+    guided_ = !button.empty();
+    if (guided_) { guide_->set_name(std::move(button)); }
+    if (panel_ == Panel::trip) {
+        choose_tools();
+        arrange_results();
     }
-    if (!button.empty()) { guide_->set_name(std::move(button)); }
-    if (panel_ == Panel::trip) { arrange_results(); }
     sheet_->invalidate();
 }
 
@@ -989,7 +985,7 @@ void Atlas::get_roads() {
         if (working) { return; }
         const auto* trouble = p.state == State::missing ? L"The roads did not arrive. Try again later." : p.state == State::broken ? L"The roads could not be prepared on this computer." :
             p.state == State::unsaved ? L"There is not enough room on your disk for the roads." : nullptr;
-        if (trouble) { say_way(trouble, std::wstring{guide_->parent() ? guide_->name() : std::wstring_view{}}); }
+        if (trouble) { say_way(trouble, std::wstring{guided_ ? guide_->name() : std::wstring_view{}}); }
         announce(automation_provider(), way_, L"way");
     })](Navigator::Progress p) { app.post([report, p]() mutable { report(p); }); });
     find_way();
@@ -1006,8 +1002,8 @@ void Atlas::direct(Stop stop, bool start) {
         // Without a start, the next stop is it.
         map_->wantsStart = !start && trip.stops().size() == 1;
     });
-    if (static_cast<Travel>(travel_->selected()) == Travel::line) { set_travel(Travel::walk); }
     display(Panel::trip);
+    if (static_cast<Travel>(travel_->selected()) == Travel::line) { set_travel(Travel::walk); }
     find_way();
 }
 

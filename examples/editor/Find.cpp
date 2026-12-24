@@ -115,13 +115,15 @@ FindBar::FindBar(const Theme& theme, IDWriteFactory7* factory, Actions actions)
     second_->add(replacement_);
     second_->add(text_button(theme, factory, L"Replace", [shared] { shared->replace(); }));
     second_->add(text_button(theme, factory, L"Replace all", [shared] { shared->replaceAll(); }));
+    second_->set_collapsed(true);
+    add(second_);
     queryChanged_ = query_->on_text_changed([this] { set_message({}); });
 }
 
 void FindBar::set_replacing(bool value) {
     if (value == replacing_) { return; }
     replacing_ = value;
-    if (value) { add(second_); } else { remove(*second_); }
+    second_->set_collapsed(!value);
     expand_->set_name(value ? L"Hide replace" : L"Show replace");
     expand_->set_renderer(button_renderer(&theme_, {.icon = value ? glyph::up : glyph::down, .size = 10}));
 }

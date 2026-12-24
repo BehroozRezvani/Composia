@@ -553,7 +553,11 @@ int settings(const testing::Options& options) {
         window.rethrow_callback_error();
         press(app, hwnd, VK_ESCAPE);
         require(!window.settings_page() && window.document().focused(), "Escape did not return to the document");
+        // Another window can change a setting meanwhile.
+        workspace.settings.theme = ThemeChoice::dark;
+        workspace.apply();
         window.show_settings(true);
+        require(window.settings_page()->theme().selected() == 2 && window.settings_page()->theme().select(1), "The page missed a change from while it was closed");
         press(app, hwnd, 'N', control);
         require(!window.settings_page() && window.pages().size() == 2, "A new tab stayed behind the page");
         DestroyWindow(hwnd);

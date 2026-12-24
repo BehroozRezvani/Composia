@@ -69,21 +69,21 @@ public:
     void open_menu(std::size_t which, bool keyboard);
 
     void show_find(bool replace);
-    [[nodiscard]] FindBar* find_bar() const noexcept { return find_->parent() ? find_.get() : nullptr; }
-    [[nodiscard]] GoToBar* go_to_bar() const noexcept { return goTo_->parent() ? goTo_.get() : nullptr; }
+    [[nodiscard]] FindBar* find_bar() const noexcept { return find_->collapsed() ? nullptr : find_.get(); }
+    [[nodiscard]] GoToBar* go_to_bar() const noexcept { return goTo_->collapsed() ? nullptr : goTo_.get(); }
     bool find(bool forward);
     bool replace();
     std::size_t replace_all();
     bool go_to(long line);
 
     void show_settings(bool);
-    [[nodiscard]] SettingsPage* settings_page() const noexcept { return page_ && page_->parent() ? page_.get() : nullptr; }
+    [[nodiscard]] SettingsPage* settings_page() const noexcept { return page_ && !page_->collapsed() ? page_.get() : nullptr; }
 
     [[nodiscard]] int zoom() const noexcept { return zoom_; }
     void set_zoom(int percent);
     // Shows the active page as formatted Markdown, which reads but does not edit, or as text.
     void show_formatted(bool);
-    [[nodiscard]] const MarkdownView* formatted_view() const noexcept { return view_ && view_->parent() ? view_.get() : nullptr; }
+    [[nodiscard]] const MarkdownView* formatted_view() const noexcept { return view_ && !view_->collapsed() ? view_.get() : nullptr; }
     [[nodiscard]] const Proofreader* proof() const noexcept { return proof_.get(); }
     [[nodiscard]] Position position() const;
     [[nodiscard]] const Caption& status(std::size_t field) const noexcept { return *status_[field]; }

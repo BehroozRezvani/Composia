@@ -22,6 +22,7 @@ T* find(Element& parent, std::wstring_view name = {}) {
         } else { return item; }
     }
     for (auto& child : parent.children()) {
+        if (child->collapsed()) { continue; }
         if (auto* item = find<T>(*child, name)) { return item; }
     }
     return nullptr;
@@ -1148,6 +1149,9 @@ int routes(const testing::Options& options) {
         click(end);
         // Nothing is fetched until the user says so. The straight line stays.
         require(map.trip().stops().size() == 2 && !map.has_route() && has(root, L"Get Valhalla and the roads, 40 MB") && fakes.saves == 0 && list->items().count == 2, "Two clicks do not offer the roads, or fetched them");
+        press(L"Offline");
+        require(!has(root, L"Get Valhalla and the roads, 40 MB") && has(root, L"Download this area"), "The offer of the roads covers another panel");
+        press(L"Trip");
         fakes.slow = true;
         press(L"Get Valhalla and the roads, 40 MB");
         until([&] { return has(root, L"Stop") && std::filesystem::exists(folder / L"navigation" / L"engine"); }, "The preparation cannot be stopped");
@@ -1193,8 +1197,12 @@ int routes(const testing::Options& options) {
             PostMessageW(popup, WM_KEYDOWN, VK_RETURN, 1);
             until([&] { return !IsWindowVisible(popup); }, "Choosing did not close the map's menu");
         };
+        press(L"Trip");
+        travel->select(0);
+        press(L"Close results");
         menu(end, 2);
         until([&] { return map.trip().stops().size() == 1 && map.wantsStart && find<controls::List>(root); }, "Directions to a place do not wait for the start");
+        require(travel->selected() == 1 && travel->select(2), "Directions follow a straight line");
         require(map.is_end(0), "The place to go looks like the start");
         look(at(52.205, .12), 14);
         click(start);
