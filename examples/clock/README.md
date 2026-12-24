@@ -2,8 +2,8 @@
 
 A clock, timer, stopwatch and alarm in a small borderless window. From the repository
 root, run `.\out\build\release\examples\clock\composia-clock.exe`. Drag the face to move
-it. **Float** keeps a smaller readout above other windows and **Expand** brings back the
-dial.
+it. **Mini view** keeps the time in a small strip above other windows and **Full view**
+brings back the dial.
 
 ![The clock's dial with the time and date](clock.png)
 
@@ -15,9 +15,9 @@ dial.
 - **Alarm** rings once a day while the clock is running.
 
 Tab and Shift+Tab move between buttons. The keys 1 to 4 choose a page, S starts and
-stops, L records a lap, R resets and F floats. Settings, laps and the window's place are
-kept in `%LOCALAPPDATA%\Composia\Clock`. A timer or stopwatch goes on counting while the
-program is closed.
+stops, L records a lap, R resets and F switches between the two views. Settings, laps and
+the window's place are kept in `%LOCALAPPDATA%\Composia\Clock`. A timer or stopwatch goes
+on counting while the program is closed.
 
 ## How it is built
 

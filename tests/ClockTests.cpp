@@ -128,10 +128,10 @@ int window(const testing::Options& options) {
         require(clock.state().stopwatch.splits.size() == 5, "Laps were lost");
         SendMessageW(clock.hwnd(), WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
         press(L"Pause");
-        press(L"Float");
-        require(clock.client_bounds().height < 140 && (GetWindowLongPtrW(clock.hwnd(), GWL_EXSTYLE) & WS_EX_TOPMOST), "The compact clock did not float");
+        press(L"Mini view");
+        require(clock.client_bounds().height < 140 && (GetWindowLongPtrW(clock.hwnd(), GWL_EXSTYLE) & WS_EX_TOPMOST), "The mini view does not stay above other windows");
         app.graphics().recreate();
-        press(L"Expand");
+        press(L"Full view");
         press(L"Reset");
         require(clock.state().stopwatch.splits.empty() && clock.text().starts_with(L"STOPWATCH"), "Reset kept the laps");
         press(L"Alarm");

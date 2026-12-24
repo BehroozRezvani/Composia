@@ -66,7 +66,7 @@ Clock::Clock(Application& app, std::filesystem::path file)
       hand_{nullptr, nullptr, nullptr},
       accessible_(*this, {.name = L"Composia Clock", .controlType = UIA_WindowControlTypeId, .value = true}),
       primary_(*this, L"Start", paint_button(true)), secondary_(*this, L"Reset", paint_button(false)),
-      pin_(*this, L"Float", paint_button(false)), close_(*this, L"Close", paint_button(false)),
+      pin_(*this, L"Mini view", paint_button(false)), close_(*this, L"Close", paint_button(false)),
       refresh_(app, [this] { tick(); }), bell_(app, [this] {
           MessageBeep(MB_ICONEXCLAMATION);
           if (++beeps_ >= 30) { bell_.stop(); }
@@ -208,7 +208,7 @@ void Clock::place_window() {
 
 void Clock::set_compact(bool value) {
     state_.compact = value;
-    pin_.set_label(value ? L"Expand" : L"Float");
+    pin_.set_label(value ? L"Full view" : L"Mini view");
     THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(hwnd(), value ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0,
         MulDiv(width, dpi(), 96), MulDiv(value ? compactHeight : height, dpi(), 96), SWP_NOMOVE | SWP_NOACTIVATE));
     arrange();
