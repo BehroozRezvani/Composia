@@ -87,9 +87,9 @@ void Map::locate(const Place& place) {
 }
 
 void Map::edit(const std::function<void(Trip&)>& change) {
+    wantsStart = false;
     change(trip_);
     route_ = {};
-    wantsStart = false;
     length_ = trip_.length();
     refresh();
     if (tripChanged) { tripChanged(); }
@@ -154,7 +154,8 @@ void Map::damage(std::size_t stop) {
     // On the surface, which can be a part of the world.
     const double scale = 256. * (1 << level_) / 360, width = tiles_->size().cx;
     const auto across = [&](double at, int base, int by) { return static_cast<LONG>(std::clamp(at * scale - 256. * base + by, 0., width)); };
-    tiles_->invalidate({across(left, base_.x, -10), across(top, base_.y, -10), across(right, base_.x, 10), across(bottom, base_.y, 10)});
+    const int beside = streets ? 12 : 90;   // The built-in map's names make room for the pin.
+    tiles_->invalidate({across(left, base_.x, -beside), across(top, base_.y, -32), across(right, base_.x, beside), across(bottom, base_.y, 28)});
 }
 
 void Map::set_route(Route route) {
@@ -198,7 +199,8 @@ void Map::clear() {
 std::optional<std::size_t> Map::stop_at(layout::Point p) const {
     for (std::size_t i = trip_.stops().size(); i-- > 0;) {
         const auto at = view.screen(trip_.stops()[i].at);
-        if (std::hypot(at.x - p.x, at.y - p.y) <= 10) { return i; }
+        const double up = is_end(i) ? std::clamp(at.y - p.y, 0., double{pinHeight}) : 0;   // Anywhere on the pin.
+        if (std::hypot(at.x - p.x, at.y - up - p.y) <= 10) { return i; }
     }
     return {};
 }
@@ -240,6 +242,10 @@ bool Map::on_pointer(const PointerEvent& e) {
         dragging_ = false;
         pressed_ = capture_pointer();
         if (pressed_) { held_ = stop_at(e.position); }
+        if (held_) {
+            const auto at = view.screen(trip_.stops()[*held_].at);
+            grip_ = {at.x - press_.x, at.y - press_.y};
+        }
         return true;
     }
     if (!pressed_) { return false; }
@@ -247,7 +253,7 @@ bool Map::on_pointer(const PointerEvent& e) {
     if (e.kind == Kind::move) {
         if (std::hypot(p.x - press_.x, p.y - press_.y) >= 3) { dragging_ = true; }
         if (dragging_ && held_) {
-            const auto to = view.at({p.x, p.y});
+            const auto to = view.at({p.x + grip_.x, p.y + grip_.y});
             drag_stop(*held_, {std::clamp(to.x, 0., 360.), std::clamp(to.y, 0., 360.)});
         } else if (dragging_) {
             const auto under = view.at({p.x, p.y});
@@ -458,7 +464,9 @@ void Map::tile(ScopedSurfaceDraw& draw, const RECT& tile) {
     }
     const bool data = !parts.empty();
     // The street pictures are light in either theme.
-    const auto accent = look.highContrast ? c.hotlight : look.dark && !(data && pale) ? 0xFFAD80u : 0xCA432Bu;
+    const bool dark = look.dark && !(data && pale);
+    const auto accent = look.highContrast ? c.hotlight : dark ? 0xFFAD80u : 0xCA432Bu;
+    const auto rim = look.highContrast ? c.window : dark ? 0x1C2226u : 0xFFFFFFu;   // Keeps it apart from the map.
     if (data) {
         const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
@@ -475,6 +483,8 @@ void Map::tile(ScopedSurfaceDraw& draw, const RECT& tile) {
         dc->Clear(D2D1::ColorF(land));
     }
 
+    const auto& route = trip_.stops();
+    const auto on = [&](const Stop& stop, Point p) { return std::hypot(stop.at.x - p.x, stop.at.y - p.y) * mapWidth / 360 < 3; };
     for (const auto& place : world.places) {
         const auto p = pixel(place.at);
         if (p.x < -220 || p.y < -30 || p.x > w + 220 || p.y > h + 30) { continue; }
@@ -486,9 +496,11 @@ void Map::tile(ScopedSurfaceDraw& draw, const RECT& tile) {
                          city ? DWRITE_FONT_WEIGHT_NORMAL : DWRITE_FONT_WEIGHT_SEMI_BOLD);
         label.resize(420, 28);
         const auto width = label.metrics().width;
-        dc->DrawTextLayout({p.x - width / 2, p.y - (city ? 21 : 10)}, label.layout().get(), draw.solid_brush(ink));
+        // A name stands over its city, but under it where the pin is.
+        const bool pinned = city && !route.empty() && is_end(route.size() - 1) && on(route.back(), place.at);
+        dc->DrawTextLayout({p.x - width / 2, p.y + (pinned ? 3 : city ? -21 : -10)}, label.layout().get(), draw.solid_brush(ink));
     }
-    if (marker_) {
+    if (marker_ && std::ranges::none_of(route, [&](const Stop& stop) { return on(stop, *marker_); })) {
         const auto p = pixel(*marker_);
         dc->DrawEllipse({p, 8, 8}, draw.solid_brush(0xFFFFFF), 6);
         dc->DrawEllipse({p, 8, 8}, draw.solid_brush(accent), 3);
@@ -530,7 +542,6 @@ void Map::tile(ScopedSurfaceDraw& draw, const RECT& tile) {
         }
         if (open) { sink->EndFigure(D2D1_FIGURE_END_OPEN); }
     };
-    const auto& route = trip_.stops();
     for (std::size_t i = 0; i < route.size(); ++i) {
         if (i && i <= route_.legs.size() && !route_.legs[i - 1].line.empty()) {
             const auto& line = route_.legs[i - 1].line;
@@ -555,14 +566,40 @@ void Map::tile(ScopedSurfaceDraw& draw, const RECT& tile) {
         dc->GetFactory(factory.put());
         wil::com_ptr<ID2D1StrokeStyle> round;
         THROW_IF_FAILED(factory->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND), nullptr, 0, round.put()));
-        // An edge keeps it apart from the roads in similar colors.
-        dc->DrawGeometry(way.get(), draw.solid_brush(look.highContrast ? c.window : data && pale ? 0xFFFFFFu : 0x1C2226u), 8, round.get());
+        dc->DrawGeometry(way.get(), draw.solid_brush(rim), 8, round.get());
         dc->DrawGeometry(way.get(), draw.solid_brush(accent), 5, round.get());
     }
-    for (const auto& stop : route) {
-        const auto p = pixel(stop.at);
-        dc->FillEllipse({p, 7, 7}, draw.solid_brush(accent));
-        dc->FillEllipse({p, 3, 3}, draw.solid_brush(data && pale ? 0xFFFFFF : land));
+    // A disc where the trip starts, a pin where it ends and rings between them. The shapes differ,
+    // so they do not need their colors.
+    for (std::size_t i = 0; i < route.size(); ++i) {
+        const auto p = pixel(route[i].at);
+        if (p.x < -12 || p.y < -12 || p.x > w + 12 || p.y > h + pinHeight + 12) { continue; }
+        if (is_end(i)) {
+            // The sides touch the head, so there is no corner where they meet it.
+            constexpr float r = 9, low = r * r / pinHeight;
+            const float side = std::sqrt(r * r - low * low), y = p.y - pinHeight;
+            wil::com_ptr<ID2D1Factory> factory;
+            dc->GetFactory(factory.put());
+            wil::com_ptr<ID2D1PathGeometry> pin;
+            wil::com_ptr<ID2D1GeometrySink> outline;
+            THROW_IF_FAILED(factory->CreatePathGeometry(pin.put()));
+            THROW_IF_FAILED(pin->Open(outline.put()));
+            outline->BeginFigure(p, D2D1_FIGURE_BEGIN_FILLED);
+            outline->AddLine({p.x - side, y + low});
+            outline->AddArc({{p.x + side, y + low}, {r, r}, 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_LARGE});
+            outline->EndFigure(D2D1_FIGURE_END_CLOSED);
+            THROW_IF_FAILED(outline->Close());
+            dc->DrawGeometry(pin.get(), draw.solid_brush(rim), 3);
+            dc->FillGeometry(pin.get(), draw.solid_brush(accent));
+            dc->FillEllipse({{p.x, y}, 3.5f, 3.5f}, draw.solid_brush(rim));
+        } else if (i == 0) {
+            dc->FillEllipse({p, 9, 9}, draw.solid_brush(rim));
+            dc->FillEllipse({p, 7.5f, 7.5f}, draw.solid_brush(look.highContrast ? accent : dark ? 0x7FD8A0u : 0x1B7A45u));
+            dc->FillEllipse({p, 2.5f, 2.5f}, draw.solid_brush(rim));
+        } else {
+            dc->FillEllipse({p, 7, 7}, draw.solid_brush(accent));
+            dc->FillEllipse({p, 4, 4}, draw.solid_brush(rim));
+        }
     }
 }
 }

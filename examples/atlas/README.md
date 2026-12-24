@@ -6,7 +6,7 @@ plan a trip and take a town with you offline. From the repository root, run
 `Composia::Controls` and needs no API key. Start with `--offline` to use only
 the embedded Natural Earth map and the areas you downloaded.
 
-![Atlas showing a walk through the streets of Soho, London](atlas.png)
+![Atlas showing a walk from Cambridge station to Parker's Piece with its turns](atlas.png)
 
 - Drag the map to pan, or roll the wheel to zoom at the pointer, down to
   street names, shops and house numbers. With the map focused, use arrows to pan, Shift for a larger step, + and − to zoom, and
@@ -34,7 +34,8 @@ the embedded Natural Earth map and the areas you downloaded.
   target button above the zoom controls returns to the selected place, or to
   the world view when nothing is selected.
 - Click the map to add a stop, or use **Add stop** or Enter on the map to
-  mark the center. A stop on a city takes its name. Drag a stop to move it.
+  mark the center. The trip starts at the green disc and ends at the pin. A
+  stop on a city takes its name. Drag a stop to move it.
   Undo or Backspace removes the last one.
 - **Trip** lists the stops with the distance from the one before. Move a
   stop with the arrow buttons or Ctrl+Up and Ctrl+Down, and remove it with

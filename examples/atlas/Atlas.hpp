@@ -52,6 +52,10 @@ public:
     const Route& route() const { return route_; }
     bool has_route() const { return route_.whole(trip_.stops().size()); }
     void look(Point);       // Close enough to see a turn.
+    std::optional<std::size_t> stop_at(composia::layout::Point) const;
+    // The last stop, once there is a start.
+    bool is_end(std::size_t stop) const { return stop + 1 == trip_.stops().size() && (stop || wantsStart); }
+    static constexpr float pinHeight = 20;       // From the end to the middle of the pin's head.
     std::wstring summary() const;
     bool streets{true};      // Tiles over the built-in map.
     bool pale{true};         // Their colors, for what is drawn on them.
@@ -69,7 +73,6 @@ private:
     bool on_context_menu(const composia::ContextMenuEvent&) override;
     void on_capture_lost() noexcept override { pressed_ = false; held_.reset(); }
     std::optional<composia::Cursor> cursor_at(composia::layout::Point) const override;
-    std::optional<std::size_t> stop_at(composia::layout::Point) const;
     void drag_stop(std::size_t, Point);
     void damage(std::size_t stop);
     void on_layout_updated() override;
@@ -82,7 +85,8 @@ private:
     Route route_;
     std::optional<Point> marker_;
     double length_{};
-    std::optional<std::size_t> held_;    // The stop being dragged.
+    std::optional<std::size_t> held_;    // The stop being dragged, and where it is from the pointer.
+    Point grip_{};
     std::optional<float> covered_;       // For show_trip, until there is a layout.
     Point anchor_{};
     composia::layout::Point press_{};

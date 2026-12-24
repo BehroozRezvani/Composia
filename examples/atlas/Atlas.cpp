@@ -1029,9 +1029,9 @@ void Atlas::direct(Stop stop, bool start) {
         if (count >= 2 || (waiting && !start)) { trip.remove(start ? 0 : count - 1); }
         trip.add(std::move(stop));
         if (start) { trip.move(trip.stops().size() - 1, 0); }
+        // Without a start, the next stop is it.
+        map_->wantsStart = !start && trip.stops().size() == 1;
     });
-    // Without a start, the next stop is it.
-    map_->wantsStart = !start && map_->trip().stops().size() == 1;
     if (static_cast<Travel>(travel_->selected()) == Travel::line) { set_travel(Travel::walk); }
     display(Panel::trip);
     find_way();
@@ -1057,19 +1057,15 @@ void Atlas::import_trip(std::filesystem::path path) {
 
 // What someone would want to do with the point under the pointer.
 void Atlas::map_menu(const ContextMenuEvent& e, Point p) {
-    const auto stops = map_->trip().stops();
-    const auto under = std::ranges::find_if(stops, [&](const Stop& s) {
-        return std::hypot(s.at.x - p.x, s.at.y - p.y) * map_->view.scale() <= 10;
-    });
+    const auto under = map_->stop_at(e.position);
     std::vector<std::pair<std::wstring, std::function<void()>>> choices;
-    if (under == stops.end()) { choices.emplace_back(L"Add stop here", [this, p] { map_->add_stop(p); }); }
+    if (!under) { choices.emplace_back(L"Add stop here", [this, p] { map_->add_stop(p); }); }
     else {
-        const auto index = static_cast<std::size_t>(under - stops.begin());
-        choices.emplace_back(L"Remove " + under->label(), [this, index] { map_->edit([&](Trip& trip) { trip.remove(index); }); });
+        choices.emplace_back(L"Remove " + map_->trip().stops()[*under].label(), [this, under] { map_->edit([&](Trip& trip) { trip.remove(*under); }); });
     }
     if (!file_.empty()) {
         const auto* place = map_->near_place(p);
-        const Stop here = under != stops.end() ? *under : place ? Stop{place->at, place->name} : Stop{p, {}};
+        const Stop here = under ? map_->trip().stops()[*under] : place ? Stop{place->at, place->name} : Stop{p, {}};
         choices.emplace_back(L"Directions from here", [this, here] { direct(here, true); });
         choices.emplace_back(L"Directions to here", [this, here] { direct(here, false); });
     }

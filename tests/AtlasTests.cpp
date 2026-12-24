@@ -959,6 +959,31 @@ int planning(const testing::Options& options) {
         require(map.trip().stops().size() == 3 && std::abs(moved.x - from.x - 60) < 2 && std::abs(moved.y - from.y + 40) < 2 &&
                 map.trip().stops()[0].name.empty() && !window.pointer_captured(), "Dragging a stop did not move just that stop");
 
+        // The start is a disc in its own color, the end a pin that can also be held by its head.
+        const auto drawn = [&](std::size_t stop, LONG right, LONG up) {
+            const auto image = map.layer.Children().First().Current().as<composition::SpriteVisual>();
+            const auto surface = image.Brush().as<composition::CompositionSurfaceBrush>().Surface();
+            const double scale = surface.as<composition::CompositionVirtualDrawingSurface>().SizeInt32().Width / 360.;
+            const auto at = map.trip().stops()[stop].at;
+            const auto color = testing::surface_pixel(app, surface, std::lround(at.x * scale) + right, std::lround(at.y * scale) - up);
+            return std::array{color.r, color.g, color.b};
+        };
+        const auto head = static_cast<LONG>(atlas::Map::pinHeight);
+        require(drawn(2, 6, head) == drawn(1, 5, 0) && drawn(0, 5, 0) != drawn(1, 5, 0) && drawn(0, 0, head) != drawn(1, 5, 0),
+                "The start, the end and the stop between them look the same");
+        const auto over = [&](std::size_t stop) {
+            const auto at = map.view.screen(map.trip().stops()[stop].at);
+            return atlas::Point{at.x + 2, at.y - atlas::Map::pinHeight};
+        };
+        const auto touched = [&](atlas::Point p) { return map.stop_at({static_cast<float>(p.x), static_cast<float>(p.y)}); };
+        from = over(2);
+        require(touched(from) == 2 && !touched(over(0)) && !touched(over(1)), "The pin cannot be held by its head, or another stop has one");
+        SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, pixel(from));
+        SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, pixel({from.x - 30, from.y + 50}));
+        SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, pixel({from.x - 30, from.y + 50}));
+        paint();
+        require(map.trip().stops().size() == 3 && std::abs(over(2).x - from.x + 30) < 2 && std::abs(over(2).y - from.y - 50) < 2, "The pin jumped when it was held by its head");
+
         // The menu under the pointer, by keyboard and by a click on a stop.
         press(L"Close results");
         window.focus_element(map);
@@ -1170,10 +1195,11 @@ int routes(const testing::Options& options) {
         };
         menu(end, 2);
         until([&] { return map.trip().stops().size() == 1 && map.wantsStart && find<controls::List>(root); }, "Directions to a place do not wait for the start");
+        require(map.is_end(0), "The place to go looks like the start");
         look(at(52.205, .12), 14);
         click(start);
         until([&] { return map.has_route(); }, "The start that was clicked leads nowhere");
-        require(atlas::distance(map.trip().stops()[0].at, start) < .05 && atlas::distance(map.trip().stops()[1].at, end) < .05 && !map.wantsStart, "The start came after the end");
+        require(atlas::distance(map.trip().stops()[0].at, start) < .05 && atlas::distance(map.trip().stops()[1].at, end) < .05 && !map.wantsStart && map.is_end(1) && !map.is_end(0), "The start came after the end");
         menu(third, 1);
         until([&] { return map.has_route() && atlas::distance(map.trip().stops()[0].at, third) < .05; }, "A new start has no way");
         require(map.trip().stops().size() == 2 && atlas::distance(map.trip().stops()[0].at, third) < .05 && atlas::distance(map.trip().stops()[1].at, end) < .05, "Directions from a place did not change just the start");
