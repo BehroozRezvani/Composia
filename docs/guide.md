@@ -273,6 +273,16 @@ panel->add(label);
 label->set_text(L"Changes saved");
 ```
 
+Use `Panel` from `<composia/Panel.hpp>` for a background, separator or custom
+drawing behind children. Only panels store the callback.
+
+```cpp
+auto surface = std::make_shared<composia::Panel>(
+    [](composia::ScopedSurfaceDraw& draw, composia::layout::Size size) {
+        draw.context()->FillRectangle({0, 0, size.width, size.height}, draw.solid_brush(0x202020));
+    }, composia::ElementLayout{composia::ElementLayout::Kind::stack});
+```
+
 `ElementWindow` hosts a tree in a top-level window or a child pane. It sizes the root
 to the client area, forwards mouse and keyboard input, and schedules partial paints.
 Pass a parent HWND to place a pane in the tab order beside native controls.

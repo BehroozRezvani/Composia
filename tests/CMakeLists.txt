@@ -80,7 +80,7 @@ if(COMPOSIA_BUILD_CONTROLS)
     list(APPEND publicHeaders ${controlHeaders})
 endif()
 set(headerSources)
-set(portableHeaders Appearance Command Control Element Input Layout Lifetime Log Signal Version)
+set(portableHeaders Appearance Command Control Element Input Layout Lifetime Log Panel Signal Version)
 foreach(header IN LISTS publicHeaders)
     get_filename_component(name ${header} NAME_WE)
     set(source ${CMAKE_CURRENT_BINARY_DIR}/headers/${name}.cpp)
@@ -110,6 +110,9 @@ target_compile_definitions(composia-testing PRIVATE COMPOSIA_TESTING)
 # Signals, layout, and text measurement: no window or graphics device.
 composia_test_target(composia-core-tests CoreTests.cpp)
 composia_add_scenarios(composia-core-tests core CORE TIMEOUT 10 SCENARIOS signal layout text retained-text)
+
+composia_test_target(composia-display-tests DisplayTests.cpp)
+composia_add_scenarios(composia-display-tests display CORE WARP SCENARIOS panel)
 
 # The Application and its graphics device: replacement, WARP fallback, shutdown, and threading.
 composia_test_target(composia-application-tests ApplicationTests.cpp composia-testing)
