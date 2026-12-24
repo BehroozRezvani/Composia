@@ -829,7 +829,10 @@ auto changed = body->on_text_changed([&] { save_draft(body->text()); });
 ```
 
 The editor wraps multiline text to its arranged width and scrolls to keep the caret
-visible. Selection offsets count UTF-16 code units, with one carriage return per
+visible. With `set_word_wrap(false)` a long line keeps its length and the view follows
+the caret sideways. The box draws no scrollbars. Call `TxGetVScroll` and `TxGetHScroll`
+on `text_services()` for the range, position and page to draw your own over it, and send
+`EM_SETSCROLLPOS` to move the view. Selection offsets count UTF-16 code units, with one carriage return per
 paragraph. `select(0, -1)` selects the document. `replace_selection` participates in
 undo and redo. `set_text` installs a new document and clears its history. Attached
 editors coalesce text change callbacks on the application thread. `set_read_only(true)`

@@ -454,6 +454,50 @@ std::optional<UiaRect> selection_rectangle(ITextProvider& pattern) {
     return UiaRect{p[0], p[1], p[2], p[3]};
 }
 
+// Word wrap and the ranges an application draws its scrollbars from.
+int view(const testing::Options& options) {
+    testing::reset_keyboard();
+    Application app{options.warp};
+    {
+        std::wstring text;
+        for (int i = 0; i < 40; ++i) { text += L"A line that is much too long for the narrow window it has to fit in.\r"; }
+        auto edit = std::make_shared<TextBox>(TextBox::Options{.name = L"View", .multiline = true}, text);
+        ElementWindow window{app, L"View", 240, 120, edit};
+        window.show(SW_SHOWNOACTIVATE);
+        require(window.focus_element(*edit), "The editor did not take focus");
+        flush(window);
+        struct Range { LONG end, position, page; };
+        const auto range = [&](bool vertical) {
+            LONG low{}, high{}, at{}, page{};
+            BOOL enabled{};
+            auto* services = edit->text_services();
+            THROW_IF_FAILED(vertical ? services->TxGetVScroll(&low, &high, &at, &page, &enabled)
+                                     : services->TxGetHScroll(&low, &high, &at, &page, &enabled));
+            return Range{high, at, page};
+        };
+        const auto lines = [&] { return edit->send(EM_GETLINECOUNT); };
+        const auto wrapped = lines();
+        require(edit->options().wordWrap && wrapped > 80 && range(true).end > range(true).page && range(false).end <= range(false).page,
+            "Wrapped text did not fit the width or had no vertical range");
+
+        edit->replace_selection(L"X");
+        edit->set_word_wrap(false);
+        require(lines() == 41 && range(false).end > range(false).page && edit->can_undo() && edit->text().starts_with(L"XA line"),
+            "Turning wrap off kept the lines broken, had no horizontal range or lost the edit");
+        SendMessageW(window.hwnd(), WM_KEYDOWN, VK_END, 1);
+        flush(window);
+        require(range(false).position > 0 && edit->caret_bounds().x > 0 && edit->caret_bounds().x < 240,
+            "The view did not follow the caret to the end of a long line");
+        edit->set_word_wrap(true);
+        flush(window);
+        require(lines() == wrapped && range(false).position == 0, "Wrapping again left the text shifted sideways");
+        edit->set_word_wrap(true);
+        require(edit->undo() && edit->text() == text, "Changing wrap lost the undo history");
+    }
+    app.close();
+    return 0;
+}
+
 int rendering(const testing::Options& options) {
     Application app{options.warp};
     {
@@ -1138,6 +1182,7 @@ int main(int argc, char** argv) {
                          {"automation-ranges", automation_ranges},
                          {"cursor", cursor},
                          {"rendering", rendering},
+                         {"view", view},
                          {"clipboard", clipboard},
                          {"accessibility", accessibility},
                          {"composition", composition_input}});

@@ -35,6 +35,9 @@ public:
         // Hint for an empty field, never inserted into the document. Also fallback UIA help text.
         std::wstring placeholder{};
         COLORREF placeholderColor{GetSysColor(COLOR_GRAYTEXT)};
+        // Multiline text wraps at the element's width. Without it, lines keep their length and
+        // the view follows the caret sideways.
+        bool wordWrap{true};
     };
     struct Selection {
         long start{}, end{};
@@ -61,6 +64,8 @@ public:
     void set_read_only(bool);
     // The most UTF-16 code units the user can enter from now on (Options::maxLength); 0 for none.
     void set_max_length(long);
+    // Rewraps a multiline document (Options::wordWrap), keeping its selection and undo history.
+    void set_word_wrap(bool);
     // Whether undo() or redo() has something to do now.
     [[nodiscard]] bool can_undo() const;
     [[nodiscard]] bool can_redo() const;

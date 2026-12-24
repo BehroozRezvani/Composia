@@ -107,6 +107,22 @@ void TextBox::set_max_length(long value) {
     options_.maxLength = value;
     THROW_IF_FAILED(host_->engine->OnTxPropertyBitsChange(TXTBIT_MAXLENGTHCHANGE, TXTBIT_MAXLENGTHCHANGE));
 }
+void TextBox::set_word_wrap(bool value) {
+    if (options_.wordWrap == value) { return; }
+    options_.wordWrap = value;
+    if (!options_.multiline) { return; }
+    if (value) {
+        // Rich Edit keeps the sideways offset, which wrapped text has no way to undo.
+        POINT at{};
+        host_->send(EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&at));
+        at.x = 0;
+        host_->send(EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&at));
+    }
+    THROW_IF_FAILED(host_->engine->OnTxPropertyBitsChange(TXTBIT_WORDWRAP | TXTBIT_SCROLLBARCHANGE,
+        value ? TXTBIT_WORDWRAP : 0));
+    host_->send(EM_SCROLLCARET);
+    invalidate();
+}
 bool TextBox::can_undo() const {
     return !options_.readOnly && host_->send(EM_CANUNDO) != 0;
 }

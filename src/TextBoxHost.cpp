@@ -336,7 +336,11 @@ COLORREF TextBox::Host::TxGetSysColor(int index) {
     return GetSysColor(index);
 }
 HRESULT TextBox::Host::TxGetScrollBars(DWORD* value) {
-    *value = box && box->options().multiline ? ES_AUTOVSCROLL : ES_AUTOHSCROLL;
+    // The scroll styles make Rich Edit track its ranges. The host draws no scrollbars itself.
+    const bool multiline = box && box->options().multiline;
+    const bool sideways = !multiline || !box->options().wordWrap;
+    *value = (multiline ? WS_VSCROLL | ES_AUTOVSCROLL : 0) | (sideways ? ES_AUTOHSCROLL : 0) |
+             (multiline && sideways ? WS_HSCROLL : 0);
     return S_OK;
 }
 HRESULT TextBox::Host::TxGetWindowStyles(DWORD* style, DWORD* ex) {
@@ -347,7 +351,7 @@ HRESULT TextBox::Host::TxGetWindowStyles(DWORD* style, DWORD* ex) {
 }
 HRESULT TextBox::Host::TxGetPropertyBits(DWORD mask, DWORD* bits) {
     DWORD flags = TXTBIT_D2DDWRITE | TXTBIT_HIDESELECTION | TXTBIT_SAVESELECTION | TXTBIT_DISABLEDRAG;
-    if (box && box->options().multiline) { flags |= TXTBIT_WORDWRAP | TXTBIT_MULTILINE; }
+    if (box && box->options().multiline) { flags |= TXTBIT_MULTILINE | (box->options().wordWrap ? TXTBIT_WORDWRAP : 0); }
     if (box && box->options().readOnly) { flags |= TXTBIT_READONLY; }
     if (box && box->options().passwordChar) { flags |= TXTBIT_USEPASSWORD; }
     *bits = flags & mask;
