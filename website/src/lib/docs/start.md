@@ -61,7 +61,7 @@ Continue to [Your first window](/docs/quickstart/) to use the checkout in your o
 
 ## Install the development SDK
 
-After a successful build, run this command from the same directory.
+The examples run from the build tree. Install the SDK only to use Composia from another project. After a successful build, run this command from the repository root in the shell that ran the build script.
 
 ```powershell
 cmake --install out/build/release --prefix C:/libs/composia
@@ -188,6 +188,7 @@ Layout coordinates use DIPs, with 96 DIPs to an inch. Window surfaces use physic
 | --- | --- |
 | CMake rejects the platform or compiler | Use an x64 Visual Studio developer shell with clang-cl. Configure a fresh build directory if CMake already cached a different compiler. |
 | The package cannot find WIL or C++/WinRT | Check the vcpkg toolchain, installed directory and target triplet. |
+| `cmake --install` reports `Not a file` for `cmake_install.cmake` | Return to the repository root. `out/build/release` is relative to the current directory, so the command fails from inside the build tree. |
 | A version request fails | Match the installed minor line and omit `EXACT` for development builds. |
 | Linker reports a runtime mismatch | Set the static CRT option before adding consumer targets and build the matching configuration. |
 | Capture tests skip | Run the desktop suite in an active interactive session. See [testing](/docs/testing/). |
@@ -197,8 +198,8 @@ Layout coordinates use DIPs, with 96 DIPs to an inch. Window surfaces use physic
 Four native applications show how to combine the public APIs in a working program.
 
 Build the [Release preset](/docs/installation/) with examples enabled. Clock and Editor
-use UI alone. Lens and Atlas also need the optional controls target. Paths below are
-relative to `out\build\release`.
+use UI alone. Lens and Atlas also need the optional controls target. Run the commands
+below from the repository root.
 
 ## Composia Clock
 

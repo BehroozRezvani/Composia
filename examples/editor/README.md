@@ -1,8 +1,8 @@
 # Composia Editor
 
-Open a UTF-8 text file or start a new one. Run `examples\composia-editor.exe`
-from the build directory. Pass a file path on the command line to open it
-directly.
+Open a UTF-8 text file or start a new one. From the repository root, run
+`.\out\build\release\examples\composia-editor.exe`. Pass a file path on the
+command line to open it directly.
 
 ![Composia Editor with a document open](editor.png)
 

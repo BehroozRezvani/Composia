@@ -20,7 +20,9 @@ C++/WinRT headers.
 
 ## Examples
 
-Build the Release preset and run the programs under `out\build\release\examples`.
+[Build the Release preset](#building) and run the programs from the repository root,
+for example `.\out\build\release\examples\clock\composia-clock.exe`. They run from the
+build tree, so there is nothing to install.
 
 | Application | What to try | Library |
 | --- | --- | --- |
@@ -106,11 +108,15 @@ keep the static runtime setting and use `find_package(Composia 0.3 CONFIG REQUIR
 
 ### With CMake
 
-To install the development checkout, run the following after building Release.
+To use the development checkout from another project, install it after building Release.
+Run this from the repository root, in the shell that ran the build script.
 
 ```powershell
 cmake --install out/build/release --prefix C:/libs/composia
 ```
+
+`out/build/release` is relative to the current directory. From inside the build tree,
+such as an example's folder, CMake reports `Not a file` for `cmake_install.cmake`.
 
 ```cmake
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

@@ -1,9 +1,10 @@
 # Composia Atlas
 
 Explore [OpenStreetMap](https://www.openstreetmap.org/), bookmark places and
-measure a trip. Start `examples\atlas\composia-atlas.exe` from the build
-directory. Atlas uses `Composia::Controls` and needs no API key. Start with
-`--offline` to use only the embedded Natural Earth map.
+measure a trip. From the repository root, run
+`.\out\build\release\examples\atlas\composia-atlas.exe`. Atlas uses
+`Composia::Controls` and needs no API key. Start with `--offline` to use only
+the embedded Natural Earth map.
 
 ![Atlas measuring four stops in Europe on the offline map](atlas.png)
 

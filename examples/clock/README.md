@@ -1,7 +1,8 @@
 # Composia Clock
 
-Run `examples\clock\composia-clock.exe` from the build directory. Drag the face to move
-the clock. Float keeps a smaller readout above other windows. Expand restores the dial.
+From the repository root, run `.\out\build\release\examples\clock\composia-clock.exe`.
+Drag the face to move the clock. Float keeps a smaller readout above other windows.
+Expand restores the dial.
 
 - Clock shows local time and the system's date. Switch between 12 and 24 hours.
 - Timer counts down from 1 to 99 minutes. Pause to change the duration. Switching

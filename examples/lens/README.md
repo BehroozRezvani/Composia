@@ -1,8 +1,8 @@
 # Composia Lens
 
-Inspect a window or monitor pixel by pixel. Run
-`examples\lens\composia-lens.exe` from the build directory. Choose a source
-with Ctrl+O in the Windows capture picker. Lens captures nothing on launch.
+Inspect a window or monitor pixel by pixel. From the repository root, run
+`.\out\build\release\examples\lens\composia-lens.exe`. Choose a source with
+Ctrl+O in the Windows capture picker. Lens captures nothing on launch.
 
 ![Lens ready to select a capture source](lens.png)
 
