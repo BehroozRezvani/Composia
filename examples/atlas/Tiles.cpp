@@ -113,6 +113,11 @@ void Tiles::use(Source source) {
     s.retry = {};
 }
 
+void Tiles::again() {
+    std::lock_guard lock{state_->mutex};
+    if (state_->retry == Clock::time_point{}) { state_->retry = Clock::now(); }   // Not during a pause.
+}
+
 Tiles::~Tiles() {
     stop();
     for (auto& worker : state_->workers) {

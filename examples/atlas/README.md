@@ -1,10 +1,10 @@
 # Composia Atlas
 
-Explore [OpenStreetMap](https://www.openstreetmap.org/), bookmark places and
-plan a trip. From the repository root, run
+Explore [OpenStreetMap](https://www.openstreetmap.org/), bookmark places,
+plan a trip and take a town with you offline. From the repository root, run
 `.\out\build\release\examples\atlas\composia-atlas.exe`. Atlas uses
 `Composia::Controls` and needs no API key. Start with `--offline` to use only
-the embedded Natural Earth map.
+the embedded Natural Earth map and the areas you downloaded.
 
 ![Atlas showing a walk through the streets of Soho, London](atlas.png)
 
@@ -15,6 +15,9 @@ the embedded Natural Earth map.
   OpenStreetMap's own pictures. **Drawn** is drawn by Atlas, in the language
   and the light or dark theme of Windows. **Simple** is built in and asks
   nothing of any server.
+- **Offline** downloads the part of the map in view, for the times without a
+  connection. Cambridge takes about 6 MB. Select an area to go there, and
+  delete it with Delete or the button below the list.
 - Press Ctrl+F or click **Search Atlas**. Type a city or country name, or
   paste decimal coordinates such as `51.5074, -0.1278`. Enter selects the
   first match. Use the arrows to browse. **Cities** and **Countries** open
@@ -33,7 +36,7 @@ the embedded Natural Earth map.
   units of your region. The lines sketch the trip and do not follow roads.
 - Right-click the map to add or remove a stop, center the map or copy the
   coordinates of that point.
-- Bookmarks, the trip and the view are kept in
+- Bookmarks, the trip, the view and the downloaded areas are kept in
   `%LOCALAPPDATA%\Composia\Atlas` for the next start.
 - **Web search ↗** sends the search text to OpenStreetMap in your browser.
   The directions arrow in the search bar opens the last stop, selected
@@ -69,9 +72,10 @@ terms and update the attribution if needed.
 
 OpenFreeMap © OpenMapTiles. Data from
 [OpenStreetMap](https://www.openstreetmap.org/copyright).
-For the **Drawn** map, Atlas requests tiles from
+For the **Drawn** map and for downloads, Atlas requests tiles from
 [OpenFreeMap](https://openfreemap.org/), which receives your IP address and
-which tiles you view.
+which tiles you ask for. Its data may be kept, unlike OpenStreetMap's
+pictures, so only this map can be downloaded.
 
 A tile holds shapes and names instead of a picture, as
 [Mapbox vector tiles](https://github.com/mapbox/vector-tile-spec) in the
@@ -81,6 +85,13 @@ same 256-pixel tiles that the pictures come in, on the same two workers. The
 shapes end at level 14. Closer levels draw a smaller piece larger, so the map
 stays sharp down to house numbers. A name that crosses the edge of a tile is
 placed alike by both neighbors.
+
+A download holds every level of the area in `offline.db`, a SQLite database
+that Windows' own `winsqlite3` reads and writes. It keeps to what OpenFreeMap
+allows for one that a user starts: up to 3,000 tiles and 50 MB, four at a
+time. Tiles younger than 30 days are not asked for again, and areas share
+the ones they have in common. **Streets** falls back to a downloaded area
+when its server does not answer.
 
 To use another server, set `COMPOSIA_ATLAS_SHAPE_URL` to the HTTPS address of
 its TileJSON, or to a template with `{z}`, `{x}` and `{y}`. A local server

@@ -23,10 +23,13 @@ private:
 // or more can come from the same one.
 class Drawn {
 public:
-    using Fetch = std::function<Http::Answer(Tile)>;   // A shape tile.
-    explicit Drawn(Fetch);
-    // Blocks, so call it on a worker.
-    [[nodiscard]] std::vector<unsigned char> picture(Tile, bool dark);
+    using Stored = std::function<std::vector<unsigned char>(Tile)>;   // A shape tile, or nothing.
+    using Fetch = std::function<Http::Answer(Tile)>;
+    // Looks at what was downloaded first. Without a second source it never goes online.
+    explicit Drawn(Stored, Fetch online = {});
+    // Blocks, so call it on a worker. Without the right shape tile a coarser stored one has to do,
+    // unless Atlas's own map of the world shows more.
+    [[nodiscard]] std::vector<unsigned char> picture(Tile, bool dark, bool online = true);
 
 private:
     struct Sheet {
@@ -39,10 +42,11 @@ private:
         std::shared_future<std::shared_ptr<Sheet>> sheet;
         std::uint64_t used{};
     };
-    std::shared_ptr<Sheet> sheet(Tile);
+    std::shared_ptr<Sheet> sheet(Tile, bool online);
 
     static constexpr std::size_t kept = 24;   // A megabyte or two each in a dense city.
-    Fetch fetch_;
+    Stored stored_;
+    Fetch online_;
     std::string language_;
     std::once_flag made_;
     std::unique_ptr<Cartography> maps_;

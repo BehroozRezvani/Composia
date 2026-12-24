@@ -2,7 +2,10 @@
 #include "../examples/atlas/Atlas.hpp"
 #include <atomic>
 #include <cmath>
+#include <future>
 #include <mutex>
+#include <random>
+#include <set>
 
 using namespace composia;
 using testing::require;
@@ -347,14 +350,107 @@ int drawing(const testing::Options&) {
     // The same lake from the coarsest shapes that hold it, for places without their own.
     require(color({19, 32 * town.x + 24, 32 * town.y + 24}, 9, 9, false) == 0xA9D3E5, "The closest level lost the shapes");
 
-    // One shape tile makes many pictures, and one that is missing is not asked for at once again.
+    // What is stored comes first, and a coarser tile stands in for a gap, but not for a whole country.
     std::atomic<int> asked{};
-    atlas::Drawn drawn{[&](Tile key) { ++asked; return atlas::Http::Answer{key == town ? countryside(key) : Bytes{}, key.x > town.x + 1 ? 429u : 200u}; }};
-    require(!drawn.picture(lake, false).empty() && !drawn.picture(road, true).empty() && asked == 1, "Two pictures did not share their shapes");
-    const Tile gone{16, lake.x + 4, lake.y};
-    require(drawn.picture(gone, false).empty() && drawn.picture(gone, true).empty() && asked == 2, "A missing tile was asked for twice in a row");
-    require(drawn.picture({16, lake.x + 8, lake.y}, false).empty() && drawn.picture({16, lake.x - 8, lake.y}, false).empty() && asked == 3 && !drawn.picture(lake, true).empty(),
-        "A server that asked for quiet did not get it");
+    atlas::Drawn drawn{[](Tile key) { return key.z <= 12 ? countryside(key) : Bytes{}; }, [&](Tile key) { ++asked; return atlas::Http::Answer{{}, key.x > town.x + 1 ? 429u : 404u}; }};
+    require(!drawn.picture(lake, false, false).empty() && drawn.picture({19, 8 * lake.x, 8 * lake.y}, false, false).empty() && !asked, "The stored shapes did not do, or the map went online");
+    require(!drawn.picture(lake, false).empty() && !drawn.picture(lake, true).empty() && asked == 1, "A missing tile was not asked for, or twice in a row");
+    require(!drawn.picture({16, lake.x + 8, lake.y}, false).empty() && !drawn.picture({16, lake.x - 8, lake.y}, false).empty() && asked == 2, "A server that asked for quiet did not get it");
+    return 0;
+}
+
+// The whole of the download, or what stopped it.
+atlas::Offline::Progress fetch(atlas::Offline& store, const atlas::Offline::Bounds& bounds, atlas::Offline::Get get) {
+    auto end = std::make_shared<std::promise<atlas::Offline::Progress>>();
+    auto done = end->get_future();
+    store.download(bounds, std::move(get), "en", [end](atlas::Offline::Progress p) { if (p.state != atlas::Offline::State::running) { end->set_value(p); } });
+    require(done.wait_for(std::chrono::seconds{60}) == std::future_status::ready, "A download never ended");
+    return done.get();
+}
+// Bounds from fractions of the town's level of tiles.
+atlas::Offline::Bounds area(double left, double top, double right, double bottom) {
+    const auto lon = [](double x) { return x / (1 << town.z) * 360 - 180; };
+    const auto lat = [](double y) { return atlas::latitude(y / (1 << town.z) * 360); };
+    return {lon(town.x + left), lat(town.y + bottom), lon(town.x + right), lat(town.y + top)};
+}
+
+int offline(const testing::Options&) {
+    using atlas::Offline, atlas::Tile;
+    using State = Offline::State;
+    const auto folder = std::filesystem::temp_directory_path() / (L"composia-atlas-offline-" + std::to_wstring(GetCurrentProcessId()));
+    const auto cleanup = wil::scope_exit([&] { std::error_code error; std::filesystem::remove_all(folder, error); });
+    const auto middle = area(-.9, -.9, 1.9, 1.9);   // Nine tiles, the town in the middle one.
+    const auto wanted = Offline::tiles(middle);
+    require(wanted.size() == Offline::count(middle) && std::set<Tile>(wanted.begin(), wanted.end()).size() == wanted.size() && wanted.front() == Tile{0, 0, 0} &&
+        std::ranges::count(wanted, town.z, &Tile::z) == 9 && wanted[wanted.size() - 9] == town && Offline::count({-180, -85, 180, 85}) > Offline::mostTiles, "The tiles of an area are wrong");
+
+    std::atomic<int> calls{}, busy{}, most{};
+    const Offline::Get server = [&](Tile key) {
+        ++calls;
+        most = std::max(most.load(), ++busy);
+        Sleep(2);
+        --busy;
+        return atlas::Http::Answer{countryside(key), 200};
+    };
+    const auto file = folder / L"offline.db";
+    {
+        Offline store{file};
+        require(store.areas().empty() && store.shapes(town).empty() && !std::filesystem::exists(file), "A new store is not empty, or made its file too soon");
+        const auto first = fetch(store, middle, server);
+        const auto areas = store.areas();
+        require(first.state == State::whole && first.done == wanted.size() && first.total == wanted.size() && first.bytes && calls == static_cast<int>(wanted.size()) &&
+            most <= static_cast<int>(Offline::parallel), "The download is not whole, or asked too much of the server");
+        require(areas.size() == 1 && areas[0].whole && areas[0].name == L"Testford" && areas[0].bytes == first.bytes && store.shapes(town) == countryside(town), "The area was not kept as it came");
+
+        // Again, and around it. Fresh tiles are not asked for twice, and a larger area replaces what it holds.
+        calls = 0;
+        require(fetch(store, middle, server).state == State::whole && !calls && store.areas().size() == 1, "A download of the same area asked again or doubled it");
+        const auto beside = area(1.1, -.9, 3.9, 1.9);
+        require(fetch(store, beside, server).state == State::whole && calls < static_cast<int>(Offline::count(beside)) && store.areas().size() == 2, "Two areas do not share their tiles");
+    }
+    {
+        // The next run.
+        Offline store{file};
+        // Deleting one keeps what the other needs.
+        const auto areas = store.areas();
+        std::promise<void> gone;
+        store.remove(areas[1].id, [&] { gone.set_value(); });
+        require(gone.get_future().wait_for(std::chrono::seconds{20}) == std::future_status::ready, "An area was never deleted");
+        require(store.areas().size() == 1 && store.shapes(town).empty() && !store.shapes({town.z, town.x + 1, town.y}).empty() && !store.shapes({0, 0, 0}).empty(),
+            "Deleting an area took too much or too little");
+    }
+    std::filesystem::remove(file);
+    Offline store{file};
+    // Stopped halfway: what came is kept. The rest comes with the next download.
+    calls = 0;
+    const auto part = fetch(store, middle, [&](Tile key) { if (calls == 10) { store.stop(); } return server(key); });
+    require(part.state == State::stopped && part.done >= 10 && part.done < wanted.size() && store.areas().size() == 1 && !store.areas()[0].whole && !store.shapes({0, 0, 0}).empty(),
+        "Stopping lost what had come, or did not stop");
+    calls = 0;
+    require(fetch(store, middle, server).state == State::whole && calls == static_cast<int>(wanted.size() - part.done) && store.areas().size() == 1 && store.areas()[0].whole, "The rest of a stopped area did not come");
+    // A server that is not there, asks for quiet, or lacks one tile.
+    const auto far_away = area(96.1, .1, 98.9, .9);
+    calls = 0;
+    require(fetch(store, far_away, [&](Tile) -> atlas::Http::Answer { if (++calls % 2) { return {}; } throw std::runtime_error("offline"); }).state == State::failed && calls <= 16 && store.areas().size() == 1, "A missing server was asked too often, or gave an area");
+    calls = 0;
+    require(fetch(store, far_away, [&](Tile) { ++calls; return atlas::Http::Answer{{}, 429}; }).state == State::failed && calls <= 4, "A server that asked for quiet did not get it");
+    const auto holed = fetch(store, far_away, [&](Tile key) { return key.z == 9 ? atlas::Http::Answer{{}, 404} : server(key); });
+    require(holed.state == State::failed && holed.done + 1 == holed.total && !store.areas()[0].whole, "One missing tile was not noticed, or stopped the rest");
+    // Never more than the service allows, however large the tiles are.
+    require(fetch(store, {-180, -85, 180, 85}, server).state == State::full, "An area larger than allowed was started");
+    std::mt19937 random{1};
+    Bytes noise(6'000'000);
+    std::ranges::generate(noise, [&] { return static_cast<unsigned char>(random()); });
+    const auto heavy = fetch(store, area(5000.1, 0, 5000.9, .9), [&](Tile) { return atlas::Http::Answer{noise, 200}; });
+    require(heavy.state == State::full && heavy.bytes < Offline::mostBytes + Offline::parallel * 6'100'000, "The size of a download has no limit");
+
+    // A place it cannot write to.
+    std::filesystem::create_directories(folder / L"taken.db");
+    Offline blocked{folder / L"taken.db"};
+    require(fetch(blocked, middle, server).state == State::unsaved && blocked.areas().empty(), "A download without a file claims to have worked");
+    require(atlas::write_file(folder / L"damaged.db", std::string(5000, 'x')), "Could not write a damaged file");
+    Offline damaged{folder / L"damaged.db"};
+    require(damaged.areas().empty() && fetch(damaged, middle, server).state == State::unsaved, "A damaged file was taken for an area");
     return 0;
 }
 
@@ -565,6 +661,94 @@ int layers(const testing::Options& options) {
     return 0;
 }
 
+// Downloads what is in view and shows it without a connection.
+int downloads(const testing::Options& options) {
+    using atlas::Layer;
+    using State = atlas::Offline::State;
+    testing::reset_keyboard();
+    stay_local();
+    const auto file = std::filesystem::temp_directory_path() / (L"composia-atlas-downloads-" + std::to_wstring(GetCurrentProcessId())) / L"atlas.txt";
+    const auto cleanup = wil::scope_exit([&] { std::error_code error; std::filesystem::remove_all(file.parent_path(), error); });
+    const auto calls = std::make_shared<std::atomic<int>>();
+    const auto open = std::make_shared<wil::unique_event>();
+    open->create(wil::EventOptions::ManualReset);
+    const atlas::Offline::Get server = [calls, open](atlas::Tile key) {
+        ++*calls;
+        open->wait(10000);
+        return atlas::Http::Answer{countryside(key), 200};
+    };
+    const atlas::Point home{(town.x + .5) / (1 << town.z) * 360, (town.y + .5) / (1 << town.z) * 360};
+    Application app{options.warp};
+    const auto run = [&](bool online, auto&& body) {
+        atlas::Atlas window{app, online, file, server};
+        window.show(SW_SHOWNOACTIVATE);
+        auto& root = window.elements().root();
+        auto& map = dynamic_cast<atlas::Map&>(*root.children().front());
+        const auto paint = [&] { window.invalidate(); UpdateWindow(window.hwnd()); window.rethrow_callback_error(); app.commit(); };
+        const auto until = [&](auto&& done, const char* what) {
+            for (const auto due = GetTickCount64() + 20000; !done();) {
+                require(GetTickCount64() < due, what);
+                app.post([] { PostQuitMessage(0); });
+                app.run();
+                window.rethrow_callback_error();
+                Sleep(2);
+            }
+        };
+        const auto press = [&](std::wstring_view name) {
+            auto* control = find<controls::Button>(root, name);
+            require(control && window.focus_element(*control) && window.elements().key({VK_RETURN, true}), "A command of the offline maps is missing or disabled");
+            paint();
+        };
+        paint();
+        body(window, root, map, paint, until, press);
+        THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd()));
+        window.rethrow_callback_error();
+    };
+    run(true, [&](atlas::Atlas& window, Element& root, atlas::Map& map, auto&& paint, auto&& until, auto&& press) {
+        press(L"Offline");
+        auto* list = find<controls::List>(root);
+        require(list && !list->items().count && !find<controls::Button>(root, L"Delete area")->enabled(), "The offline panel did not open empty");
+        press(L"Download this area");
+        require(!*calls && window.progress().state == State::stopped, "The whole world started to download");
+        map.zoom(15 - static_cast<int>(std::lround(map.view.level())));
+        map.center(home);
+        paint();
+        press(L"Download this area");
+        require(window.progress().state == State::running && window.layer() == Layer::streets && !find<controls::Button>(root, L"Download this area"), "The download did not start, or changed the map");
+        until([&] { return *calls > 0; }, "The download asked for nothing");
+        press(L"Stop");
+        require(!list->items().count, "An area without a single tile is listed");
+        open->SetEvent();
+        until([&] { return window.progress().state != State::running; }, "The download did not stop");
+        require(window.progress().state == State::stopped, "Stop did something else");
+        press(L"Download this area");
+        until([&] { return window.progress().state != State::running; }, "The download did not end");
+        require(window.progress().state == State::whole && list->items().count == 1 && list->items().label(0) == L"Testford", "The area is not listed");
+    });
+    run(false, [&](atlas::Atlas& window, Element& root, atlas::Map& map, auto&& paint, auto&& until, auto&& press) {
+        *calls = 0;
+        require(window.layer() == Layer::drawn, "The area did not outlive the program");
+        map.center(home);
+        map.zoom(0);
+        paint();
+        const double count = std::exp2(std::round(map.view.level()));
+        const atlas::Tile middle{static_cast<int>(std::round(map.view.level())), static_cast<int>(map.view.center.x / 360 * count), static_cast<int>(map.view.center.y / 360 * count)};
+        until([&] { return map.source->pixels(middle) != nullptr; }, "The downloaded area does not show without a connection");
+        press(L"Offline");
+        auto* list = find<controls::List>(root);
+        press(L"Download this area");
+        require(!*calls && window.progress().state != State::running, "Atlas went online when it was told not to");
+        map.fit();
+        require(list->select(0) && map.view.level() > 14 && std::abs(map.view.center.x - home.x) < .01, "Choosing an area did not show it");
+        press(L"Delete area");
+        until([&] { return !list->items().count; }, "The area was not deleted");
+        until([&] { return window.layer() == Layer::simple; }, "A map that is gone still shows");
+        require(!*calls, "Atlas went online when it was told not to");
+    });
+    app.close();
+    return 0;
+}
+
 int navigation(const testing::Options& options) {
     atlas::View view{{800, 400}};
     const atlas::Point cursor{520, 120};
@@ -700,5 +884,5 @@ int navigation(const testing::Options& options) {
 
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"trips", trips}, {"planning", planning}, {"navigation", navigation}, {"layers", layers}, {"tiles", tiles},
-        {"shapes", shapes}, {"drawing", drawing}});
+        {"shapes", shapes}, {"drawing", drawing}, {"offline", offline}, {"downloads", downloads}});
 }

@@ -88,6 +88,8 @@ void menu_row(ScopedSurfaceDraw& d, std::size_t, std::wstring_view name, Size si
     text(d, name, 14, ink, 16, 0, size.width - 52, size.height);
 }
 
+std::wstring size_text(std::uint64_t bytes) { return bytes < 950'000 ? std::format(L"{} KB", (bytes + 999) / 1000) : std::format(L"{:.1f} MB", static_cast<double>(bytes) / 1e6); }
+
 enum class Face { icon, rail, pill, primary, action, link };
 std::shared_ptr<ui::Button> button(const wchar_t* title, wchar_t glyph, Face face, std::function<void()> action) {
     auto result = std::make_shared<ui::Button>(title, std::move(action));
@@ -208,7 +210,7 @@ std::filesystem::path choose_trip(HWND owner, bool save) {
     return path.get();
 }
 
-Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
+Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Offline::Get shapes)
     : ElementWindow(app, L"Composia Atlas", 1120, 664,
           std::make_shared<ui::StyleScope>(std::nullopt, ElementLayout{Kind::canvas})),
       map_(std::make_shared<Map>(app)), rail_(std::make_shared<Surface>(0)),
@@ -217,8 +219,10 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
       search_(std::make_shared<TextBox>(TextBox::Options{.name=L"Search Atlas", .maxLength=96})),
       results_(std::make_shared<ui::List>(L"Places", ui::Items{}, 36, 64)),
       save_(button(L"Bookmark", 0, Face::action, [this] { bookmark(); })), file_(std::move(file)),
-      pause_(app, [this] { keep(); }) {
-    if (online) { map_->source = std::make_unique<Tiles>(hwnd(), Tiles::Source{}); }
+      pause_(app, [this] { keep(); }), online_(online), shapes_(std::move(shapes)) {
+    if (!file_.empty()) { offline_ = std::make_shared<Offline>(file_.parent_path() / L"offline.db"); }
+    if (!shapes_) { shapes_ = [server = std::make_shared<ShapeServer>()](Tile key) { return server->get(key); }; }
+    if (online || offline_) { map_->source = std::make_unique<Tiles>(hwnd(), Tiles::Source{}); }
     composition_target().root().Children().InsertAtBottom(map_->layer);
     auto& root = elements().root();
     root.add(map_);
@@ -234,6 +238,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
     tool(*rail_, button(L"Recent", L'\uE81C', Face::rail, [toggle] { toggle(Panel::recent); }), 3, 149, 62, 62);
     tool(*rail_, button(L"Trip", L'\uE7C1', Face::rail, [toggle] { toggle(Panel::trip); }), 3, 219, 62, 62);
     tool(*rail_, button(L"World", L'\uE774', Face::rail, [this] { display(Panel::closed); map_->fit(); }), 3, 289, 62, 62);
+    if (offline_) { tool(*rail_, button(L"Offline", L'\uE896', Face::rail, [toggle] { toggle(Panel::offline); }), 3, 359, 62, 62); }
 
     search_->set_tooltip(L"Find a place or paste latitude, longitude");
     search_->set_painter([this](ScopedSurfaceDraw& d, TextBox& field) { search_box(d, field, palette(application().appearance())); });
@@ -249,10 +254,14 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
 
     sheet_ = std::make_shared<Surface>(16, [this](ScopedSurfaceDraw& d, layout::Rect b, const StyleTokens& t) {
         const auto title = panel_ == Panel::saved ? L"Saved places" : panel_ == Panel::recent ? L"Recent places" :
-            panel_ == Panel::cities ? L"Cities" : panel_ == Panel::countries ? L"Countries" : panel_ == Panel::trip ? L"Trip" : L"Places";
-        text(d, title, 17, t.foreground, 20, 9, b.width - 75, 34);
-        if (panel_ == Panel::trip ? !map_->has_stops() : matches_.empty()) {
-            const auto hint = panel_ == Panel::trip ? L"Click the map to add stops." : panel_ == Panel::saved ? L"Bookmark a result to save it here." :
+            panel_ == Panel::cities ? L"Cities" : panel_ == Panel::countries ? L"Countries" : panel_ == Panel::trip ? L"Trip" :
+            panel_ == Panel::offline ? L"Offline maps" : L"Places";
+        const bool noted = panel_ == Panel::offline && !notice_.empty();
+        text(d, title, 17, t.foreground, 20, noted ? 4.f : 9.f, b.width - 75, noted ? 26.f : 34.f);
+        if (noted) { text(d, notice_, 12, t.foreground, 20, 27, b.width - 34, 19); }
+        if (panel_ == Panel::trip ? !map_->has_stops() : panel_ == Panel::offline ? areas_.empty() && progress_.state != Offline::State::running : matches_.empty()) {
+            const auto hint = panel_ == Panel::trip ? L"Click the map to add stops." :
+                panel_ == Panel::offline ? L"Move the map to a town and download what is in view." : panel_ == Panel::saved ? L"Bookmark a result to save it here." :
                 panel_ == Panel::recent ? L"Places you visit will appear here." : L"No local matches. Try web search.";
             text(d, hint, 13, t.foreground, 12, 52, b.width - 24, 44, true);
         }
@@ -263,11 +272,13 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
         if (s.selected || s.hovered) { d.context()->FillRoundedRectangle(r, d.solid_brush(s.selected ? t.accent : t.hover)); }
         const auto color = s.selected ? t.accentForeground : t.foreground;
         const bool stop = panel_ == Panel::trip && row < map_->trip().stops().size();
-        const float leg = stop && row ? 78.f : 0.f;
+        const bool area = panel_ == Panel::offline && row < areas_.size();
+        const float leg = (stop && row) || area ? 78.f : 0.f;
         if (stop) { text(d, std::to_wstring(row + 1), 13, color, 5, 0, 25, size.height, true); }
+        else if (area) { text(d, L"\uE896", 14, color, 5, 0, 25, size.height, true, true); }
         else { text(d, L"\uE707", 15, color, 5, 0, 25, size.height, true, true); }
         text(d, name, 14, color, 34, 0, size.width - 46 - leg, size.height);
-        if (leg) { text(d, distance_text(map_->trip().leg(row)), 12, color, size.width - 12 - leg, 0, leg, size.height, true); }
+        if (leg) { text(d, !area ? distance_text(map_->trip().leg(row)) : areas_[row].bytes ? size_text(areas_[row].bytes) : L"", 12, color, size.width - 12 - leg, 0, leg, size.height, true); }
         if (s.focusVisible) { d.context()->DrawRoundedRectangle(r, d.solid_brush(t.focus), 2); }
     });
     sheet_->add(results_);
@@ -292,6 +303,8 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
     import_->set_tooltip(L"Open a route from a GPX file");
     export_->set_tooltip(L"Save the trip as a GPX route");
 
+    fetch_ = button(L"Download this area", 0, Face::action, [this] { download(); });
+    drop_ = button(L"Delete area", L'\uE74D', Face::icon, [this] { delete_area(); });
     layers_->set_enabled(map_->source != nullptr);
     layers_->set_cursor(Cursor::hand);
     layers_->set_renderer([this, overview = Overview{}](ScopedSurfaceDraw& d, const ui::Control&, ui::State s,
@@ -301,7 +314,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
     root.add(layers_);
     auto home = button(L"Center on selected place or fit the world", L'\uE81D', Face::icon, [this] {
         const auto i = results_->selected();
-        if (i && panel_ != Panel::trip) { map_->locate(map_->world.places[matches_[*i]]); }
+        if (i && panel_ != Panel::trip && panel_ != Panel::offline) { map_->locate(map_->world.places[matches_[*i]]); }
         else { map_->fit(); }
     });
     auto center = std::make_shared<Surface>(22);
@@ -354,8 +367,8 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
         }
     };
     map_->dismiss = [this] {
-        // The trip is planned on the map.
-        if (panel_ == Panel::closed || panel_ == Panel::trip) { return false; }
+        // These are used together with the map.
+        if (panel_ == Panel::closed || panel_ == Panel::trip || panel_ == Panel::offline) { return false; }
         display(Panel::closed);
         return true;
     };
@@ -377,6 +390,14 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
             if (i && *i < count) { map_->center(map_->trip().stops()[*i].at); }
             return;
         }
+        if (panel_ == Panel::offline) {
+            drop_->set_enabled(i && progress_.state != Offline::State::running);
+            if (i && *i < areas_.size()) {
+                const auto& b = areas_[*i].bounds;
+                map_->show({b.west + 180, northing(b.north)}, {b.east + 180, northing(b.south)}, 0, -8);   // As it was downloaded.
+            }
+            return;
+        }
         save_->set_enabled(i.has_value());
         if (!i) { return; }
         const auto id = matches_[*i];
@@ -390,7 +411,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
         map_->locate(place);
     }));
     connections_.push_back(results_->on_activate([this](std::size_t i) {
-        if (panel_ == Panel::trip) { return; }
+        if (panel_ == Panel::trip || panel_ == Panel::offline) { return; }
         map_->locate(map_->world.places[matches_[i]]);
         display(Panel::closed);
     }));
@@ -407,6 +428,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
             if (e.key == VK_DELETE) { remove_stop(); return true; }
             if (e.control && (e.key == VK_UP || e.key == VK_DOWN)) { move_stop(e.key == VK_UP ? -1 : 1); return true; }
         }
+        if (panel_ == Panel::offline && results_->focused() && e.key == VK_DELETE && drop_->enabled()) { delete_area(); return true; }
         if (!e.control && !e.shift && search_->focused() && (e.key == VK_RETURN || e.key == VK_DOWN)) {
             go();
             return true;
@@ -415,6 +437,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
     }));
     connections_.push_back(on_destroy([this] {
         pause_.stop();
+        if (offline_) { offline_->stop(); }
         keep();
     }));
     show_layer(Layer::streets);
@@ -443,7 +466,7 @@ void Atlas::on_resize() {
     place(*status_, 171, h - 49, 257, 39);
     place(*homeCard_, w - 59, h - 178, 48, 48);
     place(*zoom_, w - 59, h - 128, 48, 86);
-    const float credit = layer_ == Layer::drawn ? 316.f : 196.f;
+    const float credit = credit_->name().size() > 30 ? 316.f : 196.f;
     place(*scaleBar_, w - credit - 151, h - 36, w < 584 + credit ? 0.f : 145.f, 33);
     place(*credit_, w - credit - 6, h - 36, credit, 33);
     ElementWindow::on_resize();
@@ -454,7 +477,7 @@ float Atlas::sheet_width() const { return std::clamp(client_bounds().width - 422
 void Atlas::arrange_results() {
     const auto b = client_bounds();
     const auto width = sheet_width();
-    const auto rows = panel_ == Panel::trip ? map_->trip().stops().size() : matches_.size();
+    const auto rows = panel_ == Panel::trip ? map_->trip().stops().size() : panel_ == Panel::offline ? areas_.size() : matches_.size();
     const auto height = std::clamp(103.f + 36.f * static_cast<float>(std::min<std::size_t>(rows, 9)),
                                    165.f, std::clamp(b.height - 175.f, 165.f, 427.f));
     place(*sheet_, sheetLeft, 72, width, height);
@@ -467,6 +490,8 @@ void Atlas::arrange_results() {
     const float half = (width - 14 - x - 4) / 2;
     place(*import_, x + 4, height - 49, half, 38);
     place(*export_, x + 4 + half, height - 49, half, 38);
+    place(*drop_, 13, height - 48, 36, 36);
+    place(*fetch_, 55, height - 49, width - 70, 38);
 }
 
 // The buttons at the foot of the sheet fit what it lists.
@@ -479,7 +504,9 @@ void Atlas::choose_tools() {
             sheet_->remove(*tool);
         }
     };
-    for (const auto& tool : {save_, web_}) { show(tool, !trip); }
+    const bool offline = panel_ == Panel::offline;
+    for (const auto& tool : {save_, web_}) { show(tool, !trip && !offline); }
+    for (const auto& tool : {fetch_, drop_}) { show(tool, offline); }
     for (const auto& tool : {up_, down_, remove_, import_, export_}) { show(tool, trip); }
 }
 
@@ -497,50 +524,156 @@ void Atlas::display(Panel value) {
     panel_ = value;
     choose_tools();
     if (value == Panel::trip) { list_stops({}); }
+    else if (value == Panel::offline) { if (progress_.state != Offline::State::running) { notice_.clear(); } list_areas(); }
     else { filter(); }
 }
 
 // ---- Maps
 
+bool Atlas::available(Layer layer) const {
+    if (layer == Layer::simple || !map_->source) { return layer == Layer::simple; }
+    return online_ || (layer == Layer::drawn && offline_ && !offline_->areas().empty());
+}
+
+Layer Atlas::closest() const { return available(wanted_) ? wanted_ : available(Layer::drawn) ? Layer::drawn : Layer::simple; }
+
 void Atlas::show_layer(Layer choice) {
     if (wanted_ != choice) { pause_.start(std::chrono::seconds{1}); }
     wanted_ = choice;
-    const auto layer = layer_ = map_->source ? choice : Layer::simple;
+    const auto layer = layer_ = closest();
     const bool night = layer == Layer::drawn && application().appearance().dark && !application().appearance().highContrast;
     map_->streets = layer != Layer::simple;
     map_->pale = !night;
-    map_->closer = map_->source ? L"Choose Streets to look closer" : L"";
-    if (layer == Layer::streets) { map_->source->use(Tiles::pictures()); }
-    if (layer == Layer::drawn) {
-        if (!drawn_) { drawn_ = std::make_shared<Drawn>([server = std::make_shared<ShapeServer>()](Tile key) { return server->get(key); }); }
-        map_->source->use([drawn = drawn_, night](Tile key) { return drawn->picture(key, night); });
+    if (!drawn_) {
+        Drawn::Stored stored;
+        if (offline_) { stored = [offline = offline_](Tile key) { return offline->shapes(key); }; }
+        drawn_ = std::make_shared<Drawn>(std::move(stored), online_ ? shapes_ : Offline::Get{});
+    }
+    if (layer == Layer::drawn) { map_->source->use([drawn = drawn_, night](Tile key) { return drawn->picture(key, night); }); }
+    if (layer == Layer::streets) {
+        // Without a connection, a downloaded area takes the place of its pictures.
+        map_->source->use([pictures = Tiles::pictures(), drawn = drawn_](Tile key) {
+            auto result = pictures(key);
+            if (result.bytes.empty() && !result.wait) { result.bytes = drawn->picture(key, false, false); }
+            return result;
+        });
     }
     map_->zoom(0);   // Within what this layer can show.
     map_->refresh();
+    name_maps();
+}
+
+// What depends on the map in use, and on whether there are downloaded areas.
+void Atlas::name_maps() {
+    const bool areas = offline_ && !offline_->areas().empty();
+    map_->closer = available(Layer::streets) ? L"Choose Streets to look closer" : areas ? L"Choose Drawn to look closer" : L"";
     const auto name = [](Element& element, std::wstring value) {
         auto a = *element.accessibility();
         a.name = std::move(value);
         element.set_accessibility(std::move(a));
     };
     name(*layers_, std::wstring{L"Map: "} + layerNames[static_cast<std::size_t>(layer_)]);
-    name(*credit_, layer_ == Layer::drawn ? L"OpenFreeMap \u00A9 OpenMapTiles Data from OpenStreetMap" : L"\u00A9 OpenStreetMap contributors");
+    name(*credit_, layer_ == Layer::drawn ? L"OpenFreeMap \u00A9 OpenMapTiles Data from OpenStreetMap" :
+        areas ? L"\u00A9 OpenStreetMap contributors \u00A9 OpenMapTiles" : L"\u00A9 OpenStreetMap contributors");
     layers_->set_tooltip(L"Choose the map");
     layers_->invalidate();
     on_resize();
 }
 
 void Atlas::choose_layer() {
-    static constexpr std::array about{L"Streets, pictures from OpenStreetMap", L"Drawn, also dark", L"Simple, built in"};
-    ui::Items items{about.size(), [](std::size_t i) { return std::wstring{about[i]}; }};
-    items.command = [this](std::size_t i) { return std::make_shared<ui::Command>([this, i] { show_layer(static_cast<Layer>(i)); }); };
-    items.checked = [this](std::size_t i) { return std::optional{static_cast<Layer>(i) == layer_}; };
+    static constexpr std::array about{L"Streets, pictures from OpenStreetMap", L"Drawn, also dark and offline", L"Simple, built in"};
+    std::vector<Layer> choices;
+    for (const auto layer : {Layer::streets, Layer::drawn, Layer::simple}) { if (available(layer)) { choices.push_back(layer); } }
+    ui::Items items{choices.size(), [choices](std::size_t i) { return std::wstring{about[static_cast<std::size_t>(choices[i])]}; }};
+    items.command = [this, choices](std::size_t i) { return std::make_shared<ui::Command>([this, layer = choices[i]] { show_layer(layer); }); };
+    items.checked = [this, choices](std::size_t i) { return std::optional{choices[i] == layer_}; };
     if (!layerMenu_) {
         layerMenu_ = std::make_unique<ui::ContextMenu>(L"Choose the map", items, 36.f, 300.f, 300.f);
         layerMenu_->set_row_renderer(menu_row);
     } else { layerMenu_->set_items(items); }
     layerMenu_->set_tokens(palette(application().appearance()));
     const auto b = layers_->viewport_bounds();
-    layerMenu_->show(*this, layout::Point{b.x + 4, b.y - 36.f * static_cast<float>(about.size()) - 8});
+    layerMenu_->show(*this, layout::Point{b.x + 4, b.y - 36.f * static_cast<float>(choices.size()) - 8});
+}
+
+// ---- Offline maps
+
+void Atlas::list_areas(std::optional<std::size_t> select) {
+    areas_ = offline_->areas();
+    if (panel_ != Panel::offline) { return; }
+    const bool running = progress_.state == Offline::State::running;
+    results_->replace_items({areas_.size(), [this](std::size_t i) { return areas_[i].name.empty() ? std::wstring{!i && progress_.state == Offline::State::running ? L"Downloading\u2026" : L"Unfinished"} : areas_[i].whole ? areas_[i].name : areas_[i].name + L" (part)"; }}, select);
+    drop_->set_enabled(select && !running);
+    auto a = *fetch_->accessibility();
+    a.name = running ? L"Stop" : L"Download this area";
+    fetch_->set_accessibility(std::move(a));
+    fetch_->invalidate();
+    arrange_results();
+    sheet_->invalidate();
+}
+
+void Atlas::download() {
+    if (progress_.state == Offline::State::running) { offline_->stop(); return; }
+    const auto& view = map_->view;
+    const auto low = view.at({0, 0}), high = view.at({view.size.width, view.size.height});
+    const Offline::Bounds bounds{low.x - 180, latitude(high.y), high.x - 180, latitude(low.y)};
+    if (!online_) { note(L"Atlas started offline. Start it again to download."); }
+    else if (Offline::count(bounds) > Offline::mostTiles) { note(L"That is too much at once. Zoom in first."); }
+    else {
+        progress_ = {Offline::State::running, 0, Offline::count(bounds), 0};
+        notice_ = L"Starting\u2026";
+        offline_->download(bounds, shapes_, user_language(), [&app = application(), report = lifetime_.guard([this](Offline::Progress p) { downloaded(p); })](Offline::Progress p) {
+            app.post([report, p]() mutable { report(p); });
+        });
+    }
+    list_areas();
+}
+
+void Atlas::delete_area() {
+    const auto row = results_->selected();
+    if (!row || *row >= areas_.size() || progress_.state == Offline::State::running) { return; }
+    notice_ = L"Deleting\u2026";
+    drop_->set_enabled(false);
+    sheet_->invalidate();
+    offline_->remove(areas_[*row].id, [&app = application(), done = lifetime_.guard([this] {
+        notice_.clear();
+        list_areas();
+        areas_changed();
+    })] { app.post(done); });
+}
+
+// Under the title of the panel, and for a screen reader.
+void Atlas::note(std::wstring what) {
+    notice_ = std::move(what);
+    announce(automation_provider(), notice_, L"offline");
+    sheet_->invalidate();
+}
+
+void Atlas::downloaded(const Offline::Progress& p) {
+    progress_ = p;
+    const auto size = size_text(p.bytes);
+    switch (p.state) {
+    case Offline::State::running:
+        notice_ = std::format(L"{} of {} pieces, {}", p.done, p.total, size);
+        if (p.done == 1) { list_areas(); }   // It has a row now.
+        sheet_->invalidate();
+        return;
+    case Offline::State::whole: note(p.bytes ? std::format(L"Done, {} downloaded.", size) : L"Done. It was all here already."); break;
+    case Offline::State::full: note(std::format(L"Stopped at the limit of {}. Zoom in for the rest.", size)); break;
+    case Offline::State::stopped: note(p.bytes ? L"Stopped. What arrived is kept." : L"Stopped."); break;
+    case Offline::State::unsaved: note(L"This area could not be saved on your disk."); break;
+    case Offline::State::failed: note(p.bytes ? L"The connection was lost. What arrived is kept." : L"The map server did not answer."); break;
+    }
+    list_areas();
+    areas_changed();
+}
+
+void Atlas::areas_changed() {
+    if (closest() != layer_) { show_layer(wanted_); return; }
+    name_maps();
+    // Places that had no picture may have one now.
+    if (map_->source) { map_->source->again(); }
+    map_->refresh();
 }
 
 // ---- The trip

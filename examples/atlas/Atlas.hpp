@@ -2,9 +2,11 @@
 
 #include "Trip.hpp"
 #include "Drawn.hpp"
+#include "Offline.hpp"
 #include "Tiles.hpp"
 #include <composia/Controls.hpp>
 #include <composia/ElementWindow.hpp>
+#include <composia/Lifetime.hpp>
 #include <composia/TextBox.hpp>
 #include <composia/Timer.hpp>
 #include <composia/VirtualSurface.hpp>
@@ -26,6 +28,7 @@ public:
     const Trip& trip() const { return trip_; }
     void set_trip(Trip);
     void show_trip(float covered);   // Zooms to all of it, right of a panel this wide.
+    void show(Point low, Point high, float covered, float edge);
     // Changes the trip through the callback, then redraws it.
     void edit(const std::function<void(Trip&)>&);
     // The place shown at a point of the map, near enough to mean it.
@@ -86,17 +89,21 @@ private:
 
 class Atlas final : public composia::ElementWindow {
 public:
-    // Bookmarks, the trip and the view are kept in the file. Without one they last the session.
-    explicit Atlas(composia::Application&, bool online = true, std::filesystem::path file = {});
+    // Bookmarks, the trip and the view are kept in the file, and downloaded areas beside it.
+    // Without one the former last the session and there are no downloads. Tests bring their own shapes.
+    explicit Atlas(composia::Application&, bool online = true, std::filesystem::path file = {}, Offline::Get shapes = {});
     ~Atlas() override;
     // Asks for a file with the system dialog when the path is empty.
     void export_trip(std::filesystem::path = {});
     void import_trip(std::filesystem::path = {});
-    // Remembers the choice. Offline, only the simple map shows.
+    // Remembers the choice. Without a connection the closest thing to it shows.
     void show_layer(Layer);
     [[nodiscard]] Layer layer() const noexcept { return layer_; }
+    // The part of the drawn map in view, or stops a download that runs.
+    void download();
+    [[nodiscard]] const Offline::Progress& progress() const noexcept { return progress_; }
 private:
-    enum class Panel { closed, places, saved, recent, cities, countries, trip };
+    enum class Panel { closed, places, saved, recent, cities, countries, trip, offline };
     void display(Panel panel);
     void filter(std::optional<std::size_t> keep = {});
     void go();
@@ -110,7 +117,15 @@ private:
     void remove_stop();
     void map_menu(const composia::ContextMenuEvent&, Point);
     void choose_tools();
+    [[nodiscard]] bool available(Layer) const;
+    [[nodiscard]] Layer closest() const;
+    void name_maps();
     void choose_layer();
+    void list_areas(std::optional<std::size_t> select = {});
+    void downloaded(const Offline::Progress&);
+    void delete_area();
+    void areas_changed();
+    void note(std::wstring);
     void keep();
     void restore();
     void message(const std::wstring&);
@@ -120,7 +135,7 @@ private:
     std::shared_ptr<Map> map_;
     std::shared_ptr<composia::Element> rail_, bar_, sheet_, status_, scaleBar_, zoom_, homeCard_;
     std::shared_ptr<composia::controls::Button> cities_, countries_, add_, credit_, undo_, clear_;
-    std::shared_ptr<composia::controls::Button> layers_;
+    std::shared_ptr<composia::controls::Button> layers_, fetch_, drop_;
     std::shared_ptr<composia::TextBox> search_;
     std::shared_ptr<composia::controls::List> results_;
     std::shared_ptr<composia::controls::Button> save_, web_, up_, down_, remove_, export_, import_, shut_;
@@ -129,11 +144,18 @@ private:
     composia::Timer pause_;
     Panel panel_{Panel::closed};
     Layer wanted_{Layer::streets}, layer_{Layer::simple};   // As chosen, and as shown.
+    bool online_{};
+    Offline::Get shapes_;
+    std::shared_ptr<Offline> offline_;
     std::shared_ptr<Drawn> drawn_;
+    std::vector<Offline::Area> areas_;
+    Offline::Progress progress_{Offline::State::stopped, 0, 0, 0};
+    std::wstring notice_;                // Under the title of the offline panel.
     std::vector<std::size_t> recent_;
     std::optional<std::wstring> lastQuery_;
     std::vector<std::size_t> matches_;
     std::vector<composia::Connection> connections_;
     std::jthread writer_;
+    composia::Lifetime lifetime_;
 };
 }

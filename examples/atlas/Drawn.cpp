@@ -35,9 +35,9 @@ std::string user_language() {
     return winrt::to_string(name);
 }
 
-Drawn::Drawn(Fetch fetch) : fetch_(std::move(fetch)), language_(user_language()) {}
+Drawn::Drawn(Stored stored, Fetch online) : stored_(std::move(stored)), online_(std::move(online)), language_(user_language()) {}
 
-std::shared_ptr<Drawn::Sheet> Drawn::sheet(Tile key) {
+std::shared_ptr<Drawn::Sheet> Drawn::sheet(Tile key, bool online) {
     std::promise<std::shared_ptr<Sheet>> made;
     std::unique_lock lock{mutex_};
     if (const auto slot = sheets_.find(key); slot != sheets_.end()) {
@@ -47,20 +47,24 @@ std::shared_ptr<Drawn::Sheet> Drawn::sheet(Tile key) {
         return sheet.get();   // Another worker may still be loading it.
     }
     const auto now = std::chrono::steady_clock::now();
-    if (now < quiet_) { return {}; }
-    if (const auto failed = failed_.find(key); failed != failed_.end() && now - failed->second < std::chrono::seconds{10}) { return {}; }
+    if (now < quiet_) { online = false; }
+    if (const auto failed = failed_.find(key); failed != failed_.end() && now - failed->second < std::chrono::seconds{10}) { online = false; }
     sheets_[key] = {made.get_future().share(), ++uses_};
     lock.unlock();
 
     std::shared_ptr<Sheet> sheet;
     bool busy{};
     try {
-        const auto answer = fetch_(key);
-        busy = answer.busy();
-        if (!answer.bytes.empty()) {
+        auto bytes = stored_ ? stored_(key) : std::vector<unsigned char>{};
+        if (bytes.empty() && online && online_) {
+            auto answer = online_(key);
+            busy = answer.busy();
+            bytes = std::move(answer.bytes);
+        }
+        if (!bytes.empty()) {
             sheet = std::make_shared<Sheet>();
             sheet->tile = key;
-            sheet->shapes = read_shapes(answer.bytes, language_);
+            sheet->shapes = read_shapes(bytes, language_);
         }
     } catch (...) { LOG_CAUGHT_EXCEPTION(); }
     made.set_value(sheet);
@@ -68,8 +72,8 @@ std::shared_ptr<Drawn::Sheet> Drawn::sheet(Tile key) {
     lock.lock();
     if (!sheet) {
         sheets_.erase(key);   // It may be there the next time.
+        if (online && online_) { failed_[key] = now; }
         if (failed_.size() > 1000) { failed_.clear(); }
-        failed_[key] = now;
         if (busy) { quiet_ = now + std::chrono::minutes{5}; }
         return sheet;
     }
@@ -85,9 +89,13 @@ std::shared_ptr<Drawn::Sheet> Drawn::sheet(Tile key) {
     return sheet;
 }
 
-std::vector<unsigned char> Drawn::picture(Tile key, bool dark) {
-    const auto from = Cartography::source(key);
-    const auto found = sheet(from);
+std::vector<unsigned char> Drawn::picture(Tile key, bool dark, bool online) {
+    auto from = Cartography::source(key);
+    auto found = sheet(from, online);
+    while (!found && from.z > 0 && key.z - from.z < 6) {
+        from = {from.z - 1, from.x >> 1, from.y >> 1};
+        found = sheet(from, false);
+    }
     if (!found) { return {}; }
     std::call_once(made_, [&] { maps_ = std::make_unique<Cartography>(); });
     std::shared_ptr<const std::vector<Cartography::Name>> names;

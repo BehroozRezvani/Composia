@@ -31,6 +31,8 @@ public:
     explicit Tiles(HWND owner, Source source);
     // Starts over with another map. Work in progress for the last one is dropped.
     void use(Source source);
+    // The next request also asks for the tiles that could not be had before.
+    void again();
     ~Tiles();
     void stop();  // Detach on WM_DESTROY. Destruction joins the workers after the window closes.
     Tiles(const Tiles&) = delete;

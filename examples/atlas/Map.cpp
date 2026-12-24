@@ -101,14 +101,17 @@ void Map::show_trip(float covered) {
     if (view.size.width <= 0) { covered_ = covered; return; }   // The first layout comes back here.
     const auto [west, east] = std::ranges::minmax(stops, {}, [](const Stop& s) { return s.at.x; });
     const auto [north, south] = std::ranges::minmax(stops, {}, [](const Stop& s) { return s.at.y; });
-    constexpr float edge = 80;
+    show({west.at.x, north.at.y}, {east.at.x, south.at.y}, covered, 80);
+}
+
+void Map::show(Point low, Point high, float covered, float edge) {
     if (view.size.width - covered < 4 * edge) { covered = 0; }
     view.zoom = 1;
     const auto fits = [&](float room, double extent) { return (room - 2 * edge) / (std::max(extent, 1e-6) * view.scale()); };
-    view.zoom = std::min({fits(view.size.width - covered, east.at.x - west.at.x), fits(view.size.height, south.at.y - north.at.y), streets ? 32768. : 32.});
+    view.zoom = std::min({fits(view.size.width - covered, high.x - low.x), fits(view.size.height, high.y - low.y), streets ? 32768. : 32.});
     if (streets) { view.step({view.size.width / 2, view.size.height / 2}, -1); }   // The whole level that still fits it.
     else { view.magnify({view.size.width / 2, view.size.height / 2}, 1); }
-    view.move({(west.at.x + east.at.x) / 2 - covered / 2 / view.scale(), (north.at.y + south.at.y) / 2});
+    view.move({(low.x + high.x) / 2 - covered / 2 / view.scale(), (low.y + high.y) / 2});
     refresh();
 }
 
