@@ -1,4 +1,5 @@
 #include "Offline.hpp"
+#include "Files.hpp"
 #include "Trip.hpp"
 #include <winsqlite/winsqlite3.h>
 #include <algorithm>

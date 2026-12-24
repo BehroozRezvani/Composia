@@ -1,39 +1,20 @@
 #include "Gazetteer.hpp"
-#include "Trip.hpp"
-#include <bcrypt.h>
+#include "Files.hpp"
 #include <algorithm>
-#include <format>
 #include <sstream>
 
 namespace atlas {
 namespace {
-std::span<const unsigned char> resource(int id) {
-    const auto found = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
-    const auto loaded = found ? LoadResource(nullptr, found) : nullptr;
-    return loaded ? std::span{static_cast<const unsigned char*>(LockResource(loaded)), SizeofResource(nullptr, found)} : std::span<const unsigned char>{};
-}
-
 // "GB England" reads "England, United Kingdom", in the language of Windows. A region named after
 // the town itself says nothing new.
 std::wstring region_text(const Names::Entry& entry) {
     if (entry.region.size() < 2) { return {}; }
     const auto country = country_name(std::string_view{entry.region}.substr(0, 2));
-    std::wstring state;
-    if (entry.region.size() > 3) {
-        state.resize(entry.region.size());
-        state.resize(static_cast<std::size_t>(MultiByteToWideChar(CP_UTF8, 0, entry.region.data() + 3, static_cast<int>(entry.region.size() - 3), state.data(), static_cast<int>(state.size()))));
-    }
+    const auto state = entry.region.size() > 3 ? widen(std::string_view{entry.region}.substr(3)) : std::wstring{};
     if (state.empty() || state == entry.name || state == country) { return country; }
     return country.empty() ? state : state + L", " + country;
 }
 
-std::string hash(std::span<const unsigned char> bytes) {
-    unsigned char sum[32]{};
-    THROW_IF_NTSTATUS_FAILED(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, const_cast<PUCHAR>(bytes.data()), static_cast<ULONG>(bytes.size()), sum, sizeof(sum)));
-    std::string text;
-    for (const auto b : sum) { text += std::format("{:02x}", b); }
-    return text;
-}
 constexpr std::size_t largest = 200'000'000;   // Of a file with names.
 }
 

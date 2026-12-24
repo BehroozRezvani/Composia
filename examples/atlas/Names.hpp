@@ -30,10 +30,6 @@ struct Found {
     float score{};
 };
 
-// Compressed with Windows' own algorithm. Damaged bytes come back empty.
-[[nodiscard]] std::vector<unsigned char> pack(std::span<const unsigned char>);
-[[nodiscard]] std::vector<unsigned char> unpack(std::span<const unsigned char>);
-
 // Millions of names with their positions, small enough to ship. In the file each distinct name is
 // there once, sorted and without what it shares with the one before, and a position takes only the
 // bits that the area needs.

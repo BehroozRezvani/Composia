@@ -1,4 +1,5 @@
 #include "Atlas.hpp"
+#include "Files.hpp"
 #include <composia/Accessible.hpp>
 #include <composia/Application.hpp>
 #include <composia/TextLayout.hpp>

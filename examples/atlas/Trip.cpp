@@ -1,4 +1,5 @@
 #include "Trip.hpp"
+#include "Files.hpp"
 #include <shlwapi.h>
 #include <xmllite.h>
 #include <algorithm>
@@ -15,20 +16,6 @@ namespace atlas {
 namespace {
 constexpr std::size_t stopLimit = 10'000;
 
-std::string narrow(std::wstring_view text) {
-    if (text.empty()) { return {}; }
-    const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
-    std::string bytes(static_cast<std::size_t>(size), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), bytes.data(), size, nullptr, nullptr);
-    return bytes;
-}
-std::wstring widen(std::string_view bytes) {
-    if (bytes.empty()) { return {}; }
-    const int size = MultiByteToWideChar(CP_UTF8, 0, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0);
-    std::wstring text(static_cast<std::size_t>(size), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, bytes.data(), static_cast<int>(bytes.size()), text.data(), size);
-    return text;
-}
 
 std::string escape(std::wstring_view text) {
     std::string out;
@@ -208,32 +195,5 @@ Kept read_kept(std::string_view text) {
         else if (name == "recent" && kept.recent.size() < 12) { kept.recent.push_back(std::move(stop)); }
     }
     return kept;
-}
-
-bool write_file(const std::filesystem::path& path, std::string_view bytes) noexcept {
-    try {
-        std::error_code error;
-        std::filesystem::create_directories(path.parent_path(), error);
-        auto next = path;
-        next += L".new";
-        {
-            std::ofstream file{next, std::ios::binary | std::ios::trunc};
-            file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-            if (!file.flush()) { return false; }
-        }
-        std::filesystem::rename(next, path, error);
-        return !error;
-    } catch (...) { LOG_CAUGHT_EXCEPTION(); return false; }
-}
-
-std::string read_file(const std::filesystem::path& path, std::size_t largest) {
-    std::error_code error;
-    const auto size = std::filesystem::file_size(path, error);
-    if (error || size > largest) { return {}; }
-    std::string bytes(static_cast<std::size_t>(size), '\0');
-    std::ifstream file{path, std::ios::binary};
-    file.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    bytes.resize(static_cast<std::size_t>(file.gcount()));
-    return bytes;
 }
 }

@@ -1,9 +1,8 @@
 #include "support/TestSupport.hpp"
 #include "../examples/atlas/Atlas.hpp"
-#include <bcrypt.h>
+#include "../examples/atlas/Files.hpp"
 #include <atomic>
 #include <cmath>
-#include <format>
 #include <future>
 #include <mutex>
 #include <numbers>
@@ -276,10 +275,7 @@ struct Country {
     explicit Country(std::string code) {
         std::vector<atlas::Names::Entry> streets{{L"Trinity Street", 52.2069, .1180, 0, {}}, {L"Mill Road", 52.2005, .1390, 0, {}}, {L"Mill Road", 51.5, -.12, 0, {}}};
         bytes = atlas::Names::write(streets, 5000);
-        unsigned char sum[32]{};
-        THROW_IF_NTSTATUS_FAILED(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, bytes.data(), static_cast<ULONG>(bytes.size()), sum, sizeof(sum)));
-        pack = {std::move(code), 3, static_cast<std::uint32_t>(bytes.size()), {}};
-        for (const auto b : sum) { pack.hash += std::format("{:02x}", b); }
+        pack = {std::move(code), 3, static_cast<std::uint32_t>(bytes.size()), atlas::hash(bytes)};
     }
 };
 

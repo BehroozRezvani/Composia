@@ -1,4 +1,5 @@
 #include "Shapes.hpp"
+#include "Files.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -52,12 +53,6 @@ private:
 };
 
 std::string_view text(Bytes bytes) { return {reinterpret_cast<const char*>(bytes.data()), bytes.size()}; }
-std::wstring widen(std::string_view bytes) {
-    if (bytes.empty()) { return {}; }
-    std::wstring wide(bytes.size(), L'\0');
-    wide.resize(static_cast<std::size_t>(MultiByteToWideChar(CP_UTF8, 0, bytes.data(), static_cast<int>(bytes.size()), wide.data(), static_cast<int>(wide.size()))));
-    return wide;
-}
 
 struct Value { std::string_view text; double number{}; };
 Value read_value(Bytes bytes) {

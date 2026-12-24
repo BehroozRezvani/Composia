@@ -2,8 +2,8 @@
 //
 //   composia-atlas-pack towns cities500.txt admin1CodesASCII.txt towns.bin
 //   gzip -dc planet-latest_geonames.tsv.gz | composia-atlas-pack streets <folder>
+#include "Files.hpp"
 #include "Names.hpp"
-#include <bcrypt.h>
 #include <wil/result.h>
 #include <algorithm>
 #include <charconv>
@@ -28,23 +28,7 @@ std::vector<std::string_view> fields(std::string_view line) {
     return result;
 }
 double number(std::string_view text) { double value{}; std::from_chars(text.data(), text.data() + text.size(), value); return value; }
-std::wstring wide(std::string_view text) {
-    std::wstring result(text.size(), L'\0');
-    result.resize(static_cast<std::size_t>(MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), static_cast<int>(result.size()))));
-    return result;
-}
-void save(const std::filesystem::path& path, const std::vector<unsigned char>& bytes) {
-    std::ofstream out{path, std::ios::binary};
-    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    THROW_HR_IF(E_FAIL, !out.flush());
-}
-std::string hash(const std::vector<unsigned char>& bytes) {
-    unsigned char sum[32]{};
-    THROW_IF_NTSTATUS_FAILED(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, const_cast<PUCHAR>(bytes.data()), static_cast<ULONG>(bytes.size()), sum, sizeof(sum)));
-    std::string text;
-    for (const auto b : sum) { text += std::format("{:02x}", b); }
-    return text;
-}
+void save(const std::filesystem::path& path, const std::vector<unsigned char>& bytes) { THROW_HR_IF(E_FAIL, !write_file(path, {reinterpret_cast<const char*>(bytes.data()), bytes.size()})); }
 
 // GeoNames, places of 500 people or more.
 void towns(const char* cities, const char* states, const char* out) {
@@ -57,7 +41,7 @@ void towns(const char* cities, const char* states, const char* out) {
         if (f.size() < 15) { continue; }
         const std::string country{f[8]};
         const auto region = regions.find(country + "." + std::string{f[10]});
-        entries.push_back({wide(f[1]), number(f[4]), number(f[5]), number(f[14]), country + (region == regions.end() ? "" : " " + region->second)});
+        entries.push_back({widen(f[1]), number(f[4]), number(f[5]), number(f[14]), country + (region == regions.end() ? "" : " " + region->second)});
     }
     const auto bytes = Names::write(std::move(entries), 1000);
     save(out, bytes);
@@ -85,7 +69,7 @@ void streets(const std::filesystem::path& folder) {
         part.close();
         const auto from = folder / (code + ".tsv");
         std::vector<Names::Entry> entries;
-        for (std::ifstream in{from, std::ios::binary}; std::getline(in, line);) { const auto f = fields(line); entries.push_back({wide(f[0]), number(f[1]), number(f[2]), 0, {}}); }
+        for (std::ifstream in{from, std::ios::binary}; std::getline(in, line);) { const auto f = fields(line); entries.push_back({widen(f[0]), number(f[1]), number(f[2]), 0, {}}); }
         std::filesystem::remove(from);
         // A street that ends and goes on within a kilometer is one.
         std::ranges::sort(entries, [](const auto& a, const auto& b) { return std::tie(a.name, a.latitude, a.longitude) < std::tie(b.name, b.latitude, b.longitude); });

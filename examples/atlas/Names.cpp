@@ -1,5 +1,5 @@
 #include "Names.hpp"
-#include <compressapi.h>
+#include "Files.hpp"
 #include <wil/resource.h>
 #include <wil/result.h>
 #include <algorithm>
@@ -18,19 +18,6 @@ constexpr char mark[]{'A', 'N', 'M', '1'};
 constexpr std::uint32_t most = 50'000'000;   // Of anything in a file, to stop at damage.
 constexpr double degree = 111.32;            // Kilometers along a meridian.
 
-std::string narrow(std::wstring_view wide) {
-    if (wide.empty()) { return {}; }
-    const int count = static_cast<int>(wide.size()), size = WideCharToMultiByte(CP_UTF8, 0, wide.data(), count, nullptr, 0, nullptr, nullptr);
-    std::string bytes(static_cast<std::size_t>(size), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, wide.data(), count, bytes.data(), size, nullptr, nullptr);
-    return bytes;
-}
-std::wstring widen(std::string_view bytes) {
-    if (bytes.empty()) { return {}; }
-    std::wstring wide(bytes.size(), L'\0');
-    wide.resize(static_cast<std::size_t>(MultiByteToWideChar(CP_UTF8, 0, bytes.data(), static_cast<int>(bytes.size()), wide.data(), static_cast<int>(wide.size()))));
-    return wide;
-}
 std::vector<std::uint32_t> lines(std::string_view text) {
     std::vector<std::uint32_t> starts{0};
     for (auto at = text.find('\n'); at != text.npos; at = text.find('\n', at + 1)) { starts.push_back(static_cast<std::uint32_t>(at + 1)); }
@@ -106,32 +93,6 @@ constexpr double fading = .7, nearby = 20;   // Kilometers.
 }
 float rate(int match, double people, double kilometers) {
     return static_cast<float>(fits[static_cast<std::size_t>(match)] + std::log2(people + 200) - fading * std::log2(1 + kilometers / nearby));
-}
-
-std::vector<unsigned char> pack(std::span<const unsigned char> bytes) {
-    if (bytes.empty()) { return {}; }
-    COMPRESSOR_HANDLE press{};
-    THROW_IF_WIN32_BOOL_FALSE(CreateCompressor(COMPRESS_ALGORITHM_MSZIP, nullptr, &press));
-    const auto close = wil::scope_exit([&] { CloseCompressor(press); });
-    SIZE_T size{};
-    Compress(press, bytes.data(), bytes.size(), nullptr, 0, &size);
-    std::vector<unsigned char> packed(size);
-    THROW_IF_WIN32_BOOL_FALSE(Compress(press, bytes.data(), bytes.size(), packed.data(), packed.size(), &size));
-    packed.resize(size);
-    return packed;
-}
-
-std::vector<unsigned char> unpack(std::span<const unsigned char> packed) {
-    DECOMPRESSOR_HANDLE press{};
-    if (packed.empty() || !CreateDecompressor(COMPRESS_ALGORITHM_MSZIP, nullptr, &press)) { return {}; }
-    const auto close = wil::scope_exit([&] { CloseDecompressor(press); });
-    SIZE_T size{};
-    Decompress(press, packed.data(), packed.size(), nullptr, 0, &size);
-    if (!size || size > (256u << 20)) { return {}; }
-    std::vector<unsigned char> bytes(size);
-    if (!Decompress(press, packed.data(), packed.size(), bytes.data(), bytes.size(), &size)) { return {}; }
-    bytes.resize(size);
-    return bytes;
 }
 
 // ---- The file: a mark, seven numbers, then blocks of shared letters, names, counts, positions,

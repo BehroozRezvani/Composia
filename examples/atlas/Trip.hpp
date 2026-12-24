@@ -1,7 +1,6 @@
 #pragma once
 
 #include "World.hpp"
-#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -56,7 +55,4 @@ struct Kept {
 };
 [[nodiscard]] std::string write_kept(const Kept&);
 [[nodiscard]] Kept read_kept(std::string_view);
-// Replace a file in one step. False leaves the old one.
-[[nodiscard]] bool write_file(const std::filesystem::path&, std::string_view bytes) noexcept;
-[[nodiscard]] std::string read_file(const std::filesystem::path&, std::size_t largest = 32 << 20);   // Empty for a missing or huge file.
 }
