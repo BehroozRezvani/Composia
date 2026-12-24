@@ -12,6 +12,8 @@ struct Settings {
     int fontSize{11};               // Points.
     bool bold{}, italic{};
     bool wordWrap{true}, statusBar{true};
+    bool openInTabs{true};          // Files from Explorer or the command line join the open window.
+    bool restoreSession{true};      // Tabs and unsaved text come back at the next start.
     bool keepRecent{true};
     FindOptions find;
     bool operator==(const Settings&) const = default;

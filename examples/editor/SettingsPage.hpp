@@ -40,7 +40,7 @@ private:
     std::vector<std::wstring> fonts_;
     std::vector<std::shared_ptr<Caption>> captions_;
     std::vector<std::pair<bool Settings::*, std::shared_ptr<ui::Toggle>>> toggles_;
-    std::shared_ptr<ui::RadioGroup> themes_;
+    std::shared_ptr<ui::RadioGroup> themes_, opening_, startup_;
     std::shared_ptr<ui::Dropdown> font_, style_, size_;
     std::shared_ptr<Sample> sample_;
     std::shared_ptr<ui::ScrollView> scroll_;

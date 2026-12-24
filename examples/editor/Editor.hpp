@@ -22,6 +22,8 @@ struct Page {
     LineEnding ending{LineEnding::crlf};
     std::filesystem::file_time_type written{};  // When the file last matched the document.
     std::size_t savedLength{}, savedHash{};      // The text then, to notice an undo back to it.
+    unsigned id{};                    // Names the unsaved text in the session.
+    bool stale{true};                 // The session's copy of the text is older.
     composia::Connection changed, moved;
 
     [[nodiscard]] bool modified() const;
@@ -32,6 +34,9 @@ struct Page {
 
 class Editor final : public composia::ElementWindow {
 public:
+    // WM_COPYDATA's tag for paths from a second start, separated by NUL.
+    static constexpr ULONG_PTR handOver = 0x436F4564;
+    static constexpr const wchar_t* mark = L"Composia.Editor";   // A property of every window.
     // Counted in paragraphs, as Notepad does, whether or not they wrap.
     struct Position {
         long line{1}, column{1};
@@ -44,6 +49,7 @@ public:
     [[nodiscard]] Page& page() const noexcept { return *active_; }
     [[nodiscard]] composia::TextBox& document() const noexcept { return *active_->field; }
     Page& add_page(Document = {}, std::filesystem::path = {});
+    void restore_page(const SavedTab&, Document);
     void activate(Page&);
     // Moves a page between windows. Taking the last one closes the window.
     [[nodiscard]] std::unique_ptr<Page> take(Page&);
@@ -91,9 +97,10 @@ private:
     void refresh();
     void update_title();
     void hide_bars();
+    void reload(Page&, Document, const std::filesystem::path&);
     void close_others(Page& keep, bool onlyRight);
     void reopen();
-    void insert_time();
+    [[nodiscard]] static std::wstring time_and_date();
     void search_web();
     void select_menu_head(std::size_t);
     void context_menu(const composia::ContextMenuEvent&);

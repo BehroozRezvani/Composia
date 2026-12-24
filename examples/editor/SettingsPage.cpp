@@ -125,7 +125,11 @@ SettingsPage::SettingsPage(const Theme& theme, IDWriteFactory7* factory, Setting
     frame->add(sample_);
     content->add(frame);
     content->add(card(L"Word wrap", L"Fit text within the window", add_switch(L"Word wrap", &Settings::wordWrap)));
-    content->add(heading(L"Files"));
+    content->add(heading(L"Files and tabs"));
+    opening_ = radios(L"Opening files", {L"New tab", L"New window"}, [this](std::size_t i) { settings_.openInTabs = i == 0; });
+    content->add(card(L"Opening files", L"Where files from Explorer appear", opening_));
+    startup_ = radios(L"When the editor starts", {L"Continue", L"Start empty"}, [this](std::size_t i) { settings_.restoreSession = i == 0; });
+    content->add(card(L"When the editor starts", L"Continue brings back tabs and unsaved text", startup_));
     content->add(card(L"Recent files", L"List them in the File menu", add_switch(L"Recent files", &Settings::keepRecent)));
     content->add(heading(L"About"));
     content->add(card(L"Composia Editor", L"Built with Composia " COMPOSIA_VERSION_STRING, std::make_shared<Element>()));
@@ -225,6 +229,8 @@ void SettingsPage::refresh() {
     refreshing_ = true;
     const auto done = wil::scope_exit([&] { refreshing_ = false; });
     themes_->select(static_cast<std::size_t>(settings_.theme));
+    opening_->select(settings_.openInTabs ? 0 : 1);
+    startup_->select(settings_.restoreSession ? 0 : 1);
     for (const auto& [member, control] : toggles_) { control->set_checked(settings_.*member); }
     const auto font = std::ranges::find_if(fonts_, [&](const auto& name) { return _wcsicmp(name.c_str(), settings_.font.c_str()) == 0; });
     font_->set_selected(font == fonts_.end() ? ui::List::Index{} : static_cast<std::size_t>(font - fonts_.begin()));

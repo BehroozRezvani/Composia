@@ -2,7 +2,9 @@
 
 A text editor with the tabs, menus and shortcuts of Windows 11's Notepad. From the
 repository root, run `.\out\build\release\examples\editor\composia-editor.exe`. Pass
-file paths on the command line, or drop files on the window, to open them in tabs.
+file paths on the command line, or drop files on the window, to open them in tabs. A second
+start hands its files to the open window. `--profile <folder>` runs beside it with settings
+and a session of its own.
 
 ![Composia Editor with a document open](editor.png)
 
@@ -10,8 +12,10 @@ file paths on the command line, or drop files on the window, to open them in tab
   out of the window to give it one of its own, or onto another window's strip to move it
   there. The document keeps its undo history. Ctrl+Tab and Ctrl+1 to Ctrl+9 switch tabs,
   a middle click or Ctrl+W closes one and Ctrl+Shift+T brings it back.
-- A dot marks unsaved changes until you save or undo them all. Closing asks first, and
-  saving asks before it replaces a file that another program changed.
+- Tabs, unsaved text and windows come back at the next start, even after a crash. Closing
+  a single tab with unsaved changes asks first. Settings can turn the session off.
+- A dot marks unsaved changes until you save or undo them all. Saving asks before it
+  replaces a file that another program changed.
 - Ctrl+F searches and Ctrl+H replaces, with match case, whole word and wrap around.
   Replace all is one undo step. Ctrl+G goes to a line, counted by paragraph as Notepad
   does. F5 inserts the time and date. Ctrl+E searches the web for the selection.
@@ -35,6 +39,7 @@ retained `TextBox` for each tab. Only the active one is in the element tree.
 | [Find.cpp](Find.cpp) | Rich Edit's search, and scrollbars drawn from its ranges |
 | [Workspace.cpp](Workspace.cpp) | Several windows, moving tabs between them and closing them safely |
 | [SettingsPage.cpp](SettingsPage.cpp) | Radio buttons, switches and dropdowns drawn by the application |
+| [Session.cpp](Session.cpp) | A small text format that survives damage and newer versions |
 | [Store.cpp](Store.cpp) | Small files written on a worker thread, where the latest version wins |
 | [Document.cpp](Document.cpp) | Encodings, line endings and replacing a file in one step |
 

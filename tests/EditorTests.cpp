@@ -492,6 +492,104 @@ int settings(const testing::Options& options) {
     return 0;
 }
 
+int session(const testing::Options& options) {
+    testing::reset_keyboard();
+    // The format first: a round trip, and what survives a damaged file.
+    Session kept{{{10, 20, 800, 600, true, 1, {{7, L"C:\\a b\\café.txt", Encoding::ansi, LineEnding::lf, 3, 9, false, 12345},
+        {9, {}, Encoding::utf16_be, LineEnding::cr, 0, 0, true, 0}}}}};
+    require(read_session(write_session(kept)) == kept, "A session did not survive a round trip");
+    require(read_session("tab 1 3 0 0 0 1 0\nwindow 0 0\nnonsense\ntab x\ntab 5 99 7 -4 z 1 0\nwindow 1 1 1 1 0 0").windows.size() == 1,
+        "A damaged session was not read as far as it goes");
+
+    Application app{options.warp};
+    const Folder folder;
+    const auto state = folder.path / L"state", file = folder.path / L"kept.txt", other = folder.path / L"other.txt";
+    write_bytes(file, "On disk\nline two\n");
+    write_bytes(other, "Other");
+    Script script;
+    {
+        Workspace workspace{app, script.dialogs(), state};
+        require(!workspace.restore(), "An empty folder restored a session");
+        auto& window = workspace.add_window();
+        window.show(SW_SHOWNOACTIVATE);
+        window.focus_element(window.document());
+        workspace.open(window, file);
+        settle(app);
+        type(app, window.hwnd(), L"Unsaved. ");
+        window.add_page();
+        window.document().replace_selection(L"Never saved \U0001F642\rsecond");
+        window.document().select(2, 5);
+        workspace.open(window, other);
+        settle(app);
+        window.activate(*window.pages()[1]);
+        settle(app);
+        // A crash: what the pause saved is all there is. Read it as another run would.
+        workspace.save_session();
+        settle(app);
+        // Closing the last window asks nothing, because the session keeps the text.
+        PostMessageW(window.hwnd(), WM_CLOSE, 0, 0);
+        settle(app);
+        require(workspace.windows().empty() && script.asked.empty(), "Closing asked about text the session keeps");
+        require(file_bytes(file) == "On disk\nline two\n", "Closing wrote unsaved text to the file");
+    }
+    {
+        Workspace workspace{app, script.dialogs(), state};
+        require(workspace.restore() && workspace.windows().size() == 1, "The session did not come back");
+        auto& window = *workspace.windows()[0];
+        settle(app);
+        require(window.pages().size() == 3 && &window.page() == window.pages()[1].get(), "The tabs or the active one were lost");
+        auto& first = *window.pages()[0];
+        require(first.path == file && first.modified() && first.field->text() == L"Unsaved. On disk\rline two\r" && first.ending == LineEnding::lf,
+            "Unsaved changes to a file were lost");
+        require(window.document().text() == L"Never saved \U0001F642\rsecond" && window.page().modified() &&
+            window.document().selection().start == 2 && window.document().selection().end == 5, "A document never saved was lost");
+        require(!window.pages()[2]->modified() && window.pages()[2]->field->text() == L"Other", "A saved file came back changed");
+        window.save(first, false);
+        require(script.asked.empty() && file_bytes(file) == "Unsaved. On disk\nline two\n" && !first.modified(), "Saving a restored tab failed");
+
+        // A file that changed while the editor was closed is not overwritten silently.
+        window.pages()[2]->field->replace_selection(L"!");
+        settle(app);
+        workspace.exit();
+        settle(app);
+        std::filesystem::last_write_time(other, std::filesystem::file_time_type::clock::now() + std::chrono::seconds{9});
+    }
+    {
+        Workspace workspace{app, script.dialogs(), state};
+        require(workspace.restore(), "The session did not come back twice");
+        auto& window = *workspace.windows()[0];
+        settle(app);
+        script.answers = {Answer::cancel};
+        require(!window.save(*window.pages()[2], false) && script.asked.size() == 1, "A change made between runs was overwritten without asking");
+
+        // Files handed over by a second start.
+        std::wstring list = (folder.path / L"third.txt").wstring() + L'\0' + file.wstring() + L'\0';
+        write_bytes(folder.path / L"third.txt", "Third");
+        COPYDATASTRUCT data{Editor::handOver, static_cast<DWORD>(list.size() * sizeof(wchar_t)), list.data()};
+        require(SendMessageW(window.hwnd(), WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data)) == TRUE, "The files were not taken");
+        settle(app);
+        require(window.pages().size() == 4 && window.page().path == file, "A second start did not open its files");
+
+        // With the session off, closing asks again and nothing stays behind.
+        workspace.settings.restoreSession = false;
+        workspace.apply();
+        script.asked.clear();
+        script.answers = {Answer::no, Answer::no};
+        PostMessageW(window.hwnd(), WM_CLOSE, 0, 0);
+        settle(app);
+        require(workspace.windows().empty() && script.asked.size() == 2, "Closing did not ask with the session off");
+    }
+    {
+        Workspace workspace{app, script.dialogs(), state};
+        require(!workspace.restore(), "A session was kept after it was turned off");
+        std::vector<std::wstring> left;
+        for (const auto& entry : std::filesystem::directory_iterator{state}) { left.push_back(entry.path().filename().wstring()); }
+        require(left.size() <= 2 && std::ranges::none_of(left, [](const auto& name) { return iswdigit(name[0]); }), "Unsaved text stayed on disk");
+    }
+    app.close();
+    return 0;
+}
+
 int menus(const testing::Options& options) {
     testing::reset_keyboard();
     Application app{options.warp};
@@ -572,5 +670,5 @@ int menus(const testing::Options& options) {
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"documents", documents}, {"storage", storage}, {"settings", settings}, {"tabs", tabs}, {"search", search}, {"menus", menus}});
+    return testing::run(argc, argv, {{"documents", documents}, {"storage", storage}, {"settings", settings}, {"session", session}, {"tabs", tabs}, {"search", search}, {"menus", menus}});
 }

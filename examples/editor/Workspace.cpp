@@ -1,11 +1,16 @@
 #include "Workspace.hpp"
 #include "Editor.hpp"
+#include "Text.hpp"
 #include <algorithm>
 
 namespace editor {
 namespace {
 constexpr std::size_t recentLimit = 10;
 constexpr const wchar_t* settingsName = L"settings.txt";
+constexpr const wchar_t* sessionName = L"session.txt";
+constexpr std::chrono::milliseconds sessionPause{1000};
+
+std::wstring text_name(unsigned id) { return std::to_wstring(id) + L".txt"; }
 }
 
 bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) noexcept {
@@ -16,13 +21,15 @@ bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) n
 }
 
 Workspace::Workspace(composia::Application& app, Dialogs services, std::filesystem::path folder)
-    : dialogs(std::move(services)), app_(app) {
+    : dialogs(std::move(services)), app_(app), sessionPause_(app, [this] { save_session(); }) {
     if (folder.empty()) { return; }
     store_ = std::make_unique<Store>(std::move(folder));
     if (const auto kept = store_->read(settingsName)) { read_settings(*kept, settings, recent_); }
 }
 
 Workspace::~Workspace() {
+    finished_ = true;
+    sessionPause_.stop();
     lifetime_.end();
     windows_.clear();
 }
@@ -89,10 +96,126 @@ void Workspace::drop(Editor& from, Page& page, POINT screen) {
     window.show();
 }
 
-void Workspace::exit() {
-    for (std::size_t i = 0; i < windows_.size(); ++i) {
-        if (windows_[i]->hwnd() && !windows_[i]->may_close()) { return; }
+void Workspace::open_files(const std::vector<std::filesystem::path>& paths) {
+    // The window used last is on top.
+    Editor* target{};
+    for (auto top = GetTopWindow(nullptr); top && !target; top = GetWindow(top, GW_HWNDNEXT)) {
+        for (const auto& window : windows_) { if (window->hwnd() == top) { target = window.get(); } }
     }
+    if (!target || (!paths.empty() && !settings.openInTabs && (target->page().modified() || !target->page().path.empty()))) { target = &add_window(); }
+    for (const auto& path : paths) {
+        try { open(*target, path); }
+        catch (...) { dialogs.report(target->hwnd(), error_text()); }
+    }
+    if (!IsWindowVisible(target->hwnd())) { target->show(); }
+    if (IsIconic(target->hwnd())) { target->show(SW_RESTORE); }
+    SetForegroundWindow(target->hwnd());
+}
+
+void Workspace::receive(std::wstring list) {
+    app_.post(lifetime_.guard([this, list = std::move(list)] {
+        std::vector<std::filesystem::path> paths;
+        for (std::size_t from = 0; from < list.size();) {
+            const auto end = std::min(list.find(L'\0', from), list.size());
+            if (end > from) { paths.emplace_back(list.substr(from, end - from)); }
+            from = end + 1;
+        }
+        open_files(paths);
+    }));
+}
+
+bool Workspace::restore() {
+    const auto kept = keeps_session() ? store_->read(sessionName) : std::nullopt;
+    if (!kept) { return false; }
+    session_ = read_session(*kept);
+    for (const auto& saved : session_.windows) { for (const auto& tab : saved.tabs) { lastId_ = std::max(lastId_, tab.id); } }
+    for (const auto& saved : session_.windows) {
+        auto& window = add_window(true);
+        for (std::size_t i = 0; i < saved.tabs.size(); ++i) {
+            const auto& tab = saved.tabs[i];
+            try {
+                Document document;
+                if (tab.unsaved) {
+                    const auto text = store_->read(text_name(tab.id));
+                    if (!text) { continue; }
+                    document = decode(*text, Encoding::utf16_le);
+                    document.encoding = tab.encoding;
+                    document.ending = tab.ending;
+                    stored_.push_back(tab.id);
+                } else { document = read_document(tab.path, tab.encoding); }
+                window.restore_page(tab, std::move(document));
+            } catch (...) { LOG_CAUGHT_EXCEPTION(); }   // A file that is gone takes only its own tab with it.
+        }
+        if (window.pages().empty()) { window.add_page(); }
+        window.activate(*window.pages()[std::min(saved.active, window.pages().size() - 1)]);
+        const RECT box{saved.x, saved.y, saved.x + saved.width, saved.y + saved.height};
+        if (saved.width > 0 && saved.height > 0 && MonitorFromRect(&box, MONITOR_DEFAULTTONULL)) {
+            SetWindowPos(window.hwnd(), nullptr, box.left, box.top, saved.width, saved.height, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        window.show(saved.maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+    }
+    return !windows_.empty();
+}
+
+void Workspace::touch() {
+    // A long document takes longer to copy and write, so it waits longer for the next pause.
+    if (!keeps_session() || finished_ || sessionPause_.running()) { return; }
+    std::size_t length{};
+    for (const auto& window : windows_) { for (const auto& page : window->pages()) { if (page->stale) { length += length_of(*page->field); } } }
+    sessionPause_.start(sessionPause + std::chrono::milliseconds{length / 2048});
+}
+
+void Workspace::save_session() {
+    sessionPause_.stop();
+    if (!store_ || finished_) { return; }
+    Session session;
+    std::vector<unsigned> stored;
+    if (keeps_session()) {
+        for (const auto& window : windows_) {
+            if (!window->hwnd() || window->pages().empty()) { continue; }
+            WINDOWPLACEMENT place{};
+            place.length = sizeof(place);
+            GetWindowPlacement(window->hwnd(), &place);
+            const auto& r = place.rcNormalPosition;
+            SavedWindow saved{r.left, r.top, r.right - r.left, r.bottom - r.top, IsZoomed(window->hwnd()) || (place.flags & WPF_RESTORETOMAXIMIZED), 0, {}};
+            for (const auto& page : window->pages()) {
+                const bool unsaved = page->modified();
+                if (!unsaved && page->path.empty()) { continue; }
+                if (page.get() == &window->page()) { saved.active = saved.tabs.size(); }
+                const auto selection = page->field->selection();
+                saved.tabs.push_back({page->id, page->path, page->encoding, page->ending, selection.start, selection.end, unsaved,
+                    page->written.time_since_epoch().count()});
+                if (!unsaved) { continue; }
+                stored.push_back(page->id);
+                if (page->stale) { store_->write(text_name(page->id), encode(page->field->text(), Encoding::utf16_le, LineEnding::cr)); }
+                page->stale = false;
+            }
+            if (!saved.tabs.empty()) { session.windows.push_back(std::move(saved)); }
+        }
+    }
+    // The texts are queued first, so an interrupted run never names one that was not written.
+    if (session != session_ || stored != stored_) { store_->write(sessionName, write_session(session)); }
+    for (const auto id : stored_) { if (std::ranges::find(stored, id) == stored.end()) { store_->remove(text_name(id)); } }
+    session_ = std::move(session);
+    stored_ = std::move(stored);
+}
+
+bool Workspace::may_close(Editor& window) {
+    const auto open = std::ranges::count_if(windows_, [](const auto& w) { return w->hwnd() != nullptr; });
+    if (keeps_session() && open == 1) {
+        save_session();
+        finished_ = true;
+        return true;
+    }
+    return window.may_close();
+}
+
+void Workspace::exit() {
+    if (keeps_session()) { save_session(); }
+    for (std::size_t i = 0; i < windows_.size(); ++i) {
+        if (!keeps_session() && windows_[i]->hwnd() && !windows_[i]->may_close()) { return; }
+    }
+    finished_ = true;
     // Destroying a window can run code that changes the list.
     std::vector<HWND> handles;
     for (const auto& window : windows_) { handles.push_back(window->hwnd()); }
@@ -103,6 +226,7 @@ void Workspace::apply() {
     if (!settings.keepRecent) { recent_.clear(); }
     for (const auto& window : windows_) { if (window->hwnd()) { window->apply_settings(); } }
     save_settings();
+    save_session();   // Turning the session off also removes it.
 }
 
 void Workspace::save_settings() {
@@ -124,6 +248,7 @@ void Workspace::remember(const std::filesystem::path& path) {
 
 // The object goes once the window has finished with the message that closed it.
 void Workspace::window_destroyed(Editor& window) {
+    touch();
     app_.post(lifetime_.guard([this, gone = &window] {
         const auto found = std::ranges::find(windows_, gone, [](const auto& w) { return w.get(); });
         if (found == windows_.end()) { return; }

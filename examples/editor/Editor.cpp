@@ -103,7 +103,12 @@ Editor::Editor(Workspace& workspace, std::shared_ptr<ui::StyleScope> root)
         return p.y < TitleBar::height ? titleBar_->frame_hit(hit) : HTCLIENT;
     });
     keys_ = on_key_preview([this](const KeyEvent& e) { return on_shortcut(e); });
-    destroyed_ = on_destroy([this] { workspace_.window_destroyed(*this); });
+    destroyed_ = on_destroy([this] {
+        // Only the default session answers for files from Explorer. See main.cpp.
+        RemovePropW(hwnd(), mark);
+        workspace_.window_destroyed(*this);
+    });
+    if (workspace.shared) { THROW_IF_WIN32_BOOL_FALSE(SetPropW(hwnd(), mark, reinterpret_cast<HANDLE>(1))); }
     apply_settings();
 }
 
@@ -304,6 +309,7 @@ Page& Editor::add_page(Document document, std::filesystem::path path) {
     page->encoding = document.encoding;
     page->ending = document.ending;
     page->written = write_time(page->path);
+    page->id = workspace_.next_id();
     TextBox::Options options{.name = L"Document", .multiline = true, .padding = padding, .wordWrap = workspace_.settings.wordWrap};
     page->field = std::make_shared<TextBox>(std::move(options), document.text);
     page->mark_saved(document.text);
@@ -312,6 +318,21 @@ Page& Editor::add_page(Document document, std::filesystem::path path) {
     auto& added = *page;
     adopt(std::move(page), index);
     return added;
+}
+
+void Editor::restore_page(const SavedTab& saved, Document document) {
+    auto& page = add_page(std::move(document), saved.path);
+    page.id = saved.id;
+    page.written = std::filesystem::file_time_type{std::filesystem::file_time_type::duration{saved.written}};
+    if (saved.unsaved) {
+        // The text differs from the file, or from nothing for a document never saved.
+        page.stale = false;
+        page.savedLength = saved.path.empty() ? 0 : SIZE_MAX;
+        page.field->send(EM_SETMODIFY, TRUE);
+        page.tab->set_modified(page.modified());
+        update_title();
+    }
+    page.field->select(saved.start, saved.end);
 }
 
 void Editor::adopt(std::unique_ptr<Page> page, std::size_t index) {
@@ -360,11 +381,16 @@ std::unique_ptr<Page> Editor::take(Page& page) {
 
 void Editor::watch(Page& page) {
     page.changed = page.field->on_text_changed([this, &page] {
+        page.stale = true;
+        workspace_.touch();
         page.tab->set_modified(page.modified());
         page.tab->set_title(page.name());
         if (&page == active_) { update_title(); refresh(); }
     });
-    page.moved = page.field->on_selection_changed([this, &page] { if (&page == active_) { refresh(); } });
+    page.moved = page.field->on_selection_changed([this, &page] {
+        if (&page == active_) { refresh(); }
+        workspace_.touch();
+    });
     page.tab->set_title(page.name());
     page.tab->set_modified(page.modified());
 }
@@ -381,6 +407,7 @@ void Editor::activate(Page& page) {
         arrange();
         update_title();
         refresh();
+        workspace_.touch();
     }
     show_settings(false);
     // A tab chosen with the arrows keeps the keyboard in the strip.
@@ -395,17 +422,21 @@ void Editor::load(const std::filesystem::path& path, std::optional<Encoding> enc
     // An untouched empty tab makes way for the file, and a new encoding reads the same file again.
     auto* replaced = active_ && active_->path.empty() && !active_->modified() && !length_of(*active_->field) ? active_ : nullptr;
     for (const auto& page : pages_) { if (same_file(page->path, path) && !page->modified()) { replaced = page.get(); } }
-    if (!replaced) { add_page(std::move(document), path); return; }
-    replaced->path = path;
-    replaced->encoding = document.encoding;
-    replaced->ending = document.ending;
-    replaced->written = write_time(path);
-    replaced->field->set_text(document.text);
-    replaced->mark_saved(document.text);
-    replaced->field->select(0, 0);
-    replaced->tab->set_title(replaced->name());
-    replaced->tab->set_modified(false);
-    activate(*replaced);
+    if (!replaced) { add_page(std::move(document), path); }
+    else { reload(*replaced, std::move(document), path); }
+}
+
+void Editor::reload(Page& page, Document document, const std::filesystem::path& path) {
+    page.path = path;
+    page.encoding = document.encoding;
+    page.ending = document.ending;
+    page.written = write_time(path);
+    page.field->set_text(document.text);
+    page.mark_saved(document.text);
+    page.field->select(0, 0);
+    page.tab->set_title(page.name());
+    page.tab->set_modified(false);
+    activate(page);
     update_title();
     refresh();
 }
@@ -438,6 +469,7 @@ bool Editor::save(Page& page, bool choosePath) {
     page.mark_saved(document.text);
     page.tab->set_title(page.name());
     page.tab->set_modified(false);
+    workspace_.touch();
     workspace_.remember(path);
     update_title();
     refresh();
@@ -698,7 +730,7 @@ void Editor::run(Command command) {
             }
             break;
         case Command::selectAll: field.select(0, -1); break;
-        case Command::timeDate: insert_time(); break;
+        case Command::timeDate: document().replace_selection(time_and_date()); break;
         case Command::zoomIn: set_zoom(zoom_ + zoomStep); break;
         case Command::zoomOut: set_zoom(zoom_ - zoomStep); break;
         case Command::zoomReset: set_zoom(100); break;
@@ -722,11 +754,11 @@ void Editor::run(Command command) {
     });
 }
 
-void Editor::insert_time() {
+std::wstring Editor::time_and_date() {
     wchar_t time[64]{}, date[64]{};
     THROW_LAST_ERROR_IF(!GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, nullptr, nullptr, time, ARRAYSIZE(time)));
     THROW_LAST_ERROR_IF(!GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, nullptr, nullptr, date, ARRAYSIZE(date), nullptr));
-    document().replace_selection(std::wstring{time} + L" " + date);
+    return std::wstring{time} + L" " + date;
 }
 
 void Editor::search_web() {
@@ -840,6 +872,15 @@ std::optional<LRESULT> Editor::on_message(UINT message, WPARAM w, LPARAM l) {
             return 0;
         }
         break;
+    case WM_COPYDATA: {
+        // A second start of the program. Answer it before any dialog can open.
+        const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(l);
+        if (!data || data->dwData != handOver || !data->lpData) { break; }
+        const std::wstring_view list{static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t)};
+        workspace_.receive(std::wstring{list});
+        return TRUE;
+    }
+    case WM_EXITSIZEMOVE: workspace_.touch(); break;
     case WM_DROPFILES: {
         const auto drop = reinterpret_cast<HDROP>(w);
         const auto finish = wil::scope_exit([&] { DragFinish(drop); });
@@ -853,7 +894,7 @@ std::optional<LRESULT> Editor::on_message(UINT message, WPARAM w, LPARAM l) {
     case WM_CLOSE: {
         if (closing_) { break; }
         bool ready{};
-        guard([&] { ready = may_close(); });
+        guard([&] { ready = workspace_.may_close(*this); });
         if (!ready) { return 0; }
         break;
     }

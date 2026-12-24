@@ -7,6 +7,7 @@ target_sources(composia-editor PRIVATE
     FileDialog.cpp
     Find.cpp
     Menu.cpp
+    Session.cpp
     SettingsPage.cpp
     Store.cpp
     Text.cpp

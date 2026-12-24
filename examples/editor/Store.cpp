@@ -52,7 +52,7 @@ namespace {
 // The switches share one table, so each is written and read under the same name.
 constexpr std::pair<std::string_view, bool Settings::*> switches[]{
     {"bold", &Settings::bold}, {"italic", &Settings::italic}, {"word-wrap", &Settings::wordWrap}, {"status-bar", &Settings::statusBar},
-    {"keep-recent", &Settings::keepRecent},
+    {"open-in-tabs", &Settings::openInTabs}, {"restore-session", &Settings::restoreSession}, {"keep-recent", &Settings::keepRecent},
 };
 constexpr std::pair<std::string_view, bool FindOptions::*> findSwitches[]{
     {"match-case", &FindOptions::matchCase}, {"whole-word", &FindOptions::wholeWord}, {"wrap-around", &FindOptions::wrapAround},
