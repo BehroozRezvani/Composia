@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Commands.hpp"
+#include "MarkdownView.hpp"
 #include "Menu.hpp"
 #include "SettingsPage.hpp"
 #include "TitleBar.hpp"
@@ -22,6 +23,7 @@ struct Page {
     LineEnding ending{LineEnding::crlf};
     std::filesystem::file_time_type written{};  // When the file last matched the document.
     std::size_t savedLength{}, savedHash{};      // The text then, to notice an undo back to it.
+    bool formatted{};                 // Shown as formatted Markdown.
     unsigned id{};                    // Names the unsaved text in the session.
     bool stale{true};                 // The session's copy of the text is older.
     composia::Connection changed, moved;
@@ -79,6 +81,9 @@ public:
 
     [[nodiscard]] int zoom() const noexcept { return zoom_; }
     void set_zoom(int percent);
+    // Shows the active page as formatted Markdown, which reads but does not edit, or as text.
+    void show_formatted(bool);
+    [[nodiscard]] const MarkdownView* formatted_view() const noexcept { return view_ && view_->parent() ? view_.get() : nullptr; }
     [[nodiscard]] const Proofreader* proof() const noexcept { return proof_.get(); }
     [[nodiscard]] Position position() const;
     [[nodiscard]] const Caption& status(std::size_t field) const noexcept { return *status_[field]; }
@@ -106,6 +111,8 @@ private:
     void select_menu_head(std::size_t);
     void context_menu(const composia::ContextMenuEvent&);
     void proofread();
+    void build_tools();
+    void present();
     void correct(std::wstring_view word);
     [[nodiscard]] composia::TextBox& focused_field() const noexcept;
     [[nodiscard]] MenuEntry entry(Command, bool enabled = true, std::optional<bool> checked = {}) const;
@@ -122,6 +129,9 @@ private:
     std::shared_ptr<Panel> menuRow_, statusBar_;
     std::array<std::shared_ptr<MenuHead>, 3> heads_;
     std::shared_ptr<ui::Button> gear_;
+    std::shared_ptr<composia::Element> tools_;       // The formatting toolbar.
+    std::shared_ptr<ui::Toggle> reading_;
+    std::shared_ptr<MarkdownView> view_;   // Made when first shown.
     std::shared_ptr<SettingsPage> page_;   // Made when first shown.
     std::shared_ptr<Body> body_;
     std::shared_ptr<Scrollbar> vertical_, horizontal_;
@@ -137,6 +147,6 @@ private:
     std::vector<std::wstring> suggestions_;
     int zoom_{100};
     bool closing_{};
-    composia::Connection keys_, destroyed_;
+    composia::Connection keys_, destroyed_, readingChanged_;
 };
 }

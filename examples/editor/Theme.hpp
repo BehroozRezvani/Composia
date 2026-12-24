@@ -23,6 +23,7 @@ struct Theme {
     std::uint32_t layer{};      // The active tab, the menu row and the status bar.
     std::uint32_t page{};       // The document.
     std::uint32_t muted{}, line{};
+    std::uint32_t link{};       // The accent, moved away from the page until it reads as text.
     float scale{1};             // Windows' text size setting.
     bool dark{}, contrast{};
     [[nodiscard]] static Theme from(const composia::Appearance&, ThemeChoice);
@@ -57,7 +58,8 @@ private:
 namespace glyph {
 inline constexpr wchar_t add = 0xE710, more = 0xE712, settings = 0xE713, up = 0xE70E, down = 0xE70D, left = 0xE76B, right = 0xE76C,
     check = 0xE73E, back = 0xE72B, close = 0xE8BB, minimize = 0xE921, maximize = 0xE922, restore = 0xE923, search = 0xE721,
-    dot = 0x25CF;
+    dot = 0x25CF, bold = 0xE8DD, italic = 0xE8DB, struck = 0xEDE0, link = 0xE71B, list = 0xE8FD, table = 0xE80A, heading = 0xE8E9, eraser = 0xE75C,
+    reading = 0xE736, box = 0xE739, ticked = 0xE73A;
 }
 
 struct ButtonLook {

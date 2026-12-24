@@ -21,6 +21,17 @@ const std::wstring& icon_family(IDWriteFactory7* factory) {
 }
 }
 
+namespace {
+std::uint32_t mix(std::uint32_t from, std::uint32_t to, float share) {
+    std::uint32_t result{};
+    for (const int shift : {0, 8, 16}) {
+        const auto a = static_cast<float>(from >> shift & 0xFF), b = static_cast<float>(to >> shift & 0xFF);
+        result |= static_cast<std::uint32_t>(a + (b - a) * share) << shift;
+    }
+    return result;
+}
+}
+
 Theme Theme::from(const Appearance& system, ThemeChoice choice) {
     auto look = system;
     // A contrast theme always wins over the application's own choice.
@@ -35,18 +46,21 @@ Theme Theme::from(const Appearance& system, ThemeChoice choice) {
         t.page = look.colors.window;
         t.muted = t.tokens.foreground;
         t.line = look.colors.windowText;
+        t.link = look.colors.hotlight;
     } else if (look.dark) {
         t.base = 0x202020;
         t.layer = 0x2B2B2B;
         t.page = 0x272727;
         t.muted = 0xC5C5C5;
         t.line = 0x3A3A3A;
+        t.link = mix(look.accent, 0xFFFFFF, .5f);
     } else {
         t.base = 0xEEF1F6;
         t.layer = 0xFBFCFD;
         t.page = 0xFFFFFF;
         t.muted = 0x5D5D5D;
         t.line = 0xE3E5E8;
+        t.link = mix(look.accent, 0, .2f);
     }
     t.tokens.border = t.contrast ? t.tokens.border : look.dark ? 0x4A4A4A : 0xD0D3D8;
     return t;

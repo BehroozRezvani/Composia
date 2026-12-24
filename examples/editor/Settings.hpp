@@ -17,6 +17,7 @@ struct Settings {
     bool restoreSession{true};      // Tabs and unsaved text come back at the next start.
     bool keepRecent{true};
     bool spelling{true}, autocorrect{true};
+    bool formatting{true};          // The Markdown toolbar and the formatted view.
     FindOptions find;
     PageSetup page;
     bool operator==(const Settings&) const = default;

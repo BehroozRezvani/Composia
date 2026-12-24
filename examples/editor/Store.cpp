@@ -54,6 +54,7 @@ constexpr std::pair<std::string_view, bool Settings::*> switches[]{
     {"bold", &Settings::bold}, {"italic", &Settings::italic}, {"word-wrap", &Settings::wordWrap}, {"status-bar", &Settings::statusBar},
     {"open-in-tabs", &Settings::openInTabs}, {"restore-session", &Settings::restoreSession}, {"keep-recent", &Settings::keepRecent},
     {"spelling", &Settings::spelling}, {"autocorrect", &Settings::autocorrect},
+    {"formatting", &Settings::formatting},
 };
 constexpr std::pair<std::string_view, bool FindOptions::*> findSwitches[]{
     {"match-case", &FindOptions::matchCase}, {"whole-word", &FindOptions::wholeWord}, {"wrap-around", &FindOptions::wrapAround},

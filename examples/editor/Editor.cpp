@@ -2,6 +2,7 @@
 #include "Text.hpp"
 #include <composia/Accessible.hpp>
 #include <winrt/Windows.Foundation.h>
+#include <shlwapi.h>
 #include <shellapi.h>
 #include <algorithm>
 #include <cmath>
@@ -155,6 +156,7 @@ void Editor::build() {
             [this, i] { if (openMenu_ && *openMenu_ != i) { open_menu(i, false); } });
         menuRow_->add(heads_[i]);
     }
+    build_tools();
     auto space = std::make_shared<Element>();
     space->set_flex_grow(1);
     menuRow_->add(space);
@@ -216,6 +218,48 @@ void Editor::build() {
     };
 }
 
+void Editor::build_tools() {
+    tools_ = std::make_shared<Element>(ElementLayout{.kind = Kind::stack, .axis = layout::Axis::horizontal, .gap = 2, .padding = {14, 0, 0, 0}});
+    tools_->set_accessibility({.name = L"Formatting", .automationId = L"formatting", .controlType = UIA_ToolBarControlTypeId});
+    const auto tool = [this](Command command, wchar_t icon, std::function<void()> action) {
+        auto button = std::make_shared<ui::Button>(without_access_key(menu_label(command)), std::move(action));
+        button->set_preferred_size({34, 30});
+        button->set_focus_on_press(false);
+        button->set_renderer(button_renderer(&theme_, {.icon = icon, .size = 14}));
+        const auto keys = shortcut_text(command);
+        button->set_tooltip(without_access_key(menu_label(command)) + (keys.empty() ? L"" : L" (" + std::wstring{keys} + L")"));
+        tools_->add(button);
+        return button;
+    };
+    const auto menu = [this, tool](std::wstring name, wchar_t icon, std::vector<Command> commands) {
+        auto place_of = std::make_shared<std::weak_ptr<Element>>();
+        auto button = tool(commands.front(), icon, [this, place_of, name, commands] {
+            std::vector<MenuEntry> entries;
+            for (const auto command : commands) { entries.push_back(entry(command)); }
+            if (const auto from = place_of->lock()) { menu_.show(*this, from->viewport_bounds(), name, std::move(entries), focus_visible()); }
+        });
+        auto a = *button->accessibility();
+        a.name = name;
+        button->set_accessibility(std::move(a));
+        button->set_tooltip(name);
+        *place_of = button;
+    };
+    menu(L"Headings", glyph::heading, {Command::heading1, Command::heading2, Command::heading3, Command::body});
+    menu(L"Lists", glyph::list, {Command::bullets, Command::numbers});
+    for (const auto& [command, icon] : {std::pair{Command::bold, glyph::bold}, {Command::italic, glyph::italic}, {Command::struck, glyph::struck},
+             {Command::link, glyph::link}, {Command::table, glyph::table}, {Command::clearFormat, glyph::eraser}}) {
+        tool(command, icon, [this, command = command] { run(command); });
+    }
+    reading_ = std::make_shared<ui::Toggle>(L"Formatted view");
+    reading_->set_preferred_size({34, 30});
+    reading_->set_focus_on_press(false);
+    reading_->set_renderer(button_renderer(&theme_, {.icon = glyph::reading, .size = 14}));
+    reading_->set_tooltip(L"Switch between formatted Markdown and its text");
+    readingChanged_ = reading_->on_change([this](bool value) { if (active_ && active_->formatted != value) { show_formatted(value); } });
+    tools_->add(reading_);
+    menuRow_->add(tools_);
+}
+
 // ---- Appearance and layout
 
 void Editor::apply_settings() {
@@ -227,6 +271,9 @@ void Editor::apply_settings() {
     const bool material = !theme_.contrast && set_backdrop(Backdrop::mica);
     elements().set_background(material ? std::nullopt : std::optional{theme_.base});
     for (const auto& page : pages_) { style(*page); }
+    if (tools_->parent() && !workspace_.settings.formatting) { menuRow_->remove(*tools_); }
+    if (!tools_->parent() && workspace_.settings.formatting) { menuRow_->insert(heads_.size(), tools_); }
+    if (active_) { present(); }
     find_->restyle();
     goTo_->restyle();
     for (const auto& field : status_) { field->remeasure(); }
@@ -276,6 +323,7 @@ void Editor::arrange() {
     place(*statusBar_, {0, height - foot, width, foot});
     if (page_) { place(*page_, {0, TitleBar::height, width, std::max(0.f, height - TitleBar::height)}); }
     if (active_) { place(*active_->field, {0, 0, width, body}); }
+    if (view_) { place(*view_, {0, 0, width, body}); }
     const float bar = Scrollbar::breadth;
     place(*vertical_, {width - bar, 0, bar, std::max(0.f, body - bar)});
     place(*horizontal_, {0, body - bar, std::max(0.f, width - bar), bar});
@@ -415,6 +463,7 @@ void Editor::activate(Page& page) {
         horizontal_->attach(page.field);
         titleBar_->activate(*page.tab);
         arrange();
+        present();
         proofread();
         update_title();
         refresh();
@@ -423,8 +472,9 @@ void Editor::activate(Page& page) {
     show_settings(false);
     // A tab chosen with the arrows keeps the keyboard in the strip.
     if (typing) {
-        elements().focus(page.field.get());
-        if (focused()) { focus_element(*page.field); }
+        auto& target = formatted_view() ? view_->focus_target() : *page.field;
+        elements().focus(&target);
+        if (focused()) { focus_element(target); }
     }
 }
 
@@ -539,6 +589,45 @@ bool Editor::may_close() {
         if (answer == Answer::cancel || (answer == Answer::yes && !save(*page, false))) { return false; }
     }
     return true;
+}
+
+// ---- Markdown
+
+void Editor::show_formatted(bool value) {
+    if (!active_ || active_->formatted == value) { return; }
+    if (value && length_of(document()) > MarkdownView::limit) {
+        reading_->set_checked(false);
+        workspace_.dialogs.report(hwnd(), L"This document is too long for the formatted view.");
+        return;
+    }
+    active_->formatted = value;
+    present();
+    if (!value) { focus_element(document()); }
+}
+
+// Lays the formatted view over the text of a page that wants it, or takes it away.
+void Editor::present() {
+    const bool wanted = active_->formatted && workspace_.settings.formatting;
+    reading_->set_checked(wanted);
+    for (const auto& tool : tools_->children()) { if (tool != reading_) { tool->set_enabled(!wanted); } }
+    if (wanted) {
+        if (!view_) {
+            view_ = std::make_shared<MarkdownView>(theme_, [this](const std::wstring& address) {
+                // Only the web. A document must not be able to start a program.
+                if (UrlIsW(address.c_str(), URLIS_URL) && (address.starts_with(L"https://") || address.starts_with(L"http://") || address.starts_with(L"mailto:"))) {
+                    ShellExecuteW(hwnd(), L"open", address.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                }
+            });
+            view_->set_z_index(1);
+        }
+        hide_bars();
+        if (!view_->parent()) { body_->insert(1, view_); }
+        arrange();
+        view_->show(active_->field->text(), static_cast<float>(workspace_.settings.fontSize) * 96 / 72 * static_cast<float>(zoom_) / 100);
+    } else if (view_ && view_->parent()) { body_->remove(*view_); }
+    active_->field->set_enabled(!wanted);
+    vertical_->set_enabled(!wanted);
+    refresh();
 }
 
 // ---- Spelling
@@ -663,7 +752,9 @@ std::vector<MenuEntry> Editor::menu_entries(std::size_t menu) const {
     }
     MenuEntry zoom{.label = L"&Zoom"};
     zoom.children = {entry(Command::zoomIn, zoom_ < zoomHighest), entry(Command::zoomOut, zoom_ > zoomLowest), entry(Command::zoomReset, zoom_ != 100)};
-    return {std::move(zoom), entry(Command::statusBar, true, workspace_.settings.statusBar), entry(Command::wordWrap, true, workspace_.settings.wordWrap)};
+    MenuEntry markdown{.label = L"&Markdown", .enabled = workspace_.settings.formatting};
+    if (markdown.enabled) { markdown.children = {entry(Command::formattedView, true, active_->formatted), entry(Command::syntaxView, true, !active_->formatted)}; }
+    return {std::move(zoom), std::move(markdown), entry(Command::statusBar, true, workspace_.settings.statusBar), entry(Command::wordWrap, true, workspace_.settings.wordWrap)};
 }
 
 void Editor::open_menu(std::size_t which, bool keyboard) {
@@ -722,6 +813,14 @@ void Editor::run(Command command) {
     guard([&] {
         auto& field = focused_field();
         auto& find = workspace_.settings.find;
+        // Anything that works on the text goes back to it first.
+        if ((command >= Command::undo && command <= Command::timeDate) || (command >= Command::body && command <= Command::clearFormat)) { show_formatted(false); }
+        if (command >= Command::body && command <= Command::clearFormat) {
+            if (!workspace_.settings.formatting) { return; }
+            apply_format(document(), static_cast<Format>(static_cast<unsigned>(command) - static_cast<unsigned>(Command::body)));
+            if (!document().focused()) { focus_element(document()); }
+            return;
+        }
         if (command >= Command::suggestionFirst) {
             const auto index = static_cast<std::size_t>(command) - static_cast<std::size_t>(Command::suggestionFirst);
             if (index < suggestions_.size()) { correct(suggestions_[index]); }
@@ -797,6 +896,10 @@ void Editor::run(Command command) {
         case Command::matchCase: find.matchCase = !find.matchCase; find_->set_message({}); break;
         case Command::wholeWord: find.wholeWord = !find.wholeWord; find_->set_message({}); break;
         case Command::wrapAround: find.wrapAround = !find.wrapAround; find_->set_message({}); break;
+        case Command::formattedView: show_formatted(true); break;
+        case Command::syntaxView: show_formatted(false); break;
+        case Command::body: case Command::heading1: case Command::heading2: case Command::heading3: case Command::bullets: case Command::numbers:
+        case Command::bold: case Command::italic: case Command::struck: case Command::link: case Command::table: case Command::clearFormat: break;
         case Command::learnWord:
         case Command::ignoreWord: {
             const auto word = text_range(document(), misspelled_.start, misspelled_.end);
@@ -833,6 +936,7 @@ void Editor::set_zoom(int percent) {
     zoom_ = percent;
     for (const auto& page : pages_) { style(*page); }
     arrange();   // A new font size resets the preferred size.
+    if (active_->formatted) { present(); }
     refresh();
 }
 
@@ -863,7 +967,7 @@ void Editor::refresh() {
     status_[caret]->set_text(std::format(L"Ln {}, Col {}", grouped(static_cast<std::size_t>(at.line)), grouped(static_cast<std::size_t>(at.column))));
     const auto total = grouped(length) + (length == 1 ? L" character" : L" characters");
     status_[characters]->set_text(selection.end > selection.start ? grouped(static_cast<std::size_t>(selection.end - selection.start)) + L" of " + total : total);
-    status_[kind]->set_text(L"Plain text");
+    status_[kind]->set_text(is_markdown(active_->path.native()) || active_->formatted ? L"Markdown" : L"Plain text");
     status_[zoomLevel]->set_text(std::format(L"{}%", zoom_));
     status_[ending]->set_text(std::wstring{label(active_->ending)});
     status_[encoding]->set_text(std::wstring{label(active_->encoding)});

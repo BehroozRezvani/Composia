@@ -53,6 +53,20 @@ constexpr Binding bindings[]{
     {Command::wrapAround, L"Wrap &around"},
     {Command::learnWord, L"Add to d&ictionary"},
     {Command::ignoreWord, L"I&gnore"},
+    {Command::body, L"&Body"},
+    {Command::heading1, L"Heading &1"},
+    {Command::heading2, L"Heading &2"},
+    {Command::heading3, L"Heading &3"},
+    {Command::bullets, L"&Bulleted list"},
+    {Command::numbers, L"&Numbered list"},
+    {Command::bold, L"Bold", L"Ctrl+B", 'B', control},
+    {Command::italic, L"Italic", L"Ctrl+I", 'I', control},
+    {Command::struck, L"Strikethrough"},
+    {Command::link, L"Link", L"Ctrl+K", 'K', control},
+    {Command::table, L"Table"},
+    {Command::clearFormat, L"Clear formatting", L"Ctrl+Space", VK_SPACE, control},
+    {Command::formattedView, L"&Formatted"},
+    {Command::syntaxView, L"&Syntax"},
 };
 
 const Binding* find(Command command) noexcept {

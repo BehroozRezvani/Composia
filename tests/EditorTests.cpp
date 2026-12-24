@@ -824,8 +824,116 @@ int spelling(const testing::Options& options) {
     app.close();
     return 0;
 }
+
+int markdown(const testing::Options& options) {
+    testing::reset_keyboard();
+    // The parser.
+    const auto text = [](std::wstring_view source) { return parse_inline(source); };
+    auto line = text(L"Plain **bold *both*** and `a*b*` \\*not\\* snake_case_name");
+    require(line.text == L"Plain bold both and a*b* *not* snake_case_name" && line.spans.size() == 3 &&
+        line.spans[0] == Inline::Span{6, 5, Inline::bold} && line.spans[1] == Inline::Span{11, 4, Inline::bold | Inline::italic} &&
+        line.spans[2].style == Inline::code, "Inline styles were read wrongly");
+    line = text(L"[the **map**](https://example.com \"title\") and https://a.b/c, ~~old~~");
+    require(line.text == L"the map and https://a.b/c, old" && line.spans.size() == 4 && line.spans[0].link == L"https://example.com" &&
+        line.spans[1].style == Inline::bold && line.spans[2].link == L"https://a.b/c" && line.spans[3].style == Inline::struck, "Links were read wrongly");
+    require(text(L"** not bold ** and 2 * 3 * 4").spans.empty() && text(L"**open").text == L"**open", "Loose marks were taken for formatting");
+    const auto started = GetTickCount64();
+    (void)text(std::wstring(200'000, L'*'));
+    (void)text(std::wstring(100'000, L'['));
+    require(GetTickCount64() - started < 4000, "A line of marks took too long to read");
+
+    const auto blocks = parse_markdown(L"# Title\rText\rmore\r\r- one\r  - two\r    1. deep\r- [x] done\r\r> quoted\r> twice\r\r```cpp\r# not a title\r```\r---\r"
+        L"| A | B |\r|---|:-:|\r| 1 | **2** |\r| 3 |\r#hashtag");
+    using Kind = Block::Kind;
+    const std::array kinds{Kind::heading, Kind::paragraph, Kind::item, Kind::item, Kind::item, Kind::item, Kind::quote, Kind::code, Kind::rule, Kind::table, Kind::paragraph};
+    require(std::ranges::equal(blocks, kinds, {}, &Block::kind), "The blocks are wrong");
+    require(blocks[0].level == 1 && blocks[1].content.text == L"Text\nmore" && blocks[3].level == 1 && blocks[4].level == 2 && blocks[4].marker == L"1." &&
+        blocks[5].level == 0 && blocks[5].marker == L"\u2611" && blocks[7].content.text == L"# not a title", "Lists or code were read wrongly");
+    require(blocks[9].rows.size() == 3 && blocks[9].rows[1][1].text == L"2" && blocks[9].rows[2].size() == 2, "The table was read wrongly");
+    require(is_markdown(L"Notes.MD") && !is_markdown(L"notes.txt") && !is_markdown(L".md"), "Markdown files are recognized wrongly");
+
+    Application app{options.warp};
+    {
+        Script script;
+        Workspace workspace{app, script.dialogs()};
+        auto& window = workspace.add_window();
+        window.show(SW_SHOWNOACTIVATE);
+        window.focus_element(window.document());
+        auto& field = window.document();
+        const auto hwnd = window.hwnd();
+        const auto expect = [&](std::wstring_view wanted, const char* message) { settle(app); require(field.text() == wanted, message); };
+        // Every command toggles, and each is one undo step.
+        field.set_text(L"one two three");
+        field.select(5, 5);
+        settle(app);
+        press(app, hwnd, 'B', control);
+        expect(L"one **two** three", "Bold did not take the word at the caret");
+        press(app, hwnd, 'I', control);
+        expect(L"one ***two*** three", "Italic did not join bold");
+        press(app, hwnd, 'B', control);
+        expect(L"one *two* three", "Bold did not leave italic alone");
+        press(app, hwnd, 'I', control);
+        expect(L"one two three", "Italic did not turn off");
+        window.run(Command::struck);
+        require(field.undo() && field.text() == L"one two three", "Formatting took more than one undo");
+        field.select(4, 7);
+        press(app, hwnd, 'K', control);
+        expect(L"one [two](https://) three", "Link did not wrap the selection");
+        require(field.selection().start == 10 && field.selection().end == 18, "The address is not ready to type over");
+        field.set_text(L"a\rb\rc");
+        field.select(0, 3);
+        window.run(Command::numbers);
+        expect(L"1. a\r2. b\rc", "The list did not take the selected lines");
+        window.run(Command::bullets);
+        expect(L"- a\r- b\rc", "One kind of list did not replace the other");
+        window.run(Command::bullets);
+        expect(L"a\rb\rc", "The list did not turn off");
+        field.select(0, 0);
+        window.run(Command::heading2);
+        expect(L"## a\rb\rc", "The heading was not set");
+        window.run(Command::heading1);
+        expect(L"# a\rb\rc", "The heading level did not change");
+        window.run(Command::body);
+        expect(L"a\rb\rc", "Body text kept the heading");
+        field.set_text(L"## **a** [b](https://c) `d`");
+        window.run(Command::clearFormat);
+        expect(L"a b d", "Clearing left formatting behind");
+
+        // The formatted view reads the text and gives way to an edit.
+        field.set_text(L"# Title\r\rSome *text* with a [link](https://example.com).\r\r- item\r\r| A | B |\r|---|---|\r| long cell | 2 |");
+        settle(app);
+        window.run(Command::formattedView);
+        settle(app);
+        require(window.formatted_view() && window.formatted_view()->blocks() == 4 && !field.enabled() && window.status(2).text() == L"Markdown",
+            "The formatted view did not show the document");
+        window.invalidate();
+        UpdateWindow(hwnd);
+        window.rethrow_callback_error();
+        window.set_zoom(150);
+        app.graphics().recreate();
+        window.invalidate();
+        UpdateWindow(hwnd);
+        window.rethrow_callback_error();
+        press(app, hwnd, 'F', control);
+        require(!window.formatted_view() && field.enabled() && window.find_bar(), "Searching did not return to the text");
+        press(app, hwnd, VK_ESCAPE);
+        window.run(Command::formattedView);
+        workspace.settings.formatting = false;
+        workspace.apply();
+        settle(app);
+        require(!window.formatted_view() && field.enabled(), "Turning formatting off kept the formatted view");
+        field.set_text({});
+        field.mark_saved();
+        window.page().mark_saved({});
+        DestroyWindow(hwnd);
+        settle(app);
+    }
+    app.close();
+    return 0;
+}
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"documents", documents}, {"storage", storage}, {"printing", printing}, {"settings", settings}, {"session", session}, {"tabs", tabs}, {"search", search}, {"menus", menus}, {"spelling", spelling}});
+    return testing::run(argc, argv, {{"documents", documents}, {"storage", storage}, {"printing", printing}, {"settings", settings}, {"session", session},
+        {"tabs", tabs}, {"search", search}, {"menus", menus}, {"spelling", spelling}, {"markdown", markdown}});
 }

@@ -125,6 +125,7 @@ SettingsPage::SettingsPage(const Theme& theme, IDWriteFactory7* factory, Setting
     frame->add(sample_);
     content->add(frame);
     content->add(card(L"Word wrap", L"Fit text within the window", add_switch(L"Word wrap", &Settings::wordWrap)));
+    content->add(card(L"Formatting", L"Markdown toolbar and formatted view", add_switch(L"Formatting", &Settings::formatting)));
     content->add(heading(L"Files and tabs"));
     opening_ = radios(L"Opening files", {L"New tab", L"New window"}, [this](std::size_t i) { settings_.openInTabs = i == 0; });
     content->add(card(L"Opening files", L"Where files from Explorer appear", opening_));
