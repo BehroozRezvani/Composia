@@ -1,10 +1,13 @@
 #include "support/TestSupport.hpp"
 #include "../examples/atlas/Atlas.hpp"
+#include <bcrypt.h>
 #include <atomic>
 #include <cmath>
+#include <format>
 #include <future>
 #include <mutex>
 #include <random>
+#include <ranges>
 #include <set>
 
 using namespace composia;
@@ -220,7 +223,7 @@ int names(const testing::Options&) {
     }
 
     // The world that Atlas ships.
-    atlas::Gazetteer world;
+    atlas::Gazetteer world{{}};
     require(world.search(L"cambridge", at(51.5, 0)).empty(), "A closed gazetteer answered");
     wil::unique_event ready;
     ready.create();
@@ -230,6 +233,88 @@ int names(const testing::Options&) {
     require(cambridge.size() > 5 && cambridge[0].name == L"Cambridge" && cambridge[0].town && cambridge[0].where.starts_with(L"England, ") && atlas::distance(cambridge[0].at, at(52.2, .1167)) < 2 &&
         tiny.size() == 1, "A town of the world is missing");
     require(std::ranges::is_sorted(cambridge, std::ranges::greater{}, &atlas::Found::score), "The best match is not first");
+    return 0;
+}
+
+// The streets of a country, as they would come from the server.
+struct Country {
+    atlas::Gazetteer::Pack pack;
+    std::vector<unsigned char> bytes;
+    explicit Country(std::string code) {
+        std::vector<atlas::Names::Entry> streets{{L"Trinity Street", 52.2069, .1180, 0, {}}, {L"Mill Road", 52.2005, .1390, 0, {}}, {L"Mill Road", 51.5, -.12, 0, {}}};
+        bytes = atlas::Names::write(streets, 5000);
+        unsigned char sum[32]{};
+        THROW_IF_NTSTATUS_FAILED(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, bytes.data(), static_cast<ULONG>(bytes.size()), sum, sizeof(sum)));
+        pack = {std::move(code), 3, static_cast<std::uint32_t>(bytes.size()), {}};
+        for (const auto b : sum) { pack.hash += std::format("{:02x}", b); }
+    }
+};
+
+int countries(const testing::Options&) {
+    using atlas::Gazetteer;
+    using State = Gazetteer::State;
+    const auto folder = std::filesystem::temp_directory_path() / (L"composia-atlas-countries-" + std::to_wstring(GetCurrentProcessId()));
+    const auto cleanup = wil::scope_exit([&] { std::error_code error; std::filesystem::remove_all(folder, error); });
+    const atlas::Point cambridge{180.12, atlas::northing(52.205)};
+    const Country gb{"GB"}, fr{"FR"};
+    std::vector<unsigned char> sent;
+    int calls{};
+    const Gazetteer::Get server = [&](const std::string&, const atlas::Http::Progress& progress) {
+        ++calls;
+        for (const std::size_t part : {sent.size() / 2, sent.size()}) { if (!progress(part)) { return atlas::Http::Answer{}; } }
+        return atlas::Http::Answer{sent, 200};
+    };
+    const auto open = [](Gazetteer& names, int parts) {
+        auto count = std::make_shared<std::atomic<int>>();
+        names.open([count] { ++*count; });
+        for (const auto due = GetTickCount64() + 20000; *count < parts;) { require(GetTickCount64() < due, "The gazetteer never opened"); Sleep(2); }
+    };
+    const auto fetch = [](Gazetteer& names, const Gazetteer::Pack& pack) {
+        auto end = std::make_shared<std::promise<State>>();
+        auto done = end->get_future();
+        names.download(pack, [end](State state, std::size_t) { if (state != State::running) { end->set_value(state); } });
+        require(done.wait_for(std::chrono::seconds{20}) == std::future_status::ready, "A download never ended");
+        return done.get();
+    };
+    {
+        Gazetteer names{folder, {gb.pack, fr.pack}, server};
+        require(names.here().empty() && names.offer("GB") && !names.offer("XX") && names.country(cambridge).empty() && !std::filesystem::exists(folder), "A new gazetteer is not empty");
+        open(names, 1);
+        require(names.country(cambridge) == "GB" && names.country({180, 330}).empty() && names.search(L"trinity street", cambridge).empty(), "A point is in the wrong country");
+        // Only the very file that was promised.
+        sent = fr.bytes;
+        sent.back() ^= 1;
+        require(fetch(names, gb.pack) == State::failed, "A file with another hash was taken");
+        sent.pop_back();
+        require(fetch(names, gb.pack) == State::failed, "Half a file was taken");
+        sent.clear();
+        require(fetch(names, gb.pack) == State::failed && names.here().empty() && !std::filesystem::exists(folder / L"GB.names"), "A failed download left something");
+        sent = gb.bytes;
+        require(fetch(names, gb.pack) == State::done && names.here() == std::vector<std::string>{"GB"}, "The streets of a country did not arrive");
+        const auto found = names.search(L"trinity st", cambridge), mill = names.search(L"mill road", cambridge);
+        require(found.size() == 1 && found[0].name == L"Trinity Street" && found[0].where == L"Cambridge" && !found[0].town && atlas::distance(found[0].at, cambridge) < 1, "A street was not found, or in the wrong town");
+        require(mill.size() == 2 && mill[0].where == L"Cambridge" && mill[1].where == L"London", "The nearest of two streets is not first");
+    }
+    {
+        // The next run, and one that stops in the middle.
+        Gazetteer names{folder, {gb.pack, fr.pack}, server};
+        open(names, 2);
+        require(names.search(L"trinity st", cambridge).size() == 1, "The streets did not outlive the gazetteer");
+        calls = 0;
+        std::promise<State> end;
+        names.download(fr.pack, [&](State state, std::size_t) { if (state == State::running) { names.stop(); } else { end.set_value(state); } });
+        require(end.get_future().get() == State::stopped && calls == 1 && names.here().size() == 1, "A stopped download went on");
+        names.remove("GB");
+        require(names.here().empty() && names.search(L"trinity st", cambridge).empty() && !std::filesystem::exists(folder / L"GB.names"), "The streets of a country could not be removed");
+    }
+    // A damaged file counts as one without names, and can be removed or replaced.
+    require(atlas::write_file(folder / L"GB.names", "ANM1 and nothing else"), "Could not write a damaged file");
+    Gazetteer names{folder, {gb.pack}, server};
+    open(names, 2);
+    require(names.here().size() == 1 && names.search(L"trinity st", cambridge).empty() && fetch(names, gb.pack) == State::done && names.search(L"trinity st", cambridge).size() == 1, "A damaged file cannot be replaced");
+    // The table that Atlas brings along.
+    const auto known = Gazetteer::known();
+    require(!known.empty() && std::ranges::all_of(known, [](const auto& p) { return p.country.size() == 2 && p.streets && p.bytes && p.hash.size() == 64; }) && std::ranges::contains(known, "GB", &Gazetteer::Pack::country), "The table of countries is damaged");
     return 0;
 }
 
@@ -694,6 +779,7 @@ int planning(const testing::Options& options) {
 void stay_local() {
     THROW_IF_WIN32_BOOL_FALSE(SetEnvironmentVariableW(L"COMPOSIA_ATLAS_TILE_URL", L"none"));
     THROW_IF_WIN32_BOOL_FALSE(SetEnvironmentVariableW(L"COMPOSIA_ATLAS_SHAPE_URL", L"none"));
+    THROW_IF_WIN32_BOOL_FALSE(SetEnvironmentVariableW(L"COMPOSIA_ATLAS_NAMES_URL", L"none"));
 }
 
 // The choice of maps, and what a run without a connection makes of it.
@@ -763,8 +849,9 @@ int downloads(const testing::Options& options) {
     using State = atlas::Offline::State;
     testing::reset_keyboard();
     stay_local();
-    const auto file = std::filesystem::temp_directory_path() / (L"composia-atlas-downloads-" + std::to_wstring(GetCurrentProcessId())) / L"atlas.txt";
-    const auto cleanup = wil::scope_exit([&] { std::error_code error; std::filesystem::remove_all(file.parent_path(), error); });
+    const auto folder = std::filesystem::temp_directory_path() / (L"composia-atlas-downloads-" + std::to_wstring(GetCurrentProcessId()));
+    const auto cleanup = wil::scope_exit([&] { std::error_code error; std::filesystem::remove_all(folder, error); });
+    auto file = folder / L"one" / L"atlas.txt";
     const auto calls = std::make_shared<std::atomic<int>>();
     const auto open = std::make_shared<wil::unique_event>();
     open->create(wil::EventOptions::ManualReset);
@@ -775,8 +862,17 @@ int downloads(const testing::Options& options) {
     };
     const atlas::Point home{(town.x + .5) / (1 << town.z) * 360, (town.y + .5) / (1 << town.z) * 360};
     Application app{options.warp};
+    // The country of the map, and the one that Windows is set to.
+    const auto home_name = atlas::home_country();
+    const Country gb{"GB"}, own{home_name.empty() ? "GB" : home_name};
+    const auto asked = std::make_shared<std::vector<std::string>>();
+    const atlas::Gazetteer::Get streets = [asked, gb](const std::string& country, const atlas::Http::Progress& progress) {
+        asked->push_back(country);
+        (void)progress(gb.bytes.size());
+        return atlas::Http::Answer{gb.bytes, 200};
+    };
     const auto run = [&](bool online, auto&& body) {
-        atlas::Atlas window{app, online, file, server};
+        atlas::Atlas window{app, online, file, {server, {gb.pack, own.pack}, streets}};
         window.show(SW_SHOWNOACTIVATE);
         auto& root = window.elements().root();
         auto& map = dynamic_cast<atlas::Map&>(*root.children().front());
@@ -870,8 +966,55 @@ int downloads(const testing::Options& options) {
         press(L"Delete area");
         until([&] { return !list->items().count; }, "The area was not deleted");
         until([&] { return window.layer() == Layer::simple; }, "A map that is gone still shows");
-        require(!*calls, "Atlas went online when it was told not to");
+        require(!*calls && asked->empty(), "Atlas went online when it was told not to");
     });
+
+    // The first run offers the streets of the user's country, and asks no server before the answer.
+    const auto show_town = [&](atlas::Map& map) { map.zoom(15 - static_cast<int>(std::lround(map.view.level()))); map.center(home); };
+    const auto has = [](Element& root, std::wstring_view name) { return find<controls::Button>(root, name) != nullptr; };
+    file = folder / L"two" / L"atlas.txt";
+    run(true, [&](atlas::Atlas&, Element& root, atlas::Map& map, auto&& paint, auto&&, auto&& press) {
+        require(has(root, L"Download") == !home_name.empty() && asked->empty(), "The first run did not offer street names, or did not wait for an answer");
+        if (!home_name.empty()) { press(L"Not now"); }
+        require(!has(root, L"Download") && !has(root, L"Not now") && map.focused() == !home_name.empty(), "The offer did not go away");
+        show_town(map);
+        paint();
+    });
+    const auto in_britain = atlas::country_name("GB");
+    run(true, [&](atlas::Atlas& window, Element& root, atlas::Map&, auto&& paint, auto&& until, auto&& press) {
+        require(!has(root, L"Download"), "The offer came back after an answer");
+        press(L"Offline");
+        // The panel has them for the country on the map.
+        auto* list = find<controls::List>(root);
+        const auto title = [&] {
+            std::wstring name;
+            for (const auto& child : list->parent()->children()) { if (const auto* button = dynamic_cast<controls::Button*>(child.get()); button && button->name().contains(in_britain)) { name = button->name(); } }
+            return name;
+        };
+        until([&] { return title().ends_with(L" KB"); }, "The panel does not offer the country on the map");
+        press(title());
+        until([&] { return list->items().count == 1; }, "The street names did not arrive");
+        require(*asked == std::vector<std::string>{"GB"} && list->items().label(0) == L"Street names, " + in_britain && title().ends_with(L", here already"), "The wrong country came, or it is not listed");
+        auto& search = *find<TextBox>(root);
+        window.focus_element(search);
+        search.set_text(L"trinity stre");
+        until([&] { return list->items().count && std::ranges::any_of(std::views::iota(std::size_t{}, list->items().count), [&](auto i) { return list->items().label(i) == L"Trinity Street, Cambridge"; }); }, "A street of the country was not found");
+        paint();
+        press(L"Offline");
+        require(list->select(0), "The street names cannot be selected");
+        press(L"Delete area");
+        require(!list->items().count && title().ends_with(L" KB"), "The street names were not deleted");
+    });
+    if (home_name.empty()) { app.close(); return 0; }
+    file = folder / L"three" / L"atlas.txt";
+    asked->clear();
+    run(true, [&](atlas::Atlas&, Element& root, atlas::Map&, auto&&, auto&& until, auto&& press) {
+        press(L"Download");
+        until([&] { return has(root, L"Close"); }, "The offered names did not arrive");
+        require(*asked == std::vector{home_name} && std::filesystem::exists(folder / L"three" / L"names" / (std::wstring{home_name.begin(), home_name.end()} + L".names")), "The wrong country was downloaded");
+        press(L"Close");
+    });
+    run(true, [&](atlas::Atlas&, Element& root, atlas::Map&, auto&&, auto&&, auto&&) { require(!has(root, L"Download"), "The offer came back after it was taken"); });
     app.close();
     return 0;
 }
@@ -1010,6 +1153,6 @@ int navigation(const testing::Options& options) {
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"trips", trips}, {"names", names}, {"planning", planning}, {"navigation", navigation}, {"layers", layers}, {"tiles", tiles},
+    return testing::run(argc, argv, {{"trips", trips}, {"names", names}, {"countries", countries}, {"planning", planning}, {"navigation", navigation}, {"layers", layers}, {"tiles", tiles},
         {"shapes", shapes}, {"drawing", drawing}, {"offline", offline}, {"downloads", downloads}});
 }

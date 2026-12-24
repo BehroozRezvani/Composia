@@ -14,7 +14,6 @@
 namespace atlas {
 namespace {
 constexpr std::size_t stopLimit = 10'000;
-constexpr std::uintmax_t sizeLimit = 32 << 20;
 
 std::string narrow(std::wstring_view text) {
     if (text.empty()) { return {}; }
@@ -171,6 +170,7 @@ Trip read_gpx(std::string_view text) {
 
 std::string write_kept(const Kept& kept) {
     std::string out = std::format("layer {}\n", kept.layer == Layer::streets ? "streets" : kept.layer == Layer::drawn ? "drawn" : "simple");
+    if (kept.offered) { out += "offered names\n"; }
     if (kept.view) { out += std::format("view {:.6f} {:.6f} {:.4f}\n", latitude(kept.view->center.y), kept.view->center.x - 180, kept.view->zoom); }
     for (const auto& stop : kept.trip.stops()) { out += line("stop", stop); }
     for (const auto& stop : kept.saved) { out += line("saved", stop); }
@@ -193,6 +193,7 @@ Kept read_kept(std::string_view text) {
         };
         const auto name = word();
         if (name == "layer") { const auto layer = word(); kept.layer = layer == "simple" ? Layer::simple : layer == "drawn" ? Layer::drawn : Layer::streets; continue; }
+        if (name == "offered") { kept.offered = kept.offered || word() == "names"; continue; }
         if (name != "view" && name != "stop" && name != "saved" && name != "recent") { continue; }
         const auto lat = number(word()), lon = number(word());
         const auto where = point(lat, lon);
@@ -225,10 +226,14 @@ bool write_file(const std::filesystem::path& path, std::string_view bytes) noexc
     } catch (...) { LOG_CAUGHT_EXCEPTION(); return false; }
 }
 
-std::string read_file(const std::filesystem::path& path) {
+std::string read_file(const std::filesystem::path& path, std::size_t largest) {
     std::error_code error;
-    if (std::filesystem::file_size(path, error) > sizeLimit || error) { return {}; }
+    const auto size = std::filesystem::file_size(path, error);
+    if (error || size > largest) { return {}; }
+    std::string bytes(static_cast<std::size_t>(size), '\0');
     std::ifstream file{path, std::ios::binary};
-    return {std::istreambuf_iterator<char>{file}, {}};
+    file.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    bytes.resize(static_cast<std::size_t>(file.gcount()));
+    return bytes;
 }
 }

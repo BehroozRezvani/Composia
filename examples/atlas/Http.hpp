@@ -4,6 +4,7 @@
 #include <composia/Native.hpp>
 #include <wininet.h>
 #include <wil/resource.h>
+#include <functional>
 #include <string>
 
 namespace atlas {
@@ -19,8 +20,12 @@ public:
         [[nodiscard]] bool busy() const noexcept { return status == 429 || status == 503 || status == 403; }
     };
     [[nodiscard]] Answer get(const std::wstring& url, std::size_t limit) const;
+    using Progress = std::function<bool(std::size_t bytes)>;   // False stops.
+    // A large file, which may lie at another HTTPS address than it seems. Stays out of the cache.
+    [[nodiscard]] Answer file(const std::wstring& url, std::size_t limit, const Progress&) const;
 
 private:
+    [[nodiscard]] Answer read(const std::wstring& url, std::size_t limit, DWORD flags, const Progress&) const;
     wil::unique_hinternet session_;
 };
 

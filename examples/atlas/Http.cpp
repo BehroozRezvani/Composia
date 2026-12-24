@@ -14,12 +14,17 @@ Http::Http() : session_(InternetOpenW(L"ComposiaAtlas/1.0 (+https://github.com/B
     }
 }
 
-Http::Answer Http::get(const std::wstring& url, std::size_t limit) const {
+Http::Answer Http::get(const std::wstring& url, std::size_t limit) const { return read(url, limit, INTERNET_FLAG_NO_AUTO_REDIRECT, {}); }
+
+// WinINet follows from HTTPS only to HTTPS unless a flag says otherwise.
+Http::Answer Http::file(const std::wstring& url, std::size_t limit, const Progress& progress) const { return read(url, limit, INTERNET_FLAG_NO_CACHE_WRITE, progress); }
+
+Http::Answer Http::read(const std::wstring& url, std::size_t limit, DWORD special, const Progress& progress) const {
     Answer answer;
     if (!session_ || url.empty()) { return answer; }
     // Let the system HTTP cache handle freshness and revalidation. Reading
     // through EOF is required for WinINet to commit a response to the cache.
-    constexpr DWORD flags = INTERNET_FLAG_NO_UI | INTERNET_FLAG_NO_COOKIES | INTERNET_FLAG_NO_AUTH | INTERNET_FLAG_NO_AUTO_REDIRECT;
+    const DWORD flags = INTERNET_FLAG_NO_UI | INTERNET_FLAG_NO_COOKIES | INTERNET_FLAG_NO_AUTH | special;
     const wil::unique_hinternet response{InternetOpenUrlW(session_.get(), url.c_str(), nullptr, 0, flags, 0)};
     if (!response) { return answer; }
     DWORD size = sizeof(answer.status);
@@ -30,6 +35,7 @@ Http::Answer Http::get(const std::wstring& url, std::size_t limit) const {
         if (!n) { return answer; }
         if (answer.bytes.size() + n > limit) { break; }
         answer.bytes.insert(answer.bytes.end(), chunk, chunk + n);
+        if (progress && !progress(answer.bytes.size())) { break; }
     }
     answer.bytes.clear();
     return answer;

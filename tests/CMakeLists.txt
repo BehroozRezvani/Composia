@@ -69,9 +69,9 @@ if(COMPOSIA_BUILD_EXAMPLES)
             ../examples/atlas/Drawn.cpp ../examples/atlas/Gazetteer.cpp ../examples/atlas/Http.cpp ../examples/atlas/Map.cpp
             ../examples/atlas/Names.cpp ../examples/atlas/Offline.cpp ../examples/atlas/Shapes.cpp
             ../examples/atlas/Tiles.cpp ../examples/atlas/Trip.cpp ../examples/atlas/World.cpp ../examples/atlas/Earth.rc)
-        target_link_libraries(composia-atlas-tests PRIVATE cabinet normaliz shell32 shlwapi wininet windowscodecs winsqlite3 xmllite)
+        target_link_libraries(composia-atlas-tests PRIVATE bcrypt cabinet normaliz shell32 shlwapi wininet windowscodecs winsqlite3 xmllite)
         target_include_directories(composia-atlas-tests PRIVATE ../examples/atlas)
-        composia_add_scenarios(composia-atlas-tests atlas CORE SCENARIOS trips names shapes drawing offline)
+        composia_add_scenarios(composia-atlas-tests atlas CORE SCENARIOS trips names countries shapes drawing offline)
         composia_add_scenarios(composia-atlas-tests atlas WARP SCENARIOS navigation planning layers tiles downloads)
 
         composia_test_target(composia-lens-tests LensTests.cpp Composia::Controls)

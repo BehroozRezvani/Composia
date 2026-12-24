@@ -91,8 +91,15 @@ private:
 class Atlas final : public composia::ElementWindow {
 public:
     // Bookmarks, the trip and the view are kept in the file, and downloaded areas beside it.
-    // Without one the former last the session and there are no downloads. Tests bring their own shapes.
-    explicit Atlas(composia::Application&, bool online = true, std::filesystem::path file = {}, Offline::Get shapes = {});
+    // Without one the former last the session and there are no downloads.
+    explicit Atlas(composia::Application&, bool online = true, std::filesystem::path file = {});
+    // Tests bring their own.
+    struct Servers {
+        Offline::Get shapes;
+        std::vector<Gazetteer::Pack> packs;
+        Gazetteer::Get names;
+    };
+    Atlas(composia::Application&, bool online, std::filesystem::path file, Servers);
     ~Atlas() override;
     // Asks for a file with the system dialog when the path is empty.
     void export_trip(std::filesystem::path = {});
@@ -103,6 +110,8 @@ public:
     // The part of the drawn map in view, or stops a download that runs.
     void download();
     [[nodiscard]] const Offline::Progress& progress() const noexcept { return progress_; }
+    // The street names of the country in view, or stops a download of them.
+    void download_names();
 private:
     enum class Panel { closed, places, saved, recent, cities, countries, trip, offline };
     void display(Panel panel);
@@ -129,6 +138,11 @@ private:
     void delete_area();
     void areas_changed();
     void note(std::wstring);
+    void name_country();
+    void download_names(const std::string& country);
+    void named(Gazetteer::State, std::size_t bytes);
+    void offer_names();
+    void answered();
     [[nodiscard]] Place& spot(std::size_t id) { return id < firstFound ? map_->world.places[id] : found_[id - firstFound]; }
     void keep();
     void restore();
@@ -137,9 +151,9 @@ private:
     void on_appearance_changed() override;
     std::optional<LRESULT> on_message(UINT, WPARAM, LPARAM) override;
     std::shared_ptr<Map> map_;
-    std::shared_ptr<composia::Element> rail_, bar_, sheet_, status_, scaleBar_, zoom_, homeCard_;
+    std::shared_ptr<composia::Element> rail_, bar_, sheet_, status_, scaleBar_, zoom_, homeCard_, offer_;
     std::shared_ptr<composia::controls::Button> cities_, countries_, add_, credit_, undo_, clear_;
-    std::shared_ptr<composia::controls::Button> layers_, fetch_, drop_;
+    std::shared_ptr<composia::controls::Button> layers_, fetch_, names_, drop_, accept_, decline_;
     std::shared_ptr<composia::TextBox> search_;
     std::shared_ptr<composia::controls::List> results_;
     std::shared_ptr<composia::controls::Button> save_, web_, up_, down_, remove_, export_, import_, shut_;
@@ -156,6 +170,10 @@ private:
     Offline::Progress progress_{Offline::State::stopped, 0, 0, 0};
     std::wstring notice_;                // Under the title of the offline panel.
     Gazetteer gazetteer_;
+    std::vector<std::string> kept_;        // Countries whose streets are here, listed after the areas.
+    std::string inView_, coming_;          // The country at the center of the map, and the one that downloads.
+    std::wstring offerText_;
+    bool offered_{};
     std::vector<std::string> plain_;     // The built-in places, folded for the search.
     static constexpr std::size_t firstFound = 1 << 30;
     std::vector<Place> found_;           // By the last search. Their ids start there.

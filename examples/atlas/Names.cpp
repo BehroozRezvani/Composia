@@ -7,6 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <numeric>
@@ -19,8 +20,9 @@ constexpr double degree = 111.32;            // Kilometers along a meridian.
 
 std::string narrow(std::wstring_view wide) {
     if (wide.empty()) { return {}; }
-    std::string bytes(wide.size() * 3, '\0');
-    bytes.resize(static_cast<std::size_t>(WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), bytes.data(), static_cast<int>(bytes.size()), nullptr, nullptr)));
+    const int count = static_cast<int>(wide.size()), size = WideCharToMultiByte(CP_UTF8, 0, wide.data(), count, nullptr, 0, nullptr, nullptr);
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(), count, bytes.data(), size, nullptr, nullptr);
     return bytes;
 }
 std::wstring widen(std::string_view bytes) {
@@ -98,9 +100,12 @@ std::optional<int> match(std::string_view name, std::string_view wanted) {
     return {};
 }
 
+namespace {
+constexpr std::array fits{3., 1.5, 0.};
+constexpr double fading = .7, nearby = 20;   // Kilometers.
+}
 float rate(int match, double people, double kilometers) {
-    const double fits = match == 0 ? 3 : match == 1 ? 1.5 : 0;
-    return static_cast<float>(fits + std::log2(people + 200) - .7 * std::log2(1 + kilometers / 20));
+    return static_cast<float>(fits[static_cast<std::size_t>(match)] + std::log2(people + 200) - fading * std::log2(1 + kilometers / nearby));
 }
 
 std::vector<unsigned char> pack(std::span<const unsigned char> bytes) {
@@ -260,12 +265,14 @@ std::shared_ptr<const Names> Names::read(std::span<const unsigned char> bytes) t
     const std::string_view text{reinterpret_cast<const char*>(titles.data()), titles.size()};
     const auto starts = lines(text);
     for (std::size_t i = 0; i + 1 < starts.size(); ++i) { n.regions_.emplace_back(text.substr(starts[i], starts[i + 1] - starts[i] - 1)); }
-    n.region_.resize(n.count_);
+    if (n.regions_.size() != 1) { n.region_.resize(n.count_); }
     for (std::uint32_t i = 0; i < n.count_; ++i) {
-        n.region_[i] = static_cast<std::uint16_t>(low[i] | high[i] << 8);
-        check(n.region_[i] < n.regions_.size());
+        const auto region = static_cast<std::uint16_t>(low[i] | high[i] << 8);
+        check(region < n.regions_.size());
+        if (!n.region_.empty()) { n.region_[i] = region; }
     }
 
+    n.names_.shrink_to_fit();
     n.folded_ = fold(widen(n.names_));
     n.foldedLines_ = lines(n.folded_);
     check(n.foldedLines_.size() == n.lines_.size());
@@ -304,33 +311,55 @@ double Names::kilometers(std::uint32_t entry, double latitude, double longitude,
     const auto s = spot(entry);
     double across = std::abs(static_cast<double>(s.x) / parts_ - 180 - longitude);
     if (across > 180) { across = 360 - across; }
-    return std::hypot(across * narrow, 90 - static_cast<double>(s.y) / parts_ - latitude) * degree;
+    across *= narrow;
+    const double along = 90 - static_cast<double>(s.y) / parts_ - latitude;
+    return std::sqrt(across * across + along * along) * degree;
 }
 
 Names::Entry Names::operator[](std::uint32_t entry) const {
     const auto line = static_cast<std::size_t>(std::ranges::upper_bound(first_, entry) - first_.begin()) - 1;
     const auto s = spot(entry);
     return {widen(std::string_view{names_}.substr(lines_[line], lines_[line + 1] - lines_[line] - 1)), 90 - static_cast<double>(s.y) / parts_, static_cast<double>(s.x) / parts_ - 180,
-        people(entry), regions_[region_[entry]]};
+        people(entry), regions_[region_.empty() ? 0 : region_[entry]]};
 }
 
 std::vector<Names::Hit> Names::search(std::string_view wanted, Point from, std::size_t limit) const {
-    std::vector<Hit> hits;
-    if (wanted.empty()) { return hits; }
+    std::vector<Hit> hits;   // A heap with the worst of the best on top.
+    if (wanted.empty() || !limit) { return hits; }
     const double lat = latitude(from.y), lon = from.x - 180, narrow = std::cos(lat * std::numbers::pi / 180);
     const std::string_view text{folded_};
+    // Half of a country can be named "Road". Once enough are found, a street farther away than this,
+    // for each way to match, is not worth a closer look.
+    std::array<double, 3> reach;
+    reach.fill(std::numeric_limits<double>::max());
+    const auto consider = [&](int match, std::uint32_t entry) {
+        const double away = kilometers(entry, lat, lon, narrow);
+        if (people_.empty() && away > reach[static_cast<std::size_t>(match)]) { return; }
+        const Hit hit{rate(match, people_.empty() ? streetPeople : people(entry), away), entry};
+        if (hits.size() == limit) {
+            if (hit.score <= hits.front().score) { return; }
+            std::ranges::pop_heap(hits, std::ranges::greater{}, &Hit::score);
+            hits.pop_back();
+        }
+        hits.push_back(hit);
+        std::ranges::push_heap(hits, std::ranges::greater{}, &Hit::score);
+        if (hits.size() < limit) { return; }
+        for (std::size_t i = 0; i < reach.size(); ++i) { reach[i] = nearby * (std::exp2((fits[i] + std::log2(streetPeople + 200) - hits.front().score) / fading) - 1); }
+    };
+    std::size_t line{};
     for (auto at = text.find(wanted); at != text.npos;) {
         const bool starts = !at || text[at - 1] == '\n';
         if (!starts && letter(text[at - 1]) && !gapless(wanted)) { at = text.find(wanted, at + 1); continue; }
-        const auto line = static_cast<std::size_t>(std::ranges::upper_bound(foldedLines_, static_cast<std::uint32_t>(at)) - foldedLines_.begin()) - 1;
+        // The next match is usually a few lines on.
+        std::size_t step = 1;
+        while (line + step < foldedLines_.size() && foldedLines_[line + step] <= at) { line += step; step *= 2; }
+        while (step /= 2) { if (line + step < foldedLines_.size() && foldedLines_[line + step] <= at) { line += step; } }
         const auto next = foldedLines_[line + 1];
-        const int fits = !starts ? 2 : at + wanted.size() + 1 == next ? 0 : 1;
-        for (auto i = first_[line]; i < first_[line + 1]; ++i) { hits.push_back({rate(fits, people_.empty() ? streetPeople : people(i), kilometers(i, lat, lon, narrow)), i}); }
+        const int way = !starts ? 2 : at + wanted.size() + 1 == next ? 0 : 1;
+        for (auto i = first_[line]; i < first_[line + 1]; ++i) { consider(way, i); }
         at = text.find(wanted, next);
     }
-    const auto end = hits.begin() + static_cast<std::ptrdiff_t>(std::min(limit, hits.size()));
-    std::ranges::partial_sort(hits, end, std::ranges::greater{}, &Hit::score);
-    hits.erase(end, hits.end());
+    std::ranges::sort_heap(hits, std::ranges::greater{}, &Hit::score);
     return hits;
 }
 

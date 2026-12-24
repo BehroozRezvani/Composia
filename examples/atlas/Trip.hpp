@@ -52,10 +52,11 @@ struct Kept {
     std::vector<Stop> saved, recent;
     std::optional<View> view;
     Layer layer{Layer::streets};
+    bool offered{};   // The street names of the user's country.
 };
 [[nodiscard]] std::string write_kept(const Kept&);
 [[nodiscard]] Kept read_kept(std::string_view);
 // Replace a file in one step. False leaves the old one.
 [[nodiscard]] bool write_file(const std::filesystem::path&, std::string_view bytes) noexcept;
-[[nodiscard]] std::string read_file(const std::filesystem::path&);   // Empty for a missing or huge file.
+[[nodiscard]] std::string read_file(const std::filesystem::path&, std::size_t largest = 32 << 20);   // Empty for a missing or huge file.
 }

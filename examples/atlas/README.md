@@ -17,13 +17,16 @@ the embedded Natural Earth map and the areas you downloaded.
   nothing of any server.
 - **Offline** downloads the part of the map in view, for the times without a
   connection. Cambridge takes about 6 MB. Select an area to go there, and
-  delete it with Delete or the button below the list.
+  delete it with Delete or the button below the list. The same panel has the
+  street names of the country on the map, a few MB each. The first run offers
+  those of your own country, once.
 - Press Ctrl+F or click **Search Atlas**. Type the start of any word in
   the name of a country or of a town with 500 people or more, or paste
   decimal coordinates such as `51.5074, -0.1278`. Accents do not matter.
-  Large and near places come first. Search also finds streets, stations,
-  parks, lakes and parts of town in a downloaded area, and those you have
-  seen up close on the **Drawn** map. Enter selects the first
+  Large and near places come first. Search also finds every street of a
+  country whose names you downloaded, and the streets, stations, parks, lakes
+  and parts of town in a downloaded area or seen up close on the **Drawn**
+  map. Enter selects the first
   match. Use the arrows to browse. **Cities** and **Countries** list the
   largest ones. Escape or a click on the map closes the results.
 - **Bookmark** adds a result to **Saved**. Press it again to remove it.
@@ -127,7 +130,23 @@ with Node 22 or later. This downloads three
 and verifies their SHA-256 hashes. Pass a directory of those files as the
 first argument to regenerate offline.
 
+The street names of a country are a file in the same form, `GB.names` for
+example, from a
+[release of this repository](https://github.com/BehroozRezvani/Composia/releases/tag/atlas-names-1).
+GitHub receives your IP address and which country you ask for, and only when
+you press the button. `packs.txt` lists the size and SHA-256 hash of each, and
+Atlas takes nothing else. They come from the
+[OSMNames](https://github.com/OSMNames/OSMNames) export of OpenStreetMap from
+December 2022, so newer streets are missing, and are available under the
+[Open Database License](https://opendatacommons.org/licenses/odbl/),
+© OpenStreetMap contributors. To use another server, set
+`COMPOSIA_ATLAS_NAMES_URL` to an HTTPS address with `{country}` in it.
+
 To update the towns, build `composia-atlas-pack`, unpack
 [`cities500.zip`](https://download.geonames.org/export/dump/) and download
 `admin1CodesASCII.txt` from the same place. Then run
 `composia-atlas-pack towns cities500.txt admin1CodesASCII.txt examples/atlas/towns.bin`.
+For the streets, pipe the unpacked `planet-latest_geonames.tsv` of an
+OSMNames release into `composia-atlas-pack streets <folder>`, which writes the
+files and prints `packs.txt`. A new edition needs a new release name in
+`Gazetteer.cpp`.
