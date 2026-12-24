@@ -17,7 +17,9 @@ file paths on the command line, or drop files on the window, to open them in tab
   does. F5 inserts the time and date. Ctrl+E searches the web for the selection.
 - The View menu zooms from 10% to 500% and turns word wrap and the status bar on or off.
   Ctrl with the wheel zooms too.
-- Alt opens the menus from the keyboard. Light, dark and contrast themes follow Windows.
+- Alt opens the menus from the keyboard. The gear opens the settings: the theme, the
+  document's font and size with a preview, word wrap and the list of recent files.
+  They are kept in `%LOCALAPPDATA%\Composia\Editor`.
 
 ## How it is built
 
@@ -32,6 +34,8 @@ retained `TextBox` for each tab. Only the active one is in the element tree.
 | [Menu.cpp](Menu.cpp) | Submenus from `PopupWindow` and a `List` with menu roles |
 | [Find.cpp](Find.cpp) | Rich Edit's search, and scrollbars drawn from its ranges |
 | [Workspace.cpp](Workspace.cpp) | Several windows, moving tabs between them and closing them safely |
+| [SettingsPage.cpp](SettingsPage.cpp) | Radio buttons, switches and dropdowns drawn by the application |
+| [Store.cpp](Store.cpp) | Small files written on a worker thread, where the latest version wins |
 | [Document.cpp](Document.cpp) | Encodings, line endings and replacing a file in one step |
 
 Files can be up to 16 MiB in UTF-8, UTF-16 or the system's ANSI code page. The editor

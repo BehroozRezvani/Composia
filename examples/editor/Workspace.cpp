@@ -5,6 +5,7 @@
 namespace editor {
 namespace {
 constexpr std::size_t recentLimit = 10;
+constexpr const wchar_t* settingsName = L"settings.txt";
 }
 
 bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) noexcept {
@@ -14,7 +15,12 @@ bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) n
     return std::filesystem::equivalent(a, b, error) && !error;
 }
 
-Workspace::Workspace(composia::Application& app, Dialogs services) : dialogs(std::move(services)), app_(app) {}
+Workspace::Workspace(composia::Application& app, Dialogs services, std::filesystem::path folder)
+    : dialogs(std::move(services)), app_(app) {
+    if (folder.empty()) { return; }
+    store_ = std::make_unique<Store>(std::move(folder));
+    if (const auto kept = store_->read(settingsName)) { read_settings(*kept, settings, recent_); }
+}
 
 Workspace::~Workspace() {
     lifetime_.end();
@@ -94,13 +100,26 @@ void Workspace::exit() {
 }
 
 void Workspace::apply() {
+    if (!settings.keepRecent) { recent_.clear(); }
     for (const auto& window : windows_) { if (window->hwnd()) { window->apply_settings(); } }
+    save_settings();
+}
+
+void Workspace::save_settings() {
+    if (store_) { store_->write(settingsName, write_settings(settings, recent_)); }
+}
+
+void Workspace::forget_recent() {
+    recent_.clear();
+    save_settings();
 }
 
 void Workspace::remember(const std::filesystem::path& path) {
+    if (!settings.keepRecent) { return; }
     std::erase_if(recent_, [&](const auto& other) { return same_file(other, path); });
     recent_.insert(recent_.begin(), path);
     if (recent_.size() > recentLimit) { recent_.resize(recentLimit); }
+    save_settings();
 }
 
 // The object goes once the window has finished with the message that closed it.

@@ -75,8 +75,6 @@ void draw_focus(composia::ScopedSurfaceDraw&, composia::layout::Rect, float radi
 // A single-line field with a hint, and its colors and font again after the theme changes.
 [[nodiscard]] std::shared_ptr<composia::TextBox> make_field(const Theme&, std::wstring name, std::wstring hint);
 void style_field(composia::TextBox&, const Theme&);
-// The document's length in UTF-16 code units, without copying it.
-[[nodiscard]] std::size_t length_of(composia::TextBox&);
 
 // A filled area with optional hairlines, for the menu row and the status bar.
 class Panel : public composia::Element {

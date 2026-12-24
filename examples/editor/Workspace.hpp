@@ -1,7 +1,8 @@
 #pragma once
 
 #include "Dialogs.hpp"
-#include "Find.hpp"
+#include "Settings.hpp"
+#include "Store.hpp"
 #include <composia/Application.hpp>
 #include <composia/Lifetime.hpp>
 #include <memory>
@@ -12,19 +13,11 @@ namespace editor {
 class Editor;
 struct Page;
 
-struct Settings {
-    ThemeChoice theme{};
-    std::wstring font{L"Consolas"};
-    int fontSize{11};                 // Points.
-    bool bold{}, italic{};
-    bool wordWrap{true}, statusBar{true};
-    FindOptions find;
-};
-
 // What outlives a single window: the settings, the recent files and the windows themselves.
 class Workspace {
 public:
-    explicit Workspace(composia::Application&, Dialogs = Dialogs::system());
+    // Keeps settings in the folder. Without one, nothing outlives the program.
+    explicit Workspace(composia::Application&, Dialogs = Dialogs::system(), std::filesystem::path folder = {});
     ~Workspace();
     Workspace(const Workspace&) = delete;
     Workspace& operator=(const Workspace&) = delete;
@@ -39,11 +32,11 @@ public:
     void drop(Editor& from, Page&, POINT screen);
     // Asks about unsaved work in every window first. Nothing closes after a Cancel.
     void exit();
-    // Reapplies the settings to every window after a change.
+    // Applies the settings to every window after a change, and keeps them.
     void apply();
 
     void remember(const std::filesystem::path&);
-    void forget_recent() { recent_.clear(); }
+    void forget_recent();
     [[nodiscard]] const std::vector<std::filesystem::path>& recent() const noexcept { return recent_; }
 
     Settings settings;
@@ -58,9 +51,11 @@ public:
 private:
     friend class Editor;
     void window_destroyed(Editor&);
+    void save_settings();
     composia::Application& app_;
     std::vector<std::unique_ptr<Editor>> windows_;
     std::vector<std::filesystem::path> recent_;
+    std::unique_ptr<Store> store_;
     composia::Lifetime lifetime_;
 };
 

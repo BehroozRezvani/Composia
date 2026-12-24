@@ -77,6 +77,39 @@ int documents(const testing::Options&) {
     return 0;
 }
 
+int storage(const testing::Options&) {
+    Settings settings;
+    settings.theme = ThemeChoice::dark;
+    settings.font = L"Cascadia Mono";
+    settings.fontSize = 14;
+    settings.italic = true;
+    settings.wordWrap = settings.keepRecent = false;
+    settings.find = {true, false, false};
+    const std::vector<std::filesystem::path> recent{L"C:\\Notes\\caf\u00E9 list.txt", L"D:\\b.md"};
+    Settings back;
+    std::vector<std::filesystem::path> files;
+    read_settings(write_settings(settings, recent), back, files);
+    require(back == settings && files == recent, "Settings did not survive a round trip");
+    back = {};
+    read_settings("theme 9\nfont-size -5\nfont-size many\nword-wrap\nfuture-setting 3\r\n\nitalic 1\nbold", back, files);
+    require(back.theme == ThemeChoice::dark && back.fontSize == 6 && back.wordWrap && back.italic && !back.bold && files.empty(),
+        "A damaged settings file was not read as far as it goes");
+
+    const Folder folder;
+    {
+        Store store{folder.path / L"kept"};
+        require(!store.read(L"one"), "A missing file had contents");
+        for (int i = 0; i < 500; ++i) { store.write(L"one", std::to_string(i)); }
+        store.write(L"two", "gone soon");
+        store.remove(L"two");
+        store.flush();
+        require(store.read(L"one") == "499" && !store.read(L"two"), "The last write did not win");
+        store.write(L"three", "on the way out");
+    }
+    require(file_bytes(folder.path / L"kept" / L"three") == "on the way out", "Closing the store dropped a write");
+    return 0;
+}
+
 // Dialogs that answer from a script and remember what they were asked.
 struct Script {
     std::vector<Answer> answers;
@@ -119,6 +152,7 @@ void press(Application& app, HWND window, unsigned key, unsigned modifiers = non
     if (modifiers & alt) { keys[VK_MENU] = keys[VK_LMENU] = 0x80; }
     THROW_IF_WIN32_BOOL_FALSE(SetKeyboardState(keys));
     PostMessageW(window, modifiers & alt ? WM_SYSKEYDOWN : WM_KEYDOWN, key, 1);
+    PostMessageW(window, modifiers & alt ? WM_SYSKEYUP : WM_KEYUP, key, 0xC0000001);
     settle(app);
     testing::reset_keyboard();
 }
@@ -396,6 +430,68 @@ int search(const testing::Options& options) {
     return 0;
 }
 
+int settings(const testing::Options& options) {
+    testing::reset_keyboard();
+    Application app{options.warp};
+    const Folder folder;
+    const auto file = folder.path / L"note.txt";
+    write_bytes(file, "A note");
+    {
+        Script script;
+        Workspace workspace{app, script.dialogs(), folder.path / L"state"};
+        auto& window = workspace.add_window();
+        window.show(SW_SHOWNOACTIVATE);
+        window.focus_element(window.document());
+        workspace.open(window, file);
+        settle(app);
+        const auto hwnd = window.hwnd();
+        window.show_settings(true);
+        settle(app);
+        require(window.settings_page() && !window.document().focused(), "The settings page did not open");
+        auto& page = *window.settings_page();
+        press(app, hwnd, VK_F5);
+        press(app, hwnd, 'S', control);
+        require(window.document().text() == L"A note", "A shortcut edited the document behind the page");
+
+        require(page.theme().select(1), "The theme could not be chosen");
+        const auto& items = page.font().popup().items();
+        std::size_t row{};
+        while (row < items.count && items.label(row) != L"Courier New") { ++row; }
+        require(row < items.count, "Courier New is not among the fonts");
+        page.font().set_selected(row);
+        window.focus_element(page.toggle(&Settings::wordWrap));
+        press(app, hwnd, VK_SPACE);
+        window.focus_element(page.toggle(&Settings::keepRecent));
+        press(app, hwnd, VK_SPACE);
+        require(workspace.settings.theme == ThemeChoice::light && !workspace.settings.wordWrap && !workspace.settings.keepRecent &&
+            workspace.recent().empty(), "The page's controls did not reach the settings");
+        page.font_size().set_selected(12);
+        workspace.settings.font = L"Courier New";
+        workspace.settings.fontSize = 24;
+        workspace.apply();
+        require(window.document().options().fontFamily == L"Courier New" && window.document().options().fontSize == 32 &&
+            !window.document().options().wordWrap, "The document did not follow the settings");
+        for (int i = 0; i < 40 && window.elements().focused(); ++i) { press(app, hwnd, VK_TAB); }
+        window.invalidate();
+        UpdateWindow(hwnd);
+        window.rethrow_callback_error();
+        press(app, hwnd, VK_ESCAPE);
+        require(!window.settings_page() && window.document().focused(), "Escape did not return to the document");
+        window.show_settings(true);
+        press(app, hwnd, 'N', control);
+        require(!window.settings_page() && window.pages().size() == 2, "A new tab stayed behind the page");
+        DestroyWindow(hwnd);
+        settle(app);
+    }
+    {
+        Workspace workspace{app, Script{}.dialogs(), folder.path / L"state"};
+        require(workspace.settings.theme == ThemeChoice::light && workspace.settings.font == L"Courier New" && workspace.settings.fontSize == 24 &&
+            !workspace.settings.wordWrap, "The settings did not outlive the program");
+    }
+    app.close();
+    return 0;
+}
+
 int menus(const testing::Options& options) {
     testing::reset_keyboard();
     Application app{options.warp};
@@ -476,5 +572,5 @@ int menus(const testing::Options& options) {
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"documents", documents}, {"tabs", tabs}, {"search", search}, {"menus", menus}});
+    return testing::run(argc, argv, {{"documents", documents}, {"storage", storage}, {"settings", settings}, {"tabs", tabs}, {"search", search}, {"menus", menus}});
 }

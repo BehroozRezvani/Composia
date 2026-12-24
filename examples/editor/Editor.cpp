@@ -1,8 +1,8 @@
 #include "Editor.hpp"
+#include "Text.hpp"
 #include <composia/Accessible.hpp>
 #include <winrt/Windows.Foundation.h>
 #include <shellapi.h>
-#include <tom.h>
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -17,24 +17,6 @@ constexpr float menuHeight = 38, statusHeight = 28, padding = 14;
 constexpr int zoomLowest = 10, zoomHighest = 500, zoomStep = 10;
 constexpr std::size_t closedLimit = 10;
 constexpr std::array menuNames{L"File", L"Edit", L"View"};
-
-// A copy of part of the document, for a tab's title or a search.
-std::wstring text_range(TextBox& box, long from, long to) {
-    if (to <= from) { return {}; }
-    std::wstring text(static_cast<std::size_t>(to - from) + 1, L'\0');
-    TEXTRANGEW range{{from, to}, text.data()};
-    const auto count = box.send(EM_GETTEXTRANGE, 0, reinterpret_cast<LPARAM>(&range));
-    text.resize(static_cast<std::size_t>(std::max<LRESULT>(0, count)));
-    return text;
-}
-
-wil::com_ptr<ITextRange> text_object(TextBox& box, long at) {
-    wil::com_ptr<ITextDocument> document;
-    THROW_IF_FAILED(box.text_services()->QueryInterface(__uuidof(ITextDocument), document.put_void()));
-    wil::com_ptr<ITextRange> range;
-    THROW_IF_FAILED(document->Range(at, at, range.put()));
-    return range;
-}
 
 std::wstring grouped(std::size_t number) {
     auto digits = std::to_wstring(number);
@@ -161,6 +143,15 @@ void Editor::build() {
             [this, i] { if (openMenu_ && *openMenu_ != i) { open_menu(i, false); } });
         menuRow_->add(heads_[i]);
     }
+    auto space = std::make_shared<Element>();
+    space->set_flex_grow(1);
+    menuRow_->add(space);
+    gear_ = std::make_shared<ui::Button>(L"Settings", [this] { show_settings(true); });
+    gear_->set_preferred_size({36, 30});
+    gear_->set_focus_on_press(false);
+    gear_->set_renderer(button_renderer(&theme_, {.icon = glyph::settings, .size = 15}));
+    gear_->set_tooltip(L"Settings");
+    menuRow_->add(gear_);
 
     body_ = std::make_shared<Body>([this](const ContextMenuEvent& e) { context_menu(e); });
     vertical_ = std::make_shared<Scrollbar>(theme_, layout::Axis::vertical);
@@ -231,7 +222,8 @@ void Editor::apply_settings() {
         head->set_preferred_size({text_width(application().graphics().text_factory().get(), head->name(), 14 * theme_.scale) + 22, 30});
     }
     if (statusBar_->parent() && !workspace_.settings.statusBar) { root_->remove(*statusBar_); }
-    if (!statusBar_->parent() && workspace_.settings.statusBar) { root_->add(statusBar_); }
+    if (!statusBar_->parent() && workspace_.settings.statusBar && !settings_page()) { root_->add(statusBar_); }
+    if (page_) { page_->refresh(); }
     arrange();
     refresh();
     root_->invalidate();
@@ -269,6 +261,7 @@ void Editor::arrange() {
     place(*menuRow_, {0, TitleBar::height, width, row});
     place(*body_, {0, top, width, body});
     place(*statusBar_, {0, height - foot, width, foot});
+    if (page_) { place(*page_, {0, TitleBar::height, width, std::max(0.f, height - TitleBar::height)}); }
     if (active_) { place(*active_->field, {0, 0, width, body}); }
     const float bar = Scrollbar::breadth;
     place(*vertical_, {width - bar, 0, bar, std::max(0.f, body - bar)});
@@ -277,6 +270,30 @@ void Editor::arrange() {
     place(*find_, {(width - card) / 2, 8, card, find_->height()});
     const float narrow = std::min(width - 24, 420 * std::max(1.f, theme_.scale * .85f));
     place(*goTo_, {(width - narrow) / 2, 8, narrow, 50});
+}
+
+void Editor::show_settings(bool show) {
+    if (show == (settings_page() != nullptr)) { return; }
+    if (show) {
+        hide_bars();
+        if (!page_) {
+            page_ = std::make_shared<SettingsPage>(theme_, application().graphics().text_factory().get(), workspace_.settings,
+                SettingsPage::Actions{.changed = [this] { workspace_.apply(); }, .back = [this] { show_settings(false); }});
+        }
+        page_->refresh();
+        root_->add(page_);
+        for (const auto& part : {std::shared_ptr<Element>{menuRow_}, std::shared_ptr<Element>{body_}}) { root_->remove(*part); }
+        if (statusBar_->parent()) { root_->remove(*statusBar_); }
+        arrange();
+        focus_element(*page_->children().front()->children().front());
+        return;
+    }
+    root_->add(menuRow_);
+    root_->add(body_);
+    if (workspace_.settings.statusBar) { root_->add(statusBar_); }
+    if (active_) { focus_element(document()); }
+    root_->remove(*page_);
+    arrange();
 }
 
 // ---- Pages
@@ -365,6 +382,7 @@ void Editor::activate(Page& page) {
         update_title();
         refresh();
     }
+    show_settings(false);
     // A tab chosen with the arrows keeps the keyboard in the strip.
     if (typing) {
         elements().focus(page.field.get());
@@ -770,6 +788,13 @@ void Editor::update_title() {
 
 bool Editor::on_shortcut(const KeyEvent& e) {
     if (!e.down || !active_ || focused_field().composing()) { return false; }
+    if (settings_page()) {
+        if (e.key == VK_ESCAPE) { show_settings(false); return true; }
+        // The document's commands wait behind the page. Tabs and windows still answer.
+        const auto command = shortcut(e);
+        if (command && *command != Command::newTab && *command != Command::newWindow && *command != Command::open && *command != Command::closeTab &&
+            *command != Command::closeWindow && *command != Command::nextTab && *command != Command::previousTab) { return true; }
+    }
     if (!e.control && !e.alt) {
         auto& field = focused_field();
         const bool bar = find_->parent() || goTo_->parent();
@@ -803,7 +828,7 @@ std::optional<LRESULT> Editor::on_message(UINT message, WPARAM w, LPARAM l) {
     }
     case WM_SYSCOMMAND:
         // Alt alone, F10 and Alt with a letter reach the menu row. Alt+Space stays the window's menu.
-        if ((w & 0xFFF0) != SC_KEYMENU || l == VK_SPACE || !active_) { break; }
+        if ((w & 0xFFF0) != SC_KEYMENU || l == VK_SPACE || !active_ || settings_page()) { break; }
         if (!l) { select_menu_head(0); return 0; }
         for (std::size_t i = 0; i < heads_.size(); ++i) {
             if (std::towupper(static_cast<wint_t>(l)) == static_cast<wint_t>(menuNames[i][0])) { open_menu(i, true); return 0; }

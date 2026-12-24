@@ -1,4 +1,5 @@
 #include "Theme.hpp"
+#include "Text.hpp"
 #include <composia/ElementAccessibility.hpp>
 #include <algorithm>
 #include <cmath>
@@ -111,11 +112,6 @@ ui::Control::Renderer button_renderer(const Theme* theme, ButtonLook look) {
             {.size = look.icon ? look.size : look.size * theme->scale, .icon = look.icon != 0, .align = Label::Align::center});
         if (s.focusVisible) { draw_focus(draw, {0, 0, b.width, b.height}, look.radius, *theme); }
     };
-}
-
-std::size_t length_of(TextBox& box) {
-    GETTEXTLENGTHEX query{GTL_DEFAULT, 1200};
-    return static_cast<std::size_t>(std::max<LRESULT>(0, box.send(EM_GETTEXTLENGTHEX, reinterpret_cast<WPARAM>(&query))));
 }
 
 std::shared_ptr<TextBox> make_field(const Theme& theme, std::wstring name, std::wstring hint) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Text.hpp"
 #include "Theme.hpp"
 #include <functional>
 
@@ -7,6 +8,7 @@ namespace editor {
 
 struct FindOptions {
     bool matchCase{}, wholeWord{}, wrapAround{true};
+    bool operator==(const FindOptions&) const = default;
 };
 
 // The next match of a query in a document from its selection. Offsets are Rich Edit's own.

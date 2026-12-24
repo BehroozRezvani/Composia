@@ -2,6 +2,7 @@
 
 #include "Commands.hpp"
 #include "Menu.hpp"
+#include "SettingsPage.hpp"
 #include "TitleBar.hpp"
 #include "Workspace.hpp"
 #include <composia/ElementWindow.hpp>
@@ -67,6 +68,9 @@ public:
     std::size_t replace_all();
     bool go_to(long line);
 
+    void show_settings(bool);
+    [[nodiscard]] SettingsPage* settings_page() const noexcept { return page_ && page_->parent() ? page_.get() : nullptr; }
+
     [[nodiscard]] int zoom() const noexcept { return zoom_; }
     void set_zoom(int percent);
     [[nodiscard]] Position position() const;
@@ -107,6 +111,8 @@ private:
     std::shared_ptr<TitleBar> titleBar_;
     std::shared_ptr<Panel> menuRow_, statusBar_;
     std::array<std::shared_ptr<MenuHead>, 3> heads_;
+    std::shared_ptr<ui::Button> gear_;
+    std::shared_ptr<SettingsPage> page_;   // Made when first shown.
     std::shared_ptr<Body> body_;
     std::shared_ptr<Scrollbar> vertical_, horizontal_;
     std::shared_ptr<FindBar> find_;
