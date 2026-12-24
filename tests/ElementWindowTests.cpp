@@ -765,8 +765,72 @@ int focus_keeping(const testing::Options& options) {
     return 0;
 }
 
+// SetMenu and GetMenuItemCount also succeed when a composition-only HWND has nowhere to paint
+// its native menu. Check the actual label pixels in the frame.
+bool menu_labels_visible(HWND hwnd) {
+    RECT frame{};
+    THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(hwnd, &frame));
+    const wil::unique_hdc_window screen{GetDC(nullptr)};
+    const wil::unique_hdc memory{CreateCompatibleDC(screen.get())};
+    const wil::unique_hbitmap bitmap{CreateCompatibleBitmap(screen.get(), frame.right - frame.left, frame.bottom - frame.top)};
+    require(memory && bitmap, "Could not allocate the frame capture");
+    const auto selected = wil::SelectObject(memory.get(), bitmap.get());
+    THROW_IF_WIN32_BOOL_FALSE(PrintWindow(hwnd, memory.get(), PW_RENDERFULLCONTENT));
+    const auto menu = GetMenu(hwnd);
+    for (UINT item = 0; item < static_cast<UINT>(GetMenuItemCount(menu)); ++item) {
+        RECT bounds{};
+        THROW_IF_WIN32_BOOL_FALSE(GetMenuItemRect(hwnd, menu, item, &bounds));
+        OffsetRect(&bounds, -frame.left, -frame.top);
+        InflateRect(&bounds, -2, -2);
+        const auto background = GetPixel(memory.get(), bounds.left, bounds.top);
+        require(background != CLR_INVALID, "A menu item is outside the frame");
+        unsigned ink{};
+        for (LONG y = bounds.top; y < bounds.bottom; ++y) {
+            for (LONG x = bounds.left; x < bounds.right; ++x) {
+                const auto pixel = GetPixel(memory.get(), x, y);
+                if (pixel != CLR_INVALID && pixel != background) { ++ink; }
+            }
+        }
+        if (ink < 8) { return false; }
+    }
+    return true;
+}
+
+int native_menu(const testing::Options& options) {
+    Application app{options.warp};
+    {
+        ElementWindow window{app, L"Native menu", 420, 240, Window::Content::native, std::make_shared<Element>()};
+        wil::unique_hmenu menu{CreateMenu()};
+        for (const auto* name : {L"&File", L"&Edit", L"&View"}) {
+            wil::unique_hmenu popup{CreatePopupMenu()};
+            THROW_IF_WIN32_BOOL_FALSE(AppendMenuW(popup.get(), MF_STRING, 1, L"Command"));
+            THROW_IF_WIN32_BOOL_FALSE(AppendMenuW(menu.get(), MF_POPUP, reinterpret_cast<UINT_PTR>(popup.get()), name));
+            popup.release();
+        }
+        THROW_IF_WIN32_BOOL_FALSE(SetMenu(window.hwnd(), menu.get()));
+        menu.release();
+        window.elements().set_background(0x202124);
+        window.show(SW_SHOWNOACTIVATE);
+        UpdateWindow(window.hwnd());
+        // The non-client frame is composed after ShowWindow. Pump queued paints while waiting.
+        const auto deadline = GetTickCount64() + 3000;
+        bool visible{};
+        do {
+            MSG message{};
+            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) { DispatchMessageW(&message); }
+            app.commit();
+            visible = menu_labels_visible(window.hwnd());
+            if (!visible) { MsgWaitForMultipleObjectsEx(0, nullptr, 16, QS_ALLINPUT, MWMO_INPUTAVAILABLE); }
+        } while (!visible && GetTickCount64() < deadline);
+        window.rethrow_callback_error();
+        require(visible, "The native menu labels did not paint");
+    }
+    app.close();
+    return 0;
+}
+
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"pixels", pixels}, {"lifetime", lifetime}, {"navigation", navigation}, {"hosted", hosted}, {"focus-keeping", focus_keeping},
         {"tooltips", tooltips}, {"visuals", visuals}, {"snapshot", snapshot}, {"hosted-teardown", hosted_teardown},
-        {"focus-cues", focus_cues}, {"layout-draws", layout_draws}});
+        {"focus-cues", focus_cues}, {"layout-draws", layout_draws}, {"native-menu", native_menu}});
 }
