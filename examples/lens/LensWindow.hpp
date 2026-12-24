@@ -24,6 +24,10 @@ public:
     ~LensWindow() override;
 
     bool start_capture(const composia::capture::GraphicsCaptureItem&);
+    // Magnifies whatever is under the pointer, on any monitor, while other programs keep the
+    // keyboard. Ctrl+Alt+Space freezes and resumes from anywhere.
+    void follow_pointer(bool);
+    [[nodiscard]] bool following() const noexcept { return following_; }
     [[nodiscard]] const LensModel& model() const noexcept { return model_; }
 
 private:
@@ -43,6 +47,9 @@ private:
     void choose_source();
     void picked();
     void cancel_picker() noexcept;
+    void capture_monitor(HMONITOR);
+    void track_pointer();
+    [[nodiscard]] bool same_picture();
     void stop(std::wstring notice);
     void failed(HRESULT);
     void close_capture() noexcept;
@@ -88,9 +95,12 @@ private:
     composia::capture::Direct3D11CaptureFramePool::FrameArrived_revoker frames_;
     composia::capture::GraphicsCaptureItem::Closed_revoker closed_;
     std::shared_ptr<std::atomic_bool> queued_;   // One wake-up at a time from the capture thread.
+    HMONITOR monitor_{};
+    LensRenderer::Pixels seen_;                  // What following last drew, and from where.
+    FloatPoint seenAt_{};
 
     std::shared_ptr<ui::Command> choose_, stop_;
-    std::shared_ptr<ui::Toggle> freeze_, compare_, grid_, measure_;
+    std::shared_ptr<ui::Toggle> follow_, freeze_, compare_, grid_, measure_;
     std::shared_ptr<ui::Button> storeA_, storeB_, zoomOut_, zoomIn_, slotA_, slotB_, swap_, save_, clear_;
     std::vector<std::shared_ptr<ui::Button>> copies_;
     std::shared_ptr<ui::Slider> zoom_;
@@ -104,6 +114,6 @@ private:
     composia::Timer sourceGone_, feedbackEnd_;
     std::vector<composia::Connection> connections_;
     composia::Lifetime lifetime_;
-    bool supported_{}, refreshing_{}, presentPending_{}, awaitingFrame_{}, needsDevice_{}, inFrame_{}, closeAfterPick_{}, released_{};
+    bool supported_{}, following_{}, refreshing_{}, presentPending_{}, awaitingFrame_{}, needsDevice_{}, inFrame_{}, closeAfterPick_{}, released_{};
 };
 }

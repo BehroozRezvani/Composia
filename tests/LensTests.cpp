@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 namespace {
@@ -220,6 +221,15 @@ void test_gpu_renderer_and_single_pixel_readback(bool warp) {
     require(p33 && *p33 == RgbColor{245, 230, 20, 255}, "Sample (3,3) yellow failed");
     require(!renderer.sample_pixel(device.get(), context.get(), 1, frameA, {-1, 0}).has_value(), "Out-of-bounds negative pixel must return nullopt");
     require(!renderer.sample_pixel(device.get(), context.get(), 1, frameA, {4, 0}).has_value(), "Out-of-bounds high pixel must return nullopt");
+
+    // Part of a frame reads back clipped and without row padding.
+    const auto corner = LensRenderer::read_frame(device.get(), context.get(), frameA, {1, 1, 9, 3});
+    const std::array<std::uint32_t, 6> expected{red, green, green, blue, yellow, yellow};
+    require(corner.stride == 12 && corner.bytes.size() == sizeof(expected) && std::memcmp(corner.bytes.data(), expected.data(), sizeof(expected)) == 0,
+            "Part of a frame read back wrongly");
+    require(LensRenderer::read_frame(device.get(), context.get(), frameA, {4, 0, 9, 9}).bytes.empty() &&
+            LensRenderer::read_frame(device.get(), context.get(), frameA) == LensRenderer::read_frame(device.get(), context.get(), frameA),
+            "Reading outside a frame gave pixels, or one frame gave two pictures");
 
     // Verify GPU clone produces an independent frozen copy.
     GpuFrame cloned;

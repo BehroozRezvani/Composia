@@ -35,7 +35,7 @@ private:
 // What the window shows before there is a picture.
 class Launch final : public composia::Element {
 public:
-    Launch(const LensTheme&, bool supported, std::shared_ptr<ui::Button> choose);
+    Launch(const LensTheme&, bool supported, std::shared_ptr<ui::Button> choose, std::shared_ptr<ui::Button> follow);
 private:
     void paint(composia::ScopedSurfaceDraw&) override;
     const LensTheme& theme_;

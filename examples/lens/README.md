@@ -1,12 +1,15 @@
 # Composia Lens
 
-Magnify, measure and pick colors from a window or monitor. From the repository root,
+Magnify, measure and pick colors from a window or the screen. From the repository root,
 run `.\out\build\release\examples\lens\composia-lens.exe`. Lens captures nothing until you
 choose.
 
 ![Lens ready to select a capture source](lens.png)
 
 - **Choose** opens the Windows capture picker for one window or monitor (Ctrl+O).
+- **Follow** magnifies whatever is under the pointer, on any monitor, while you work in
+  other programs (P). Ctrl+Alt+Space freezes and resumes from anywhere. Move the pointer
+  over Lens to hold the picture and use the controls.
 - Drag to pan, click a pixel to inspect it and turn the wheel to zoom. The arrows move one
   pixel, or ten with Shift. G toggles the grid.
 - Shift-drag, or **Measure** (M), draws a rectangle and reports its size in pixels.
@@ -27,8 +30,9 @@ choose.
 | [LensModel.cpp](LensModel.cpp) | Zoom, slots, measuring and history without any graphics |
 
 Frames and both slots stay on the GPU. A capture event wakes the window for each new frame,
-and a still or frozen picture leaves it asleep. Sampling reads back one
-pixel.
+and a still or frozen picture leaves it asleep. Following the pointer needs no timer either:
+moving it changes the screen. Lens then draws only when the pixels in view differ, or its
+own drawing would keep the capture going. Sampling reads back one pixel.
 
 The values are the captured RGB channels, without alpha. Replacing the graphics device
 discards the stored frames and resumes live capture if the source is still there. Pass

@@ -38,10 +38,11 @@ void Heading::paint(ScopedSurfaceDraw& draw) {
     label_.draw(draw, text_, {0, 0, bounds().width, bounds().height}, muted_ ? theme_.muted : theme_.text, style);
 }
 
-Launch::Launch(const LensTheme& theme, bool supported, std::shared_ptr<ui::Button> choose)
+Launch::Launch(const LensTheme& theme, bool supported, std::shared_ptr<ui::Button> choose, std::shared_ptr<ui::Button> follow)
     : Element({.kind = ElementLayout::Kind::stack, .gap = 8, .padding = {24, 96, 24, 0}, .crossAlign = layout::Align::center, .mainAlign = layout::Align::center}),
       theme_(theme), supported_(supported) {
     add(std::move(choose));
+    add(std::move(follow));
 }
 
 void Launch::paint(ScopedSurfaceDraw& draw) {
@@ -65,7 +66,7 @@ void Launch::paint(ScopedSurfaceDraw& draw) {
     }
     dc->FillRectangle({x - 3, y - 3, x + 3, y + 3}, accent);
     title_.draw(draw, L"Composia Lens", {left + 24, top + 70, left + width - 24, top + 100}, theme_.text, {.size = 20 * theme_.textScale, .weight = semibold, .align = center});
-    detail_.draw(draw, supported_ ? L"Magnify, measure and pick colors from a window or monitor.\nNothing is captured until you choose." :
+    detail_.draw(draw, supported_ ? L"Magnify, measure and pick colors from a window or the screen.\nNothing is captured until you choose." :
         L"This Windows session does not support screen capture.",
         {left + 28, top + 106, left + width - 28, top + 150}, theme_.muted, {.size = 12.5f * theme_.textScale, .align = center, .wrap = true});
     hints_.draw(draw, L"Drag to pan  \u00B7  Shift-drag to measure  \u00B7  Wheel to zoom\nSpace freezes  \u00B7  A and B store frames  \u00B7  C copies the color",

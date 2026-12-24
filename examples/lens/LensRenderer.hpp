@@ -7,6 +7,7 @@
 #include <d3d11.h>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace lens {
 
@@ -58,6 +59,16 @@ public:
     [[nodiscard]] std::optional<RgbColor> sample_pixel(ID3D11Device* device, ID3D11DeviceContext* context,
                                                        std::uint64_t generation, const GpuFrame& frame,
                                                        IntPoint pixel);
+
+    // BGRA rows without padding, for saving a frame or noticing that a part of it changed.
+    struct Pixels {
+        std::vector<std::uint8_t> bytes;
+        std::uint32_t stride{};
+        bool operator==(const Pixels&) const = default;
+    };
+    // Reads back the part of a frame inside the rectangle, or all of it.
+    [[nodiscard]] static Pixels read_frame(ID3D11Device* device, ID3D11DeviceContext* context, const GpuFrame& frame,
+                                           RECT part = {0, 0, LONG_MAX, LONG_MAX});
 
     // Draws the magnified viewport, optional pixel grid, hover outline, inspected reticle, and A/B split bar.
     void draw(ID3D11Device* device, ID3D11DeviceContext* context, std::uint64_t generation,

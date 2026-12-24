@@ -16,6 +16,7 @@ using Kind = ElementLayout::Kind;
 namespace lens {
 namespace {
 constexpr UINT frameReady = WM_APP + 210, sourceClosed = WM_APP + 211, pickerDone = WM_APP + 212;
+constexpr int freezeHotkey = 1;
 
 std::wstring zoom_text(float zoom) { return zoom < 2 && std::abs(zoom - std::round(zoom)) > .05f ? std::format(L"{:.1f}×", zoom) : std::format(L"{:.0f}×", zoom); }
 
@@ -56,6 +57,7 @@ void LensWindow::release() noexcept {
     if (std::exchange(released_, true)) { return; }
     lifetime_.end();
     feedbackEnd_.stop();
+    if (hwnd() && following_) { UnregisterHotKey(hwnd(), freezeHotkey); }
     cancel_picker();
     close_capture();
     for (auto* frame : {&live_, &frozenA_, &frozenB_}) { frame->reset(); }
@@ -80,13 +82,14 @@ void LensWindow::build() {
         .freeze = [this] { freeze(); },
         .save = [this] { save_color(); },
         .copy = [this](ColorFormat format) { copy(format); }});
-    const auto start = [this](std::wstring name, std::shared_ptr<ui::Command> command) {
+    const auto start = [this](std::wstring name, std::shared_ptr<ui::Command> command, bool first) {
         auto button = std::make_shared<ui::Button>(std::move(name), std::move(command));
         button->set_preferred_size({236, 36});
-        button->set_renderer(button_renderer(&theme_, true));
+        button->set_renderer(button_renderer(&theme_, first));
         return button;
     };
-    launch_ = std::make_shared<Launch>(theme_, supported_, start(L"Choose a window or monitor\u2026", choose_));
+    launch_ = std::make_shared<Launch>(theme_, supported_, start(L"Choose a window or monitor\u2026", choose_, true),
+        start(L"Follow the pointer", std::make_shared<ui::Command>([this] { follow_pointer(true); }), false));
     viewport_->add(launch_);
     column->add(viewport_);
     status_ = std::make_shared<StatusBar>(theme_, model_);
@@ -120,9 +123,10 @@ std::shared_ptr<Element> LensWindow::build_toolbar() {
         return control;
     };
     dress(std::make_shared<ui::Button>(L"Choose\u2026", choose_), 84, L"Pick a window or monitor (Ctrl+O)", true);
+    follow_ = toggle(L"Follow", 66, L"Magnify what is under the pointer (P)", [this](bool on) { follow_pointer(on); });
     dress(std::make_shared<ui::Button>(L"Stop", stop_), 54, L"Stop capturing");
     bar->add(spacer(4));
-    freeze_ = toggle(L"Freeze", 68, L"Freeze or resume (F, or Space on the picture)", [this](bool) { freeze(); });
+    freeze_ = toggle(L"Freeze", 68, L"Freeze or resume (Space or F, or Ctrl+Alt+Space while following)", [this](bool) { freeze(); });
     storeA_ = button(L"Store A", [this] { store(true); }, 68, L"Keep this frame in slot A (A)");
     storeB_ = button(L"Store B", [this] { store(false); }, 68, L"Keep this frame in slot B (B)");
     compare_ = toggle(L"Compare", 76, L"Compare the slots side by side (V)", [this](bool) { compare(); });
@@ -227,6 +231,8 @@ void LensWindow::refresh() {
     const bool ready = !picking_ && !closeAfterPick_, frame = model_.mode() != ViewMode::empty;
     choose_->enabled.set(supported_ && ready);
     stop_->enabled.set(capture_.active() && ready);
+    follow_->set_enabled(supported_ && ready);
+    follow_->set_checked(following_);
     freeze_->set_enabled(ready && (model_.mode() == ViewMode::live || (model_.frozen() && model_.has_live_frame())));
     freeze_->set_checked(model_.frozen());
     storeA_->set_enabled(ready && frame);
@@ -310,6 +316,7 @@ void LensWindow::watch_frames() {
 
 void LensWindow::choose_source() {
     if (!supported_ || picking_ || closeAfterPick_ || !hwnd()) { return; }
+    follow_pointer(false);
     attempt([&] {
         picker_ = capture::GraphicsCapturePicker{};
         THROW_IF_FAILED(picker_.as<IInitializeWithWindow>()->Initialize(hwnd()));
@@ -354,12 +361,75 @@ bool LensWindow::start_capture(const capture::GraphicsCaptureItem& item) {
         awaitingFrame_ = started = true;
         status_->set_notice(L"Starting capture\u2026");
         refresh();
-        focus_element(*viewport_);
+        if (!following_) { focus_element(*viewport_); }
     }, [&](HRESULT error) { failed(error); });
     return started;
 }
 
+void LensWindow::follow_pointer(bool on) {
+    if (on == following_ || (on && (!supported_ || picking_))) { return; }
+    following_ = on;
+    monitor_ = nullptr;
+    if (on) {
+        // The pointer is usually over another program, which has the keyboard.
+        RegisterHotKey(hwnd(), freezeHotkey, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE);
+        POINT pointer{};
+        GetCursorPos(&pointer);
+        capture_monitor(MonitorFromPoint(pointer, MONITOR_DEFAULTTONEAREST));
+    } else { UnregisterHotKey(hwnd(), freezeHotkey); }
+    seen_ = {};
+    SetWindowPos(hwnd(), following_ ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    refresh();
+}
+
+void LensWindow::capture_monitor(HMONITOR monitor) {
+    monitor_ = monitor;
+    attempt([&] {
+        const auto interop = winrt::get_activation_factory<capture::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+        capture::GraphicsCaptureItem item{nullptr};
+        THROW_IF_FAILED(interop->CreateForMonitor(monitor, winrt::guid_of<capture::GraphicsCaptureItem>(), winrt::put_abi(item)));
+        if (!start_capture(item)) { following_ = false; }
+    }, [&](HRESULT error) { failed(error); });
+}
+
+// Moving the pointer changes the screen, so each capture frame is the moment to look. Nothing polls.
+void LensWindow::track_pointer() {
+    POINT pointer{};
+    if (!following_ || model_.mode() != ViewMode::live || !GetCursorPos(&pointer)) { return; }
+    // Over this window, hold the last place so its controls can be used.
+    if (GetAncestor(WindowFromPoint(pointer), GA_ROOT) == hwnd()) { return; }
+    const auto monitor = MonitorFromPoint(pointer, MONITOR_DEFAULTTONEAREST);
+    if (monitor != monitor_) { capture_monitor(monitor); return; }
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(monitor, &info)) { return; }
+    model_.clear_measurement();
+    model_.center_on_pixel({pointer.x - info.rcMonitor.left, pointer.y - info.rcMonitor.top});
+}
+
+// Drawing changes the monitor too, and brings another frame. Drawing only what differs ends
+// that exchange, so a still screen leaves Lens asleep.
+bool LensWindow::same_picture() {
+    if (!following_ || model_.mode() != ViewMode::live) { return false; }
+    const auto dips = viewport_->picture_size();
+    const FloatSize size{dips.width, dips.height};
+    const auto from = model_.dip_to_source({0, 0}, size), to = model_.dip_to_source({size.width, size.height}, size);
+    LensRenderer::Pixels now;
+    application().render([&] {
+        auto& graphics = application().graphics();
+        if (live_.valid()) {
+            now = LensRenderer::read_frame(graphics.d3d_device().get(), graphics.d3d_context().get(), live_, {static_cast<LONG>(std::floor(from.x)),
+                static_cast<LONG>(std::floor(from.y)), static_cast<LONG>(std::ceil(to.x)), static_cast<LONG>(std::ceil(to.y))});
+        }
+    });
+    const bool same = now == seen_ && from.x == seenAt_.x && from.y == seenAt_.y;
+    seen_ = std::move(now);
+    seenAt_ = from;
+    return same;
+}
+
 void LensWindow::stop(std::wstring notice) {
+    if (following_) { follow_pointer(false); }
     close_capture();
     needsDevice_ = awaitingFrame_ = false;
     live_.reset();
@@ -405,11 +475,16 @@ void LensWindow::next_frame() {
         model_.set_mode(ViewMode::live);
         status_->set_notice({});
     }
+    track_pointer();
+    if (awaitingFrame_ || (!first && !resized && same_picture())) { return; }   // It moved to another monitor, or has nothing new.
     sample();
     if (first || resized) {
         refresh();
         fit_swap_chain();
-    } else if (before != model_.primary_color()) { refresh_color(); }
+    } else {
+        if (before != model_.primary_color()) { refresh_color(); }
+        if (following_) { status_->invalidate(); }
+    }
     present();
 }
 
@@ -589,6 +664,7 @@ bool LensWindow::on_shortcut(const KeyEvent& e) {
     if (e.alt) { return false; }
     switch (e.key) {
     case 'C': copy(e.shift ? ColorFormat::rgb : ColorFormat::hex); return true;
+    case 'P': follow_pointer(!following_); return true;
     case 'F': freeze(); return true;
     case 'G': model_.toggle_grid(); refresh(); present(); return true;
     case 'M': measure_->set_checked(!measure_->checked()); return true;
@@ -650,6 +726,7 @@ std::optional<LRESULT> LensWindow::on_message(UINT message, WPARAM w, LPARAM l) 
         if (queued_) { *queued_ = false; }
         next_frame();
         return 0;
+    case WM_HOTKEY: if (w == freezeHotkey) { freeze(); } return 0;
     case WM_GETMINMAXINFO: {
         const int dots = static_cast<int>(hwnd() ? dpi() : GetDpiForSystem());
         reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = {MulDiv(1080, dots, 96), MulDiv(560, dots, 96)};

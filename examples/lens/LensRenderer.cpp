@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 
 namespace lens {
 namespace {
@@ -300,6 +301,31 @@ std::optional<RgbColor> LensRenderer::sample_pixel(ID3D11Device* device, ID3D11D
     const auto unmap = wil::scope_exit([&] { context->Unmap(stagingPixel_.get(), 0); });
     const auto* bytes = static_cast<const std::uint8_t*>(mapped.pData);
     return RgbColor::from_bgra(bytes[0], bytes[1], bytes[2], bytes[3]);
+}
+
+LensRenderer::Pixels LensRenderer::read_frame(ID3D11Device* device, ID3D11DeviceContext* context, const GpuFrame& frame, RECT part) {
+    THROW_HR_IF(E_INVALIDARG, !device || !context || !frame.valid());
+    const RECT all{0, 0, frame.size.width, frame.size.height};
+    if (!IntersectRect(&part, &part, &all)) { return {}; }
+    D3D11_TEXTURE2D_DESC desc{};
+    frame.texture->GetDesc(&desc);
+    desc.Width = static_cast<UINT>(part.right - part.left);
+    desc.Height = static_cast<UINT>(part.bottom - part.top);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = desc.MiscFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    wil::com_ptr<ID3D11Texture2D> staging;
+    THROW_IF_FAILED(device->CreateTexture2D(&desc, nullptr, staging.put()));
+    const D3D11_BOX box{static_cast<UINT>(part.left), static_cast<UINT>(part.top), 0, static_cast<UINT>(part.right), static_cast<UINT>(part.bottom), 1};
+    context->CopySubresourceRegion(staging.get(), 0, 0, 0, 0, frame.texture.get(), 0, &box);
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    THROW_IF_FAILED(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped));
+    const auto unmap = wil::scope_exit([&] { context->Unmap(staging.get(), 0); });
+    Pixels pixels{std::vector<std::uint8_t>(std::size_t{4} * desc.Width * desc.Height), 4 * desc.Width};
+    for (std::size_t row = 0; row < desc.Height; ++row) {
+        std::memcpy(pixels.bytes.data() + row * pixels.stride, static_cast<const std::uint8_t*>(mapped.pData) + row * mapped.RowPitch, pixels.stride);
+    }
+    return pixels;
 }
 
 void LensRenderer::draw(ID3D11Device* device, ID3D11DeviceContext* context, std::uint64_t generation,
