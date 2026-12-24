@@ -459,6 +459,32 @@ int view(const testing::Options& options) {
     testing::reset_keyboard();
     Application app{options.warp};
     {
+        // A search field keeps the keyboard while it moves the selection of the document.
+        auto root = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::flex});
+        auto query = std::make_shared<TextBox>(TextBox::Options{.name = L"Find"});
+        std::wstring text;
+        for (int i = 0; i < 100; ++i) { text += L"line\r"; }
+        auto document = std::make_shared<TextBox>(TextBox::Options{.name = L"Document", .multiline = true}, text);
+        document->set_flex_grow(1);
+        root->add(query);
+        root->add(document);
+        ElementWindow window{app, L"Search", 240, 200, root};
+        window.show(SW_SHOWNOACTIVATE);
+        flush(window);
+        require(window.focus_element(*query), "The search field did not take focus");
+        const auto visible = [&] {
+            POINTL at{};
+            document->send(EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&at), document->selection().start);
+            return at.y >= 0 && static_cast<float>(at.y) < document->bounds().height;
+        };
+        for (const long match : {400L, 5L, 250L}) {
+            document->select(match, match + 4);
+            require(visible() && query->focused(), "A selection made from another field stayed out of view");
+        }
+        flush(window);
+        require(document->selection_rectangles().size() == 1 && !document->caret_visible(), "The selection lost its place or showed a caret");
+    }
+    {
         std::wstring text;
         for (int i = 0; i < 40; ++i) { text += L"A line that is much too long for the narrow window it has to fit in.\r"; }
         auto edit = std::make_shared<TextBox>(TextBox::Options{.name = L"View", .multiline = true}, text);

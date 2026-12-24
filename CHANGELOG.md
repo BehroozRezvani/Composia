@@ -44,6 +44,8 @@ an intermediate checkout should assign the wheel fields by name.
   scrolling long lines sideways. `text_services()` reports the ranges for a scrollbar.
 - `TextBox::Options` takes a font weight and italics.
 - `TextBox::on_selection_changed` reports the caret or the selection moving, however it moved.
+- `TextBox::select` scrolls to the selection while another field has the keyboard, as when a
+  search box steps through a document.
 
 - `List::refresh_heights` updates a range without rebuilding the view. Lists share
   selection state across keyboard, pointer and UI Automation requests.

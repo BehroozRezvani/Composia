@@ -73,7 +73,12 @@ TextBox::Selection TextBox::selection() const {
 void TextBox::select(long first, long last) {
     CHARRANGE r{first, last};
     host_->send(EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&r));
+    // Rich Edit does not scroll to a selection it hides, as it does without the keyboard. A
+    // search field keeps the keyboard while it steps through the matches here.
+    const bool hidden = host_->inPlace && !host_->active;
+    if (hidden) { THROW_IF_FAILED(host_->engine->OnTxPropertyBitsChange(TXTBIT_HIDESELECTION, 0)); }
     host_->send(EM_SCROLLCARET);
+    if (hidden) { THROW_IF_FAILED(host_->engine->OnTxPropertyBitsChange(TXTBIT_HIDESELECTION, TXTBIT_HIDESELECTION)); }
     invalidate();
 }
 void TextBox::replace_selection(std::wstring_view text) {
