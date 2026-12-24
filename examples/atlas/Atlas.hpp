@@ -9,6 +9,7 @@
 #include <composia/Controls.hpp>
 #include <composia/ElementWindow.hpp>
 #include <composia/Lifetime.hpp>
+#include <composia/Text.hpp>
 #include <composia/TextBox.hpp>
 #include <composia/Timer.hpp>
 #include <composia/VirtualSurface.hpp>
@@ -136,6 +137,7 @@ private:
     static constexpr float railWidth = 68, sheetLeft = 80;
     float sheet_width() const;
     void arrange_results();
+    std::shared_ptr<composia::Text> label(composia::Element& parent, float size, DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_LEADING);
     void on_resize() override;
     void bookmark();
     void list_stops(std::optional<std::size_t> select);
@@ -180,6 +182,9 @@ private:
     std::shared_ptr<composia::controls::Button> cities_, countries_, add_, credit_, undo_, clear_;
     std::shared_ptr<composia::controls::Button> layers_, fetch_, names_, drop_, accept_, decline_;
     std::shared_ptr<composia::TextBox> search_;
+    std::shared_ptr<composia::Text> title_, hint_, notice_, way_;   // Notices are for the offline panel, the way for the trip.
+    std::shared_ptr<composia::Text> offerTitle_, offerText_;
+    std::vector<std::shared_ptr<composia::Text>> labels_;           // All of them, for a change of colors.
     std::shared_ptr<composia::controls::List> results_;
     std::shared_ptr<composia::controls::RadioGroup> travel_;
     std::shared_ptr<composia::controls::Button> save_, to_, web_, guide_, up_, down_, remove_, export_, import_, shut_;
@@ -194,18 +199,15 @@ private:
     std::shared_ptr<Drawn> drawn_;
     std::vector<Offline::Area> areas_;
     Offline::Progress progress_{Offline::State::stopped, 0, 0, 0};
-    std::wstring notice_;                // Under the title of the offline panel.
     Gazetteer gazetteer_;
     std::vector<std::string> kept_;        // Countries whose streets are here, listed after the areas.
     std::string inView_, coming_;          // The country at the center of the map, and the one that downloads.
-    std::wstring offerText_;
     Navigator navigator_;
     struct Row { std::size_t stop{}; std::optional<std::size_t> turn; };   // The turns after a stop lead to the next.
     std::vector<Row> rows_;                // Of the trip.
     std::vector<Navigator::Here> regions_; // Whose roads are here, listed after the street names.
     std::optional<Navigator::Progress> making_;   // Roads, from the download until they are ready.
     std::uint64_t question_{};             // Counts them, so that only the last answer shows.
-    std::wstring way_;                     // Under the list of the trip.
     bool guided_{};                        // The button below that has something to offer.
     bool offered_{};
     std::vector<std::string> plain_;     // The built-in places, folded for the search.

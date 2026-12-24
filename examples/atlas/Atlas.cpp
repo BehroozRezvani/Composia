@@ -250,21 +250,11 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
     root.add(countries_);
     root.add(add_);
 
-    sheet_ = surface(app, 16, [this](ScopedSurfaceDraw& d, Size b, const StyleTokens& t) {
-        const auto title = panel_ == Panel::saved ? L"Saved places" : panel_ == Panel::recent ? L"Recent places" :
-            panel_ == Panel::cities ? L"Cities" : panel_ == Panel::countries ? L"Countries" : panel_ == Panel::trip ? L"Trip" :
-            panel_ == Panel::offline ? L"Offline maps" : L"Places";
-        const bool noted = panel_ == Panel::offline && !notice_.empty();
-        text(d, title, 17, t.foreground, 20, noted ? 4.f : 9.f, b.width - 75, noted ? 26.f : 34.f);
-        if (noted) { text(d, notice_, 12, t.foreground, 20, 27, b.width - 34, 19); }
-        if (panel_ == Panel::trip && !way_.empty()) { text(d, way_, 13, t.foreground, 20, b.height - 49 - (guided_ ? 38 : 0) - 27, b.width - 40, 26, true); }
-        if (panel_ == Panel::trip ? !map_->has_stops() : panel_ == Panel::offline ? areas_.empty() && kept_.empty() && regions_.empty() && progress_.state != Offline::State::running : matches_.empty()) {
-            const auto hint = panel_ == Panel::trip ? L"Click the map to add stops." :
-                panel_ == Panel::offline ? L"Move the map to a town and download what is in view." : panel_ == Panel::saved ? L"Bookmark a result to save it here." :
-                panel_ == Panel::recent ? L"Places you visit will appear here." : L"No local matches. Try web search.";
-            text(d, hint, 13, t.foreground, 12, 52, b.width - 24, 44, true);
-        }
-    });
+    sheet_ = surface(app, 16);
+    title_ = label(*sheet_, 17);
+    notice_ = label(*sheet_, 12);
+    way_ = label(*sheet_, 13, DWRITE_TEXT_ALIGNMENT_CENTER);
+    hint_ = label(*sheet_, 13, DWRITE_TEXT_ALIGNMENT_CENTER);
     results_->set_row_renderer([this](ScopedSurfaceDraw& d, std::size_t row, std::wstring_view name, Size size,
                                       ui::State s, const StyleTokens& t) {
         const D2D1_ROUNDED_RECT r{{1, 1, size.width - 3, size.height - 1}, 9, 9};
@@ -521,6 +511,8 @@ void Atlas::on_resize() {
     if (offer_) {
         const float card = std::min(w - 260, 430.f);
         place(*offer_, 171, h - 162, card, 106);
+        place(*offerTitle_, 20, 9, card - 40, 26);
+        place(*offerText_, 20, 33, card - 40, 20);
         place(*accept_, 14, 58, (card - 32) / 2, 38);
         place(*decline_, 18 + (card - 32) / 2, 58, (card - 32) / 2, 38);
     }
@@ -534,16 +526,39 @@ void Atlas::on_resize() {
 
 float Atlas::sheet_width() const { return std::clamp(client_bounds().width - 422.f, 250.f, 378.f); }
 
+std::shared_ptr<composia::Text> Atlas::label(Element& parent, float size, DWRITE_TEXT_ALIGNMENT align) {
+    auto result = std::make_shared<composia::Text>(L"", composia::Text::Style{.fontSize = size, .weight = DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        .alignment = align, .vertical = DWRITE_PARAGRAPH_ALIGNMENT_CENTER});
+    parent.add(result);
+    return labels_.emplace_back(std::move(result));
+}
+
 void Atlas::arrange_results() {
     const auto b = client_bounds();
     const auto width = sheet_width();
-    const auto rows = panel_ == Panel::trip ? rows_.size() : panel_ == Panel::offline ? areas_.size() + kept_.size() + regions_.size() : matches_.size();
+    const bool trip = panel_ == Panel::trip, offline = panel_ == Panel::offline;
+    const auto rows = trip ? rows_.size() : offline ? areas_.size() + kept_.size() + regions_.size() : matches_.size();
     // A second row of them, and a line about the way.
-    const float tools = panel_ == Panel::offline ? 38.f : panel_ == Panel::trip ? (guided_ ? 38.f : 0.f) + (way_.empty() ? 0.f : 27.f) : 0.f;
+    const float tools = offline ? 38.f : trip ? (guided_ ? 38.f : 0.f) + (way_->text().empty() ? 0.f : 27.f) : 0.f;
     const auto height = std::clamp(103.f + tools + 36.f * static_cast<float>(std::min<std::size_t>(rows, 9)),
                                    165.f + tools, std::clamp(b.height - 175.f, 165.f + tools, 427.f + tools));
     place(*sheet_, sheetLeft, 72, width, height);
     place(*results_, 13, 47, width - 26, height - 101 - tools);
+
+    static constexpr std::array titles{L"", L"Places", L"Saved places", L"Recent places", L"Cities", L"Countries", L"Trip", L"Offline maps"};
+    const bool noted = offline && !notice_->text().empty();
+    title_->set_text(titles[static_cast<std::size_t>(panel_)]);
+    place(*title_, 20, noted ? 4.f : 9.f, width - 75, noted ? 26.f : 34.f);
+    notice_->set_collapsed(!noted);
+    place(*notice_, 20, 27, width - 34, 19);
+    way_->set_collapsed(!trip || way_->text().empty());
+    place(*way_, 20, height - 76 - (guided_ ? 38.f : 0.f), width - 40, 26);
+    hint_->set_text(trip ? L"Click the map to add stops." : offline ? L"Move the map to a town and download what is in view." :
+        panel_ == Panel::saved ? L"Bookmark a result to save it here." : panel_ == Panel::recent ? L"Places you visit will appear here." :
+        L"No local matches. Try web search.");
+    hint_->set_collapsed(rows || (offline && progress_.state == Offline::State::running));
+    place(*hint_, 12, 52, width - 24, 44);
+
     const float web = (width - 30) * (to_->collapsed() ? .5f : .38f), rest = (width - 30 - web) / (to_->collapsed() ? 1 : 2);
     place(*save_, 15, height - 49, rest, 38);
     place(*to_, 15 + rest, height - 49, rest, 38);
@@ -594,7 +609,7 @@ void Atlas::display(Panel value) {
     if (value == Panel::places || value == Panel::offline) { open_names(); }
     choose_tools();
     if (value == Panel::trip) { list_stops({}); }
-    else if (value == Panel::offline) { if (progress_.state != Offline::State::running) { notice_.clear(); } list_areas(); }
+    else if (value == Panel::offline) { if (progress_.state != Offline::State::running) { notice_->set_text({}); } list_areas(); }
     else { filter(); }
 }
 
@@ -681,7 +696,6 @@ void Atlas::list_areas(std::optional<std::size_t> select) {
     fetch_->set_name(running ? L"Stop" : L"Download this area");
     name_country();
     arrange_results();
-    sheet_->invalidate();
 }
 
 void Atlas::download() {
@@ -693,7 +707,7 @@ void Atlas::download() {
     else if (Offline::count(bounds) > Offline::mostTiles) { note(L"That is too much at once. Zoom in first."); }
     else {
         progress_ = {Offline::State::running, 0, Offline::count(bounds), 0};
-        notice_ = L"Starting\u2026";
+        notice_->set_text(L"Starting\u2026");
         offline_->download(bounds, shapes_, user_language(), [&app = application(), report = lifetime_.guard([this](Offline::Progress p) { downloaded(p); })](Offline::Progress p) {
             app.post([report, p]() mutable { report(p); });
         });
@@ -716,11 +730,11 @@ void Atlas::delete_area() {
         return;
     }
     if (!row || *row >= areas_.size() || progress_.state == Offline::State::running) { return; }
-    notice_ = L"Deleting\u2026";
+    notice_->set_text(L"Deleting\u2026");
     drop_->set_enabled(false);
-    sheet_->invalidate();
+    arrange_results();
     offline_->remove(areas_[*row].id, [&app = application(), done = lifetime_.guard([this] {
-        notice_.clear();
+        notice_->set_text({});
         list_areas();
         areas_changed();
     })] { app.post(done); });
@@ -728,9 +742,9 @@ void Atlas::delete_area() {
 
 // Under the title of the panel, and for a screen reader.
 void Atlas::note(std::wstring what) {
-    notice_ = std::move(what);
-    announce(automation_provider(), notice_, L"offline");
-    sheet_->invalidate();
+    announce(automation_provider(), what, L"offline");
+    notice_->set_text(std::move(what));
+    arrange_results();
 }
 
 void Atlas::downloaded(const Offline::Progress& p) {
@@ -738,9 +752,9 @@ void Atlas::downloaded(const Offline::Progress& p) {
     const auto size = size_text(p.bytes);
     switch (p.state) {
     case Offline::State::running:
-        notice_ = std::format(L"{} of {} pieces, {}", p.done, p.total, size);
+        notice_->set_text(std::format(L"{} of {} pieces, {}", p.done, p.total, size));
         if (p.done == 1) { list_areas(); }   // It has a row now.
-        sheet_->invalidate();
+        else { arrange_results(); }
         return;
     case Offline::State::whole: note(p.bytes ? std::format(L"Done, {} downloaded.", size) : L"Done. It was all here already."); break;
     case Offline::State::full: note(std::format(L"Stopped at the limit of {}. Zoom in for the rest.", size)); break;
@@ -795,20 +809,21 @@ void Atlas::download_names(const std::string& country) {
 void Atlas::named(Gazetteer::State state, std::size_t bytes) {
     using State = Gazetteer::State;
     const auto* pack = gazetteer_.offer(coming_);
-    if (state == State::running) { notice_ = std::format(L"Street names: {} of {}", size_text(bytes), size_text(pack ? pack->bytes : 0)); }
+    if (state == State::running) {
+        notice_->set_text(std::format(L"Street names: {} of {}", size_text(bytes), size_text(pack ? pack->bytes : 0)));
+        arrange_results();
+    }
     else {
         coming_.clear();
         note(state == State::done ? L"Ready. The search knows the streets now." : state == State::stopped ? L"Stopped." :
             state == State::unsaved ? L"The street names could not be saved on your disk." : L"The street names did not arrive. Try again under Offline.");
         list_areas();
     }
-    sheet_->invalidate();
     if (!offer_) { return; }
     // The card that asked goes on to say how it went.
-    offerText_ = notice_;
+    offerText_->set_text(std::wstring{notice_->text()});
     accept_->set_enabled(false);
     decline_->set_name(state == State::running ? L"Stop" : L"Close");
-    offer_->invalidate();
 }
 
 void Atlas::open_names() {
@@ -825,11 +840,11 @@ void Atlas::offer_names() {
     const auto country = home_country();
     const auto* pack = gazetteer_.offer(country);
     if (!online_ || offered_ || !pack || std::ranges::contains(gazetteer_.here(), country)) { return; }
-    offerText_ = std::format(L"{}, {} from GitHub", country_name(country), size_text(pack->bytes));
-    offer_ = surface(application(), 16, [this](ScopedSurfaceDraw& d, Size b, const StyleTokens& t) {
-        text(d, L"Find streets by name, also offline?", 15, t.foreground, 20, 9, b.width - 40, 26);
-        text(d, offerText_, 12, t.foreground, 20, 33, b.width - 40, 20);
-    });
+    offer_ = surface(application(), 16);
+    offerTitle_ = label(*offer_, 15);
+    offerTitle_->set_text(L"Find streets by name, also offline?");
+    offerText_ = label(*offer_, 12);
+    offerText_->set_text(std::format(L"{}, {} from GitHub", country_name(country), size_text(pack->bytes)));
     accept_ = button(L"Download", 0, Face::action, [this, country] { download_names(country); });
     decline_ = button(L"Not now", 0, Face::action, [this] { answered(); });
     offer_->add(accept_);
@@ -878,7 +893,6 @@ void Atlas::list_stops(std::optional<std::size_t> select) {
     remove_->set_enabled(select.has_value());
     export_->set_enabled(!stops.empty());
     arrange_results();
-    sheet_->invalidate();
 }
 
 std::optional<std::size_t> Atlas::chosen_stop() const {
@@ -909,14 +923,13 @@ void Atlas::set_travel(Travel travel) {
 }
 
 void Atlas::say_way(std::wstring text, std::wstring button) {
-    way_ = std::move(text);
+    way_->set_text(std::move(text));
     guided_ = !button.empty();
     if (guided_) { guide_->set_name(std::move(button)); }
     if (panel_ == Panel::trip) {
         choose_tools();
         arrange_results();
     }
-    sheet_->invalidate();
 }
 
 void Atlas::go_straight(std::wstring text, std::wstring button) {
@@ -953,12 +966,12 @@ void Atlas::find_way() {
         if (question != question_) { return; }
         if (answer->outcome != Outcome::found) {
             go_straight(answer->outcome == Outcome::no_road ? L"There is no road near one of the stops." : answer->outcome == Outcome::no_way ? L"There is no way between these stops." : L"The way could not be found.");
-            announce(automation_provider(), way_, L"way");
+            announce(automation_provider(), way_->text(), L"way");
             return;
         }
         map_->set_route(std::move(answer->route));
         say_way(std::format(L"{}, {}", distance_text(map_->route().kilometers()), time_text(map_->route().seconds())));
-        announce(automation_provider(), way_, L"way");
+        announce(automation_provider(), way_->text(), L"way");
         if (panel_ == Panel::trip) { list_stops(chosen_stop()); }
     }), question = question_](Navigator::Answer answer) {
         app.post([show, question, answer = std::make_shared<Navigator::Answer>(std::move(answer))]() mutable { show(question, std::move(answer)); });
@@ -981,7 +994,7 @@ void Atlas::get_roads() {
         const auto* trouble = p.state == State::missing ? L"The roads did not arrive. Try again later." : p.state == State::broken ? L"The roads could not be prepared on this computer." :
             p.state == State::unsaved ? L"There is not enough room on your disk for the roads." : nullptr;
         if (trouble) { say_way(trouble, std::wstring{guided_ ? guide_->name() : std::wstring_view{}}); }
-        announce(automation_provider(), way_, L"way");
+        announce(automation_provider(), way_->text(), L"way");
     })](Navigator::Progress p) { app.post([report, p]() mutable { report(p); }); });
     find_way();
 }
@@ -1157,7 +1170,6 @@ void Atlas::filter(std::optional<std::size_t> keep) {
     auto& places = map_->world.places;
     matches_.clear();
     found_.clear();
-    sheet_->invalidate();
     if (const auto pin = coordinates(query); panel_ == Panel::places && pin) {
         const auto name = std::format(L"{:.6f}, {:.6f}", latitude(pin->y), pin->x - 180);
         const auto found = std::ranges::find(places, name, &Place::name);
@@ -1240,6 +1252,11 @@ void Atlas::on_appearance_changed() {
     style.selectedTextColor = rgb(t.accentForeground);
     style.placeholderColor = rgb(look.highContrast ? t.foreground : look.dark ? 0xB4BCC4 : 0x5F6D75);
     search_->set_style(style);
+    for (const auto& text : labels_) {
+        auto words = text->style();
+        words.foreground = t.foreground;
+        text->set_style(std::move(words));
+    }
     if (layer_ == Layer::drawn) { show_layer(wanted_); }   // In the colors of the new theme.
     map_->refresh();
 }

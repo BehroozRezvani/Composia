@@ -28,6 +28,12 @@ T* find(Element& parent, std::wstring_view name = {}) {
     return nullptr;
 }
 
+// Whether a label on the screen has these words.
+bool says(Element& parent, std::wstring_view words) {
+    if (const auto* label = dynamic_cast<Text*>(&parent); label && label->text().contains(words)) { return true; }
+    return std::ranges::any_of(parent.children(), [&](const auto& child) { return !child->collapsed() && says(*child, words); });
+}
+
 // A solid #2299ff indexed PNG. The tests never contact a tile server.
 atlas::Tiles::Bytes blue() {
     return {
@@ -932,8 +938,9 @@ int planning(const testing::Options& options) {
         auto* list = find<controls::List>(root);
         require(list && list->items().count == 0 && !find<controls::Button>(root, L"Bookmark") && !find<controls::Button>(root, L"Save\u2026")->enabled(),
                 "The trip panel did not open empty");
+        require(says(root, L"Click the map to add stops.") && !says(root, L"Offline maps"), "The empty trip does not say what to do");
         for (const auto* name : {L"London", L"Paris", L"Vienna"}) { map.locate(place(name)); paint(); map.add_stop(place(name).at); }
-        require(list->items().count == 3 && list->items().label(1) == L"Paris", "Stops did not take the names of their cities");
+        require(list->items().count == 3 && list->items().label(1) == L"Paris" && !says(root, L"Click the map"), "Stops did not take the names of their cities");
         require(list->select(2), "A stop cannot be selected");
         const auto length = map.trip().length();
         press(L"Move stop up");
