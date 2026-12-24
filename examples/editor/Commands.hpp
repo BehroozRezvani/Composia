@@ -12,12 +12,13 @@ enum class Command : unsigned {
     undo, redo, cut, copy, paste, erase, searchWeb, find, findNext, findPrevious, replace, goTo, selectAll, timeDate,
     zoomIn, zoomOut, zoomReset, statusBar, wordWrap,
     nextTab, previousTab, reopenTab, closeOthers, closeRight, matchCase, wholeWord, wrapAround,
-    learnWord, ignoreWord,
+    learnWord, ignoreWord, rightToLeft,
     // In the order of Format.
     body, heading1, heading2, heading3, bullets, numbers, bold, italic, struck, link, table, clearFormat,
     formattedView, syntaxView,
     recentFirst = 1000,
     suggestionFirst = 2000,
+    controlFirst = 3000,
 };
 
 // The menu text and shortcut of a command, from one table the keyboard shares.

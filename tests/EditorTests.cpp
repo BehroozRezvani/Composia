@@ -729,8 +729,22 @@ int menus(const testing::Options& options) {
         require(window.document().focused(), "Escape did not leave the menu row");
         SendMessageW(hwnd, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(hwnd), -1);
         settle(app);
-        require(window.menu().is_open() && window.menu().entries().size() == 11, "The keyboard did not open the document's menu");
+        require(window.menu().is_open() && window.menu().entries().size() == 14, "The keyboard did not open the document's menu");
         window.menu().close();
+
+        // The reading order mirrors the document without editing it.
+        auto& field = window.document();
+        field.set_text(L"text\rmore");
+        window.page().mark_saved(field.text());
+        field.select(0, 0);
+        const auto left = field.caret_bounds().x;
+        window.run(Command::rightToLeft);
+        require(right_to_left(field) && field.caret_bounds().x > left + 100 && !window.page().modified() && !field.can_undo(),
+            "Right to left did not mirror the document, or edited it");
+        window.run(static_cast<Command>(static_cast<unsigned>(Command::controlFirst) + 1));
+        require(field.text() == L"\u200Ftext\rmore", "The control character was not inserted");
+        window.run(Command::rightToLeft);
+        require(!right_to_left(field) && field.caret_bounds().x < left + 100, "The reading order did not go back");
         app.graphics().recreate();
         window.invalidate();
         UpdateWindow(hwnd);

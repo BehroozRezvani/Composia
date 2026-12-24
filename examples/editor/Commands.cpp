@@ -51,6 +51,7 @@ constexpr Binding bindings[]{
     {Command::matchCase, L"Match &case"},
     {Command::wholeWord, L"Match &whole word"},
     {Command::wrapAround, L"Wrap &around"},
+    {Command::rightToLeft, L"&Right to left reading order"},
     {Command::learnWord, L"Add to d&ictionary"},
     {Command::ignoreWord, L"I&gnore"},
     {Command::body, L"&Body"},

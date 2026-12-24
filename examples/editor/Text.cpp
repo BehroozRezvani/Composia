@@ -7,6 +7,21 @@ std::size_t length_of(composia::TextBox& box) {
     return static_cast<std::size_t>(std::max<LRESULT>(0, box.send(EM_GETTEXTLENGTHEX, reinterpret_cast<WPARAM>(&query))));
 }
 
+bool right_to_left(composia::TextBox& box) {
+    PARAFORMAT2 format{};
+    format.cbSize = sizeof(format);
+    box.send(EM_GETPARAFORMAT, 0, reinterpret_cast<LPARAM>(&format));
+    return (format.wEffects & PFE_RTLPARA) != 0;
+}
+
+void set_right_to_left(composia::TextBox& box, bool value) {
+    PARAFORMAT2 format{};
+    format.cbSize = sizeof(format);
+    format.dwMask = PFM_RTLPARA;
+    format.wEffects = value ? PFE_RTLPARA : 0;
+    box.send(EM_SETPARAFORMAT, 0, reinterpret_cast<LPARAM>(&format));
+}
+
 std::wstring text_range(composia::TextBox& box, long from, long to) {
     if (to <= from) { return {}; }
     std::wstring text(static_cast<std::size_t>(to - from) + 1, L'\0');

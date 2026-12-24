@@ -19,6 +19,8 @@ and a session of its own.
 - Ctrl+F searches and Ctrl+H replaces, with match case, whole word and wrap around.
   Replace all is one undo step. Ctrl+G goes to a line, counted by paragraph as Notepad
   does. Ctrl+E searches the web for the selection.
+- The context menu reads the document from right to left and inserts Unicode control
+  characters.
 - F5 inserts the time and date. A file that starts with `.LOG` gets them whenever it opens.
 - The View menu zooms from 10% to 500% and turns word wrap and the status bar on or off.
   Ctrl with the wheel zooms too.

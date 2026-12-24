@@ -25,6 +25,12 @@ std::wstring grouped(std::size_t number) {
     return digits;
 }
 
+// Characters that steer how right-to-left and joined text is shown.
+struct Control { wchar_t character; const wchar_t* label; };
+constexpr Control controls[]{{0x200E, L"&Left-to-right mark"}, {0x200F, L"&Right-to-left mark"}, {0x200D, L"Zero width &joiner"},
+    {0x200C, L"Zero width &non-joiner"}, {0x202A, L"Start of left-to-right &embedding"}, {0x202B, L"Start of right-to-left e&mbedding"},
+    {0x202D, L"Start of left-to-right &override"}, {0x202E, L"Start of right-to-left o&verride"}, {0x202C, L"&Pop directional formatting"}};
+
 // Notepad checks prose and leaves code alone.
 bool prose(const std::filesystem::path& path) {
     const auto extension = path.extension().wstring();
@@ -500,7 +506,9 @@ void Editor::reload(Page& page, Document document, const std::filesystem::path& 
     page.encoding = document.encoding;
     page.ending = document.ending;
     page.written = write_time(path);
+    const bool mirrored = right_to_left(*page.field);
     page.field->set_text(document.text);
+    set_right_to_left(*page.field, mirrored);
     page.mark_saved(document.text);
     page.field->select(0, 0);
     page.tab->set_title(page.name());
@@ -798,7 +806,12 @@ void Editor::context_menu(const ContextMenuEvent& e) {
     }
     entries.insert(entries.end(), {entry(Command::undo, field.can_undo()), entry(Command::redo, field.can_redo()), {},
         entry(Command::cut, selected), entry(Command::copy, selected), entry(Command::paste, IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE),
-        entry(Command::erase, selected), {}, entry(Command::selectAll, length_of(field) != 0), {}, entry(Command::searchWeb, selected)});
+        entry(Command::erase, selected), {}, entry(Command::selectAll, length_of(field) != 0), {}, entry(Command::rightToLeft, true, right_to_left(field))});
+    MenuEntry insert{.label = L"&Insert Unicode control character"};
+    for (std::size_t i = 0; i < std::size(controls); ++i) {
+        insert.children.push_back({controls[i].label, static_cast<unsigned>(Command::controlFirst) + static_cast<unsigned>(i)});
+    }
+    entries.insert(entries.end(), {std::move(insert), {}, entry(Command::searchWeb, selected)});
     const auto body = body_->viewport_bounds();
     const auto caret = field.caret_bounds();
     const auto at = e.keyboard ? layout::Point{std::clamp(caret.x, 0.f, body.width), std::clamp(caret.y + caret.height, 0.f, body.height)} : e.position;
@@ -827,6 +840,11 @@ void Editor::run(Command command) {
             if (!workspace_.settings.formatting) { return; }
             apply_format(document(), static_cast<Format>(static_cast<unsigned>(command) - static_cast<unsigned>(Command::body)));
             if (!document().focused()) { focus_element(document()); }
+            return;
+        }
+        if (command >= Command::controlFirst) {
+            const auto index = static_cast<std::size_t>(command) - static_cast<std::size_t>(Command::controlFirst);
+            if (index < std::size(controls)) { document().replace_selection({&controls[index].character, 1}); }
             return;
         }
         if (command >= Command::suggestionFirst) {
@@ -908,6 +926,7 @@ void Editor::run(Command command) {
         case Command::syntaxView: show_formatted(false); break;
         case Command::body: case Command::heading1: case Command::heading2: case Command::heading3: case Command::bullets: case Command::numbers:
         case Command::bold: case Command::italic: case Command::struck: case Command::link: case Command::table: case Command::clearFormat: break;
+        case Command::rightToLeft: set_right_to_left(document(), !right_to_left(document())); break;
         case Command::learnWord:
         case Command::ignoreWord: {
             const auto word = text_range(document(), misspelled_.start, misspelled_.end);
@@ -918,7 +937,8 @@ void Editor::run(Command command) {
         }
         case Command::none:
         case Command::recentFirst:
-        case Command::suggestionFirst: break;
+        case Command::suggestionFirst:
+        case Command::controlFirst: break;
         }
     });
 }
