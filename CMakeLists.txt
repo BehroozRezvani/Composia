@@ -57,6 +57,7 @@ set(COMPOSIA_SOURCES
     GraphicsDevice.cpp
     HostedVisual.cpp
     HostedWindow.cpp
+    Image.cpp
     Layout.cpp
     Log.cpp
     NativeControl.cpp

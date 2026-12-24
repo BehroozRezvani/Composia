@@ -273,6 +273,12 @@ panel->add(label);
 label->set_text(L"Changes saved");
 ```
 
+`Image` from `<composia/Image.hpp>` takes decoded, premultiplied pixels. For
+example, `std::make_shared<composia::Image>(w, h, std::move(pixels), L"Map", 192)`
+uses a natural size of half the pixel dimensions in DIPs. Give it a description
+unless it is decorative. The image uploads again when the drawing device changes.
+The application chooses where to load and decode the data.
+
 Use `Panel` from `<composia/Panel.hpp>` for a background, separator or custom
 drawing behind children. Only panels store the callback.
 
