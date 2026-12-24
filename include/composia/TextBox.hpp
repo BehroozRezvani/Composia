@@ -38,6 +38,8 @@ public:
         // Multiline text wraps at the element's width. Without it, lines keep their length and
         // the view follows the caret sideways.
         bool wordWrap{true};
+        int fontWeight{FW_NORMAL}; // 1 to 1000, as DWRITE_FONT_WEIGHT.
+        bool italic{};
     };
     struct Selection {
         long start{}, end{};

@@ -41,7 +41,9 @@ void TextBox::Host::fill_format() {
     const auto& o = box->options();
     format = {};
     format.cbSize = sizeof(format);
-    format.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR | CFM_CHARSET;
+    format.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR | CFM_CHARSET | CFM_WEIGHT | CFM_ITALIC;
+    format.wWeight = static_cast<WORD>(o.fontWeight);
+    format.dwEffects = o.italic ? CFE_ITALIC : 0;
     format.yHeight = rounded(o.fontSize * 15); // DIPs to twips
     format.crTextColor = o.foreground;
     format.bCharSet = DEFAULT_CHARSET;

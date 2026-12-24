@@ -454,7 +454,7 @@ std::optional<UiaRect> selection_rectangle(ITextProvider& pattern) {
     return UiaRect{p[0], p[1], p[2], p[3]};
 }
 
-// Word wrap and the ranges an application draws its scrollbars from.
+// Word wrap, the ranges an application draws its scrollbars from and font styles.
 int view(const testing::Options& options) {
     testing::reset_keyboard();
     Application app{options.warp};
@@ -493,6 +493,28 @@ int view(const testing::Options& options) {
         require(lines() == wrapped && range(false).position == 0, "Wrapping again left the text shifted sideways");
         edit->set_word_wrap(true);
         require(edit->undo() && edit->text() == text, "Changing wrap lost the undo history");
+
+        edit->mark_saved();
+        auto style = edit->options();
+        const auto check = [&](WPARAM which) {
+            CHARFORMAT2W format{};
+            format.cbSize = sizeof(format);
+            edit->send(EM_GETCHARFORMAT, which, reinterpret_cast<LPARAM>(&format));
+            return format.wWeight == style.fontWeight && ((format.dwEffects & CFE_ITALIC) != 0) == style.italic;
+        };
+        for (const int weight : {FW_BOLD, FW_SEMIBOLD, 350, FW_NORMAL}) {
+            style.fontWeight = weight;
+            style.italic = !style.italic;
+            edit->set_style(style);
+            require(check(SCF_DEFAULT) && check(SCF_SELECTION) && !edit->modified() && !edit->can_undo(),
+                "The font weight and italics did not reach the text, or counted as an edit");
+        }
+        style.fontWeight = FW_BOLD;
+        edit->set_style(style);
+        edit->set_text(L"New document");
+        require(check(SCF_SELECTION), "A new document lost the font style");
+        style.fontWeight = 0;
+        require(testing::throws<std::invalid_argument>([&] { edit->set_style(style); }), "An invalid font weight was taken");
     }
     app.close();
     return 0;

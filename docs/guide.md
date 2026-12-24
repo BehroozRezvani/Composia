@@ -838,7 +838,9 @@ undo and redo. `set_text` installs a new document and clears its history. Attach
 editors coalesce text change callbacks on the application thread. `set_read_only(true)`
 keeps selection and copying available.
 
-The default painter uses the font, padding and colors in `Options`. A custom painter
+The default painter uses the font, padding and colors in `Options`. `set_style` changes
+them for the whole document without an undo step, including the font weight and italics.
+A custom painter
 can draw its own chrome, then call `draw_text` for the shaped glyphs, selection and IME
 decorations, and `draw_caret` for the blinking insertion point. `caret_bounds()` and
 `selection_rectangles()` expose local DIP geometry. Keep the text origin aligned with

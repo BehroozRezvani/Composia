@@ -20,6 +20,7 @@ namespace {
 void check_style(const TextBox::Options& o) {
     if (!std::isfinite(o.fontSize) || o.fontSize <= 0 || o.fontSize > 1638 ||
         !std::isfinite(o.padding) || o.padding < 0 || o.padding > 32767 ||
+        o.fontWeight < 1 || o.fontWeight > 1000 ||
         o.fontFamily.empty() || o.fontFamily.size() >= LF_FACESIZE ||
         o.fontFamily.find(L'\0') != std::wstring::npos) {
         throw std::invalid_argument("Invalid text box font or padding");
@@ -132,9 +133,12 @@ bool TextBox::can_redo() const {
 void TextBox::set_style(const Options& style) {
     check_style(style);
     const bool resize = options_.fontFamily != style.fontFamily || options_.fontSize != style.fontSize ||
+                        options_.fontWeight != style.fontWeight || options_.italic != style.italic ||
                         options_.padding != style.padding;
     options_.fontFamily = style.fontFamily;
     options_.fontSize = style.fontSize;
+    options_.fontWeight = style.fontWeight;
+    options_.italic = style.italic;
     options_.padding = style.padding;
     options_.foreground = style.foreground;
     options_.background = style.background;
