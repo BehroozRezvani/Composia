@@ -53,6 +53,8 @@ public:
     void set_layout(ElementLayout);
     void set_preferred_size(layout::Size);     // Intrinsic size, before constraints and children.
     void set_flex_grow(float weight);
+    // False reserves the intrinsic length before siblings share a deficit in a flex row or column.
+    void set_flex_shrink(bool);
     // Where the element sits across its stack or flex parent's axis, instead of the parent's
     // crossAlign; nullopt (the default) follows the parent.
     void set_align(std::optional<layout::Align>);
@@ -198,7 +200,7 @@ private:
     Element* last_descendant() noexcept;
     Element* adjacent(bool backwards) noexcept;
 
-    bool observeLayout_{}, hover_{}, available_{true}, collapsed_{};
+    bool observeLayout_{}, hover_{}, available_{true}, collapsed_{}, shrink_{true};
     Element* parent_{};
     std::unique_ptr<ElementAccessibility> accessibility_;
     std::wstring tooltip_;

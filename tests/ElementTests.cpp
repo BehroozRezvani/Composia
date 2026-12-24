@@ -40,6 +40,25 @@ bool same(layout::Rect a, layout::Rect b) {
 }
 
 void flex_measurement() {
+    auto toolbar = std::make_shared<Element>(ElementLayout{Kind::flex, Axis::horizontal, 8});
+    auto label = leaf(480, 30);
+    auto action = leaf(120, 30);
+    toolbar->add(label);
+    toolbar->add(action);
+    ElementTree tools(toolbar);
+    tools.set_viewport({400, 32});
+    tools.update_layout();
+    require(action->bounds().width < 120, "Flex no longer shrinks all items by default");
+    action->set_flex_shrink(false);
+    tools.update_layout();
+    require(label->bounds().width == 272 && action->bounds().width == 120, "Label squeezed a reserved action");
+    tools.set_viewport({80, 32});
+    tools.update_layout();
+    require(label->bounds().width == 0 && action->bounds().width == 72, "Reserved item exceeded available space");
+    action->set_collapsed(true);
+    tools.update_layout();
+    require(label->bounds().width == 80, "Collapsed child reserved flex space");
+
     auto row = std::make_shared<Element>(ElementLayout{Kind::flex, Axis::horizontal});
     auto sidebar = leaf(40, 20);
     auto reader = std::make_shared<Element>(ElementLayout{Kind::scroll});

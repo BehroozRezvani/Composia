@@ -195,7 +195,7 @@ Size Element::layout_children(Size available, bool arranging, layout::Point orig
     // of a clean child so that an unchanged allocation keeps its whole subtree measured.
     // Without an allocation we need the intrinsic breadth too.
     const bool reuse = kind == flex && allocate && cross(available) == basisCross_;
-    double bases{}, weights{};
+    double bases{}, weights{}, reserved{};
     std::size_t count{};
     float breadth{};
     for (auto& child : children) {
@@ -204,6 +204,7 @@ Size Element::layout_children(Size available, bool arranging, layout::Point orig
             child->basis_ = main(child->measure(intrinsic));
         }
         bases += child->basis_;
+        if (!child->shrink_) { reserved += child->basis_; }
         weights += child->grow_;
         if (!allocate) { breadth = std::max(breadth, cross(child->desired_)); }
     }
@@ -221,7 +222,11 @@ Size Element::layout_children(Size available, bool arranging, layout::Point orig
         for (auto& child : children) {
             double length = child->basis_;
             if (kind == flex) {
-                if (free < 0 && bases > 0) { length *= room / bases; }
+                if (free < 0) {
+                    // If even the reserved children cannot fit, share the room among those alone.
+                    if (room < reserved) { length *= child->shrink_ ? 0 : room / reserved; }
+                    else if (child->shrink_) { length *= (room - reserved) / (bases - reserved); }
+                }
                 else if (weights > 0) { length += free * child->grow_ / weights; }
             }
             const float allocated = std::min(static_cast<float>(length), std::max(0.0f, main(available) - start));

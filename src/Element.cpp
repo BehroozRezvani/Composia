@@ -141,6 +141,13 @@ void Element::set_flex_grow(float value) {
     if (parent_) { parent_->mark_layout(true); }
 }
 
+void Element::set_flex_shrink(bool value) {
+    check_mutation();
+    if (shrink_ == value) { return; }
+    shrink_ = value;
+    if (parent_) { parent_->mark_layout(true); }
+}
+
 void Element::set_align(std::optional<layout::Align> value) {
     check_mutation();
     if (align_ == value) { return; }

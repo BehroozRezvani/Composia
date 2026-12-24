@@ -369,6 +369,10 @@ from UI Automation navigation. `collapsed()` reports the element's own flag. Sho
 a parent leaves independently collapsed children hidden. Use `set_clip` instead to
 keep the reserved space.
 
+In a flex row with a long label and a button, `button->set_flex_shrink(false)` lets
+the label shrink first. If reserved items alone exceed the available length, they
+shrink proportionally. The default remains proportional shrinking of all children.
+
 Stack and flex containers align their children. `crossAlign` places them across the axis:
 `stretch` (the default) fills it, while `start`, `center` and `end` keep each child at its
 measured breadth there, at most the container's. `set_align` on a child overrides its
