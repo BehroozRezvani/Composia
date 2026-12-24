@@ -182,8 +182,9 @@ an intermediate checkout should assign the wheel fields by name.
 - The clock example has hands, laps and an alarm beside its timer, and Composition draws the
   parts that move. Running times carry on while it is closed.
 - Atlas shows OpenStreetMap street tiles and includes a Natural Earth map for
-  offline use. Search the local index or paste coordinates, measure distances
-  and open directions between two stops in a browser.
+  offline use. Search the local index or paste coordinates, plan a trip by
+  dragging its stops, save it as GPX and open directions between two stops in a
+  browser.
 
 - A list with `Items::level` counts siblings when UI Automation or an application asks for
   a row's position or set size. Use `Element::position_in_set()` to read both. Such rows

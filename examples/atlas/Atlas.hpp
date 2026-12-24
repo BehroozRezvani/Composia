@@ -1,6 +1,6 @@
 #pragma once
 
-#include "World.hpp"
+#include "Trip.hpp"
 #include "Tiles.hpp"
 #include <composia/Controls.hpp>
 #include <composia/ElementWindow.hpp>
@@ -8,8 +8,6 @@
 #include <composia/VirtualSurface.hpp>
 
 namespace atlas {
-std::optional<Point> coordinates(std::wstring_view);
-
 class Map final : public composia::Element {
 public:
     explicit Map(composia::Application&);
@@ -17,8 +15,19 @@ public:
     View view;
     std::function<void()> changed;
     std::function<bool()> dismiss;
+    std::function<void()> tripChanged;   // Its stops, not just the view.
+    std::function<void(const composia::ContextMenuEvent&, Point)> menu;
     composia::composition::ContainerVisual layer;
-    bool has_stops() const { return !route_.empty(); }
+    bool has_stops() const { return !trip_.empty(); }
+    const Trip& trip() const { return trip_; }
+    void set_trip(Trip);
+    void show_trip(float covered);   // Zooms to all of it, right of a panel this wide.
+    // Changes the trip through the callback, then redraws it.
+    void edit(const std::function<void(Trip&)>&);
+    // The place shown at a point of the map, near enough to mean it.
+    const Place* near_place(Point) const;
+    void center(Point);
+    void mark(std::optional<Point>);
     void render();
     void locate(const Place&);
     void zoom(float factor);
@@ -26,7 +35,7 @@ public:
     void refresh();
     void pop();
     void clear();
-    void add_stop(Point);
+    void add_stop(Point);   // Takes the name of a place under it.
     std::wstring summary() const;
     bool streets{true};
     std::unique_ptr<Tiles> source;
@@ -39,15 +48,22 @@ private:
     void update();
     bool on_pointer(const composia::PointerEvent&) override;
     bool on_key(const composia::KeyEvent&) override;
-    void on_capture_lost() noexcept override { pressed_ = false; }
+    bool on_context_menu(const composia::ContextMenuEvent&) override;
+    void on_capture_lost() noexcept override { pressed_ = false; held_.reset(); }
+    std::optional<composia::Cursor> cursor_at(composia::layout::Point) const override;
+    std::optional<std::size_t> stop_at(composia::layout::Point) const;
+    void drag_stop(std::size_t, Point);
+    void damage(std::size_t stop);
     void on_layout_updated() override;
     composia::Application& app_;
     std::optional<composia::VirtualSurface> tiles_;
     composia::composition::CompositionSurfaceBrush brush_;
     composia::composition::SpriteVisual cursor_;
-    std::vector<Point> route_;
+    Trip trip_;
     std::optional<Point> marker_;
     double length_{};
+    std::optional<std::size_t> held_;    // The stop being dragged.
+    std::optional<float> covered_;       // For show_trip, until there is a layout.
     Point anchor_{};
     composia::layout::Point press_{};
     int level_{};
@@ -59,14 +75,26 @@ private:
 class Atlas final : public composia::ElementWindow {
 public:
     explicit Atlas(composia::Application&, bool online = true);
+    ~Atlas() override;
+    // Asks for a file with the system dialog when the path is empty.
+    void export_trip(std::filesystem::path = {});
+    void import_trip(std::filesystem::path = {});
 private:
-    enum class Panel { closed, places, saved, recent, cities, countries };
+    enum class Panel { closed, places, saved, recent, cities, countries, trip };
     void display(Panel panel);
     void filter(std::optional<std::size_t> keep = {});
     void go();
+    static constexpr float railWidth = 68, sheetLeft = 80;
+    float sheet_width() const;
     void arrange_results();
     void on_resize() override;
     void bookmark();
+    void list_stops(std::optional<std::size_t> select);
+    void move_stop(int by);
+    void remove_stop();
+    void map_menu(const composia::ContextMenuEvent&, Point);
+    void choose_tools();
+    void message(const std::wstring&);
     void on_paint() override;
     void on_appearance_changed() override;
     std::optional<LRESULT> on_message(UINT, WPARAM, LPARAM) override;
@@ -76,7 +104,8 @@ private:
     std::shared_ptr<composia::controls::Toggle> layers_;
     std::shared_ptr<composia::TextBox> search_;
     std::shared_ptr<composia::controls::List> results_;
-    std::shared_ptr<composia::controls::Button> save_;
+    std::shared_ptr<composia::controls::Button> save_, web_, up_, down_, remove_, export_, import_, shut_;
+    std::unique_ptr<composia::controls::ContextMenu> menu_;
     Panel panel_{Panel::closed};
     std::vector<std::size_t> recent_;
     std::optional<std::wstring> lastQuery_;

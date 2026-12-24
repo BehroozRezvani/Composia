@@ -4,26 +4,14 @@
 #include <winrt/Windows.Foundation.h>
 #include <cmath>
 #include <format>
-#include <sstream>
 #include <shellapi.h>
+#include <shobjidl_core.h>
 
 using namespace composia;
 namespace ui = composia::controls;
 using Kind = ElementLayout::Kind;
 
 namespace atlas {
-std::optional<Point> coordinates(std::wstring_view query) {
-    std::wistringstream input{std::wstring(query)};
-    input.imbue(std::locale::classic());
-    double lat{}, lon{};
-    wchar_t comma{};
-    if (input >> lat >> comma >> lon && comma == L',' && std::abs(lat) <= 85.05112878 &&
-        std::abs(lon) <= 180 && (input >> std::ws).eof()) {
-        return Point{lon + 180, northing(lat)};
-    }
-    return {};
-}
-
 namespace {
 using ui::StyleTokens;
 void place(Element& element, float x, float y, float width, float height) {
@@ -173,6 +161,23 @@ private:
 };
 }
 
+// The system dialog for one trip file. Empty when the user cancels.
+std::filesystem::path choose_trip(HWND owner, bool save) {
+    const auto dialog = wil::CoCreateInstance<IFileDialog>(save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog);
+    constexpr COMDLG_FILTERSPEC types[]{{L"GPX route", L"*.gpx"}, {L"All files", L"*.*"}};
+    THROW_IF_FAILED(dialog->SetFileTypes(ARRAYSIZE(types), types));
+    THROW_IF_FAILED(dialog->SetDefaultExtension(L"gpx"));
+    if (save) { THROW_IF_FAILED(dialog->SetFileName(L"Trip.gpx")); }
+    const auto shown = dialog->Show(owner);
+    if (shown == HRESULT_FROM_WIN32(ERROR_CANCELLED)) { return {}; }
+    THROW_IF_FAILED(shown);
+    wil::com_ptr<IShellItem> item;
+    THROW_IF_FAILED(dialog->GetResult(item.put()));
+    wil::unique_cotaskmem_string path;
+    THROW_IF_FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, path.put()));
+    return path.get();
+}
+
 Atlas::Atlas(Application& app, bool online)
     : ElementWindow(app, L"Composia Atlas", 1120, 664,
           std::make_shared<ui::StyleScope>(std::nullopt, ElementLayout{Kind::canvas})),
@@ -197,7 +202,8 @@ Atlas::Atlas(Application& app, bool online)
     tool(*rail_, button(L"Browse places", L'\uE700', Face::icon, [toggle] { toggle(Panel::places); }), 12, 13, 44, 44);
     tool(*rail_, button(L"Saved", L'\uE734', Face::rail, [toggle] { toggle(Panel::saved); }), 3, 79, 62, 62);
     tool(*rail_, button(L"Recent", L'\uE81C', Face::rail, [toggle] { toggle(Panel::recent); }), 3, 149, 62, 62);
-    tool(*rail_, button(L"World", L'\uE774', Face::rail, [this] { display(Panel::closed); map_->fit(); }), 3, 219, 62, 62);
+    tool(*rail_, button(L"Trip", L'\uE7C1', Face::rail, [toggle] { toggle(Panel::trip); }), 3, 219, 62, 62);
+    tool(*rail_, button(L"World", L'\uE774', Face::rail, [this] { display(Panel::closed); map_->fit(); }), 3, 289, 62, 62);
 
     search_->set_tooltip(L"Find a place or paste latitude, longitude");
     search_->set_painter([this](ScopedSurfaceDraw& d, TextBox& field) { search_box(d, field, palette(application().appearance())); });
@@ -213,36 +219,49 @@ Atlas::Atlas(Application& app, bool online)
 
     sheet_ = std::make_shared<Surface>(16, [this](ScopedSurfaceDraw& d, layout::Rect b, const StyleTokens& t) {
         const auto title = panel_ == Panel::saved ? L"Saved places" : panel_ == Panel::recent ? L"Recent places" :
-            panel_ == Panel::cities ? L"Cities" : panel_ == Panel::countries ? L"Countries" : L"Places";
+            panel_ == Panel::cities ? L"Cities" : panel_ == Panel::countries ? L"Countries" : panel_ == Panel::trip ? L"Trip" : L"Places";
         text(d, title, 17, t.foreground, 20, 9, b.width - 75, 34);
-        if (matches_.empty()) {
-            const auto hint = panel_ == Panel::saved ? L"Bookmark a result to save it here." :
+        if (panel_ == Panel::trip ? !map_->has_stops() : matches_.empty()) {
+            const auto hint = panel_ == Panel::trip ? L"Click the map to add stops." :
+ panel_ == Panel::saved ? L"Bookmark a result to save it here." :
                 panel_ == Panel::recent ? L"Places you visit will appear here." : L"No local matches. Try web search.";
             text(d, hint, 13, t.foreground, 12, 52, b.width - 24, 44, true);
         }
     });
-    results_->set_row_renderer([](ScopedSurfaceDraw& d, std::size_t, std::wstring_view name, Size size,
-                                  ui::State s, const StyleTokens& t) {
+    results_->set_row_renderer([this](ScopedSurfaceDraw& d, std::size_t row, std::wstring_view name, Size size,
+                                      ui::State s, const StyleTokens& t) {
         const D2D1_ROUNDED_RECT r{{1, 1, size.width - 3, size.height - 1}, 9, 9};
         if (s.selected || s.hovered) { d.context()->FillRoundedRectangle(r, d.solid_brush(s.selected ? t.accent : t.hover)); }
         const auto color = s.selected ? t.accentForeground : t.foreground;
-        text(d, L"\uE707", 15, color, 5, 0, 25, size.height, true, true);
-        text(d, name, 14, color, 34, 0, size.width - 46, size.height);
+        const bool stop = panel_ == Panel::trip && row < map_->trip().stops().size();
+        const float leg = stop && row ? 78.f : 0.f;
+        if (stop) { text(d, std::to_wstring(row + 1), 13, color, 5, 0, 25, size.height, true); }
+        else { text(d, L"\uE707", 15, color, 5, 0, 25, size.height, true, true); }
+        text(d, name, 14, color, 34, 0, size.width - 46 - leg, size.height);
+        if (leg) { text(d, distance_text(map_->trip().leg(row)), 12, color, size.width - 12 - leg, 0, leg, size.height, true); }
         if (s.focusVisible) { d.context()->DrawRoundedRectangle(r, d.solid_brush(t.focus), 2); }
     });
     sheet_->add(results_);
     sheet_->add(save_);
-    auto web = button(L"Web search \u2197", 0, Face::action, [this] {
+    web_ = button(L"Web search \u2197", 0, Face::action, [this] {
         const auto query = search_->text();
         if (query.empty()) { return; }
         const auto encoded = winrt::Windows::Foundation::Uri::EscapeComponent(query);
         const auto url = std::wstring{L"https://www.openstreetmap.org/search?query="} + encoded.c_str();
         ShellExecuteW(hwnd(), L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     });
-    web->set_enabled(false);
-    web->set_tooltip(L"Send this search to OpenStreetMap in your browser");
-    sheet_->add(web);
-    sheet_->add(button(L"Close results", L'\uE711', Face::icon, [this] { display(Panel::closed); }));
+    web_->set_enabled(false);
+    web_->set_tooltip(L"Send this search to OpenStreetMap in your browser");
+    sheet_->add(web_);
+    shut_ = button(L"Close results", L'\uE711', Face::icon, [this] { display(Panel::closed); });
+    sheet_->add(shut_);
+    up_ = button(L"Move stop up", L'\uE70E', Face::icon, [this] { move_stop(-1); });
+    down_ = button(L"Move stop down", L'\uE70D', Face::icon, [this] { move_stop(1); });
+    remove_ = button(L"Remove stop", L'\uE74D', Face::icon, [this] { remove_stop(); });
+    import_ = button(L"Open\u2026", 0, Face::action, [this] { import_trip(); });
+    export_ = button(L"Save\u2026", 0, Face::action, [this] { export_trip(); });
+    import_->set_tooltip(L"Open a route from a GPX file");
+    export_->set_tooltip(L"Save the trip as a GPX route");
 
     layers_->set_enabled(online);
     layers_->set_cursor(Cursor::hand);
@@ -306,7 +325,8 @@ Atlas::Atlas(Application& app, bool online)
         }
     };
     map_->dismiss = [this] {
-        if (panel_ == Panel::closed) { return false; }
+        // The trip and the map are edited together.
+        if (panel_ == Panel::closed || panel_ == Panel::trip) { return false; }
         display(Panel::closed);
         return true;
     };
@@ -315,11 +335,23 @@ Atlas::Atlas(Application& app, bool online)
         if (!value && map_->view.zoom > 128) { map_->zoom(static_cast<float>(128 / map_->view.zoom)); }
         map_->refresh();
     }));
-    connections_.push_back(search_->on_text_changed([this, web] {
-        web->set_enabled(!search_->text().empty());
+    map_->tripChanged = [this] {
+        if (panel_ == Panel::trip) { list_stops(results_->selected()); }
+    };
+    map_->menu = [this](const ContextMenuEvent& e, Point p) { map_menu(e, p); };
+    connections_.push_back(search_->on_text_changed([this] {
+        web_->set_enabled(!search_->text().empty());
         if (lastQuery_ != search_->text()) { display(Panel::places); }
     }));
     connections_.push_back(results_->on_selection([this](auto i) {
+        if (panel_ == Panel::trip) {
+            const auto count = map_->trip().stops().size();
+            up_->set_enabled(i && *i > 0);
+            down_->set_enabled(i && *i + 1 < count);
+            remove_->set_enabled(i.has_value());
+            if (i && *i < count) { map_->center(map_->trip().stops()[*i].at); }
+            return;
+        }
         save_->set_enabled(i.has_value());
         if (!i) { return; }
         const auto id = matches_[*i];
@@ -332,6 +364,7 @@ Atlas::Atlas(Application& app, bool online)
         map_->locate(place);
     }));
     connections_.push_back(results_->on_activate([this](std::size_t i) {
+        if (panel_ == Panel::trip) { return; }
         map_->locate(map_->world.places[matches_[i]]);
         display(Panel::closed);
     }));
@@ -344,6 +377,10 @@ Atlas::Atlas(Application& app, bool online)
             return true;
         }
         if (e.key == VK_ESCAPE && panel_ != Panel::closed) { display(Panel::closed); return true; }
+        if (panel_ == Panel::trip && results_->focused() && !e.shift) {
+            if (e.key == VK_DELETE) { remove_stop(); return true; }
+            if (e.control && (e.key == VK_UP || e.key == VK_DOWN)) { move_stop(e.key == VK_UP ? -1 : 1); return true; }
+        }
         if (!e.control && !e.shift && search_->focused() && (e.key == VK_RETURN || e.key == VK_DOWN)) {
             go();
             return true;
@@ -354,12 +391,14 @@ Atlas::Atlas(Application& app, bool online)
     on_appearance_changed();
 }
 
+Atlas::~Atlas() = default;
+
 void Atlas::on_resize() {
     const auto b = client_bounds();
     const auto w = b.width, h = b.height;
-    const auto width = std::clamp(w - 422.f, 250.f, 378.f);
-    place(*map_, 68, 0, w - 68, h);
-    place(*rail_, 0, 0, 68, h);
+    const auto width = sheet_width();
+    place(*map_, railWidth, 0, w - railWidth, h);
+    place(*rail_, 0, 0, railWidth, h);
     place(*bar_, 80, 11, width, 56);
     place(*search_, 18, 10, width - 116, 34);
     place(*bar_->children()[1], width - 94, 8, 38, 38);
@@ -377,16 +416,38 @@ void Atlas::on_resize() {
     ElementWindow::on_resize();
 }
 
+float Atlas::sheet_width() const { return std::clamp(client_bounds().width - 422.f, 250.f, 378.f); }
+
 void Atlas::arrange_results() {
     const auto b = client_bounds();
-    const auto width = std::clamp(b.width - 422.f, 250.f, 378.f);
-    const auto height = std::clamp(103.f + 36.f * std::min<std::size_t>(matches_.size(), 9),
+    const auto width = sheet_width();
+    const auto rows = panel_ == Panel::trip ? map_->trip().stops().size() : matches_.size();
+    const auto height = std::clamp(103.f + 36.f * static_cast<float>(std::min<std::size_t>(rows, 9)),
                                    165.f, std::clamp(b.height - 175.f, 165.f, 427.f));
-    place(*sheet_, 80, 72, width, height);
+    place(*sheet_, sheetLeft, 72, width, height);
     place(*results_, 13, 47, width - 26, height - 101);
     place(*save_, 15, height - 49, (width - 30) / 2, 38);
-    place(*sheet_->children()[2], width / 2, height - 49, (width - 30) / 2, 38);
-    place(*sheet_->children()[3], width - 49, 8, 33, 33);
+    place(*web_, width / 2, height - 49, (width - 30) / 2, 38);
+    place(*shut_, width - 49, 8, 33, 33);
+    float x = 13;
+    for (auto* tool : {up_.get(), down_.get(), remove_.get()}) { place(*tool, x, height - 48, 36, 36); x += 38; }
+    const float half = (width - 14 - x - 4) / 2;
+    place(*import_, x + 4, height - 49, half, 38);
+    place(*export_, x + 4 + half, height - 49, half, 38);
+}
+
+// The buttons at the foot of the sheet fit what it lists.
+void Atlas::choose_tools() {
+    const bool trip = panel_ == Panel::trip;
+    const auto show = [&](const std::shared_ptr<ui::Button>& tool, bool wanted) {
+        if (wanted && !tool->parent()) { sheet_->add(tool); }
+        if (!wanted && tool->parent()) {
+            if (tool->focused()) { focus_element(*results_); }
+            sheet_->remove(*tool);
+        }
+    };
+    for (const auto& tool : {save_, web_}) { show(tool, !trip); }
+    for (const auto& tool : {up_, down_, remove_, import_, export_}) { show(tool, trip); }
 }
 
 void Atlas::display(Panel value) {
@@ -401,8 +462,96 @@ void Atlas::display(Panel value) {
     if (!sheet_->parent()) { elements().root().add(sheet_); }
     if (panel_ != value) { lastQuery_.reset(); }
     panel_ = value;
-    filter();
+    choose_tools();
+    if (value == Panel::trip) { list_stops({}); }
+    else { filter(); }
 }
+
+// ---- The trip
+
+void Atlas::list_stops(std::optional<std::size_t> select) {
+    const auto& stops = map_->trip().stops();
+    if (select && *select >= stops.size()) { select = stops.empty() ? std::nullopt : std::optional{stops.size() - 1}; }
+    results_->replace_items({stops.size(), [this](std::size_t i) { return map_->trip().stops()[i].label(); }}, select);
+    if (select) { results_->reveal(*select); }
+    up_->set_enabled(select && *select > 0);
+    down_->set_enabled(select && *select + 1 < stops.size());
+    remove_->set_enabled(select.has_value());
+    export_->set_enabled(!stops.empty());
+    arrange_results();
+    sheet_->invalidate();
+}
+
+void Atlas::move_stop(int by) {
+    const auto from = results_->selected();
+    if (!from || (by < 0 && !*from) || (by > 0 && *from + 1 >= map_->trip().stops().size())) { return; }
+    const auto to = by < 0 ? *from - 1 : *from + 1;
+    map_->edit([&](Trip& trip) { trip.move(*from, to); });
+    results_->go_to(to);
+}
+
+void Atlas::remove_stop() {
+    if (const auto stop = results_->selected()) { map_->edit([&](Trip& trip) { trip.remove(*stop); }); }
+}
+
+void Atlas::message(const std::wstring& what) { MessageBoxW(hwnd(), what.c_str(), L"Composia Atlas", MB_OK | MB_ICONWARNING); }
+
+void Atlas::export_trip(std::filesystem::path path) {
+    if (path.empty()) { path = choose_trip(hwnd(), true); }
+    if (!path.empty() && !write_file(path, write_gpx(map_->trip()))) { message(L"The trip could not be saved there."); }
+}
+
+void Atlas::import_trip(std::filesystem::path path) {
+    if (path.empty()) { path = choose_trip(hwnd(), false); }
+    if (path.empty()) { return; }
+    auto trip = read_gpx(read_file(path));
+    if (trip.empty()) { message(L"This file has no route that Atlas can read."); return; }
+    map_->mark({});
+    map_->set_trip(std::move(trip));
+    display(Panel::trip);
+    map_->show_trip(sheetLeft + sheet_width() - railWidth);
+}
+
+// What someone would want to do with the point under the pointer.
+void Atlas::map_menu(const ContextMenuEvent& e, Point p) {
+    const auto stops = map_->trip().stops();
+    const auto under = std::ranges::find_if(stops, [&](const Stop& s) {
+        return std::hypot(s.at.x - p.x, s.at.y - p.y) * map_->view.scale() <= 10;
+    });
+    std::vector<std::pair<std::wstring, std::function<void()>>> choices;
+    if (under == stops.end()) { choices.emplace_back(L"Add stop here", [this, p] { map_->add_stop(p); }); }
+    else {
+        const auto index = static_cast<std::size_t>(under - stops.begin());
+        choices.emplace_back(L"Remove " + under->label(), [this, index] { map_->edit([&](Trip& trip) { trip.remove(index); }); });
+    }
+    choices.emplace_back(L"Center here", [this, p] { map_->center(p); });
+    choices.emplace_back(L"Copy " + position_text(p), [this, text = position_text(p)] {
+        if (!OpenClipboard(hwnd())) { return; }
+        const auto close = wil::scope_exit([] { CloseClipboard(); });
+        const auto bytes = (text.size() + 1) * sizeof(wchar_t);
+        wil::unique_hglobal memory{GlobalAlloc(GMEM_MOVEABLE, bytes)};
+        if (!memory) { return; }
+        std::memcpy(GlobalLock(memory.get()), text.c_str(), bytes);
+        GlobalUnlock(memory.get());
+        EmptyClipboard();
+        if (SetClipboardData(CF_UNICODETEXT, memory.get())) { memory.release(); }   // Windows owns it now.
+    });
+    ui::Items items{choices.size(), [choices](std::size_t i) { return choices[i].first; }};
+    items.command = [choices](std::size_t i) { return std::make_shared<ui::Command>(choices[i].second); };
+    if (!menu_) {
+        menu_ = std::make_unique<ui::ContextMenu>(L"Map", items, 36.f, 300.f, 270.f);
+        menu_->set_row_renderer([](ScopedSurfaceDraw& d, std::size_t, std::wstring_view name, Size size, ui::State s, const StyleTokens& t) {
+            const bool lit = s.selected || s.hovered;
+            const D2D1_ROUNDED_RECT row{{4, 2, size.width - 4, size.height - 2}, 7, 7};
+            if (lit) { d.context()->FillRoundedRectangle(row, d.solid_brush(t.hover == t.background ? t.accent : t.hover)); }
+            text(d, name, 14, lit && t.hover == t.background ? t.accentForeground : t.foreground, 16, 0, size.width - 28, size.height);
+        });
+    } else { menu_->set_items(items); }
+    menu_->set_tokens(palette(application().appearance()));
+    menu_->show(*this, *map_, e);
+}
+
+// ---- Between runs
 
 void Atlas::go() {
     display(Panel::places);

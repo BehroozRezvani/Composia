@@ -1,12 +1,12 @@
 # Composia Atlas
 
 Explore [OpenStreetMap](https://www.openstreetmap.org/), bookmark places and
-measure a trip. From the repository root, run
+plan a trip. From the repository root, run
 `.\out\build\release\examples\atlas\composia-atlas.exe`. Atlas uses
 `Composia::Controls` and needs no API key. Start with `--offline` to use only
 the embedded Natural Earth map.
 
-![Atlas measuring four stops in Europe on the offline map](atlas.png)
+![Atlas listing a trip through five cities on the offline map](atlas.png)
 
 - Drag the map to pan, or roll the wheel to zoom at the pointer. With the map
   focused, use arrows to pan, Shift for a larger step, + and − to zoom, and
@@ -20,9 +20,15 @@ the embedded Natural Earth map.
   local index. The target button above the zoom controls returns to the
   selected place, or to the world view when nothing is selected.
 - Click the map to add a stop, or use **Add stop** or Enter on the map to
-  mark the center. Undo or Backspace removes the last stop. The distance
-  uses great-circle arcs. The drawn lines sketch the trip and do not
-  follow roads.
+  mark the center. A stop on a city takes its name. Drag a stop to move it.
+  Undo or Backspace removes the last one.
+- **Trip** lists the stops with the distance from the one before. Move a
+  stop with the arrow buttons or Ctrl+Up and Ctrl+Down, and remove it with
+  Delete. **Save** writes a GPX route that navigation devices and other maps
+  read. **Open** or a file on the command line brings one back. Distances follow great circles, in the
+  units of your region. The lines sketch the trip and do not follow roads.
+- Right-click the map to add or remove a stop, center the map or copy the
+  coordinates of that point.
 - **Web search ↗** sends the search text to OpenStreetMap in your browser.
   The directions arrow in the search bar opens the last stop, selected
   place or map center. With two or more stops it requests directions
@@ -42,6 +48,7 @@ The map uses Web Mercator to about 85° north and south. A `VirtualSurface`
 retains the viewport and a margin drawn locally. Natural Earth fills in while
 street tiles load or when they are unavailable. Atlas supports tile zoom
 levels 0 through 16. Two workers fetch and decode PNGs off the UI thread.
+Dragging a stop repaints only the tiles that it and its two lines cross.
 
 To change providers, set `COMPOSIA_ATLAS_TILE_URL` to an HTTPS template
 with `{z}`, `{x}` and `{y}` for 256 × 256 PNG tiles. For a local server,

@@ -99,6 +99,124 @@ int tiles(const testing::Options& options) {
     return 0;
 }
 
+int trips(const testing::Options&) {
+    using atlas::Point, atlas::Stop, atlas::Trip;
+    const auto at = [](double lat, double lon) { return Point{lon + 180, atlas::northing(lat)}; };
+    Trip trip;
+    require(trip.length() == 0 && trip.leg(0) == 0, "An empty trip has a length");
+    trip.add({at(51.5074, -0.1278), L"London"});
+    trip.add({at(48.8566, 2.3522), L"Paris & <Orly>"});
+    trip.add({at(52.52, 13.405), {}});
+    require(trip.leg(0) == 0 && std::abs(trip.leg(1) - 343.6) < 1 && std::abs(trip.length() - trip.leg(1) - trip.leg(2)) < 1e-9, "The legs do not add up");
+    trip.move(2, 0);
+    require(trip.stops()[0].name.empty() && trip.stops()[1].name == L"London" && trip.stops()[2].name.starts_with(L"Paris"), "Moving a stop forward lost the order");
+    trip.move(0, 2);
+    require(trip.stops()[0].name == L"London" && trip.stops()[2].name.empty(), "Moving a stop back lost the order");
+    trip.move(5, 0);
+    trip.remove(9);
+    require(trip.stops().size() == 3 && trip.stops()[2].label() == L"52.52000, 13.40500", "A stop without a name does not show its position");
+
+    // GPX, out and back.
+    const auto gpx = atlas::write_gpx(trip);
+    require(gpx.find("<name>Paris &amp; &lt;Orly&gt;</name>") != gpx.npos && gpx.find("lat=\"51.507400\" lon=\"-0.127800\"") != gpx.npos, "The GPX file is not well formed");
+    const auto back = atlas::read_gpx(gpx);
+    require(back.stops().size() == 3 && back.stops()[1].name == L"Paris & <Orly>" && back.stops()[2].name.empty() &&
+            std::abs(back.length() - trip.length()) < 0.01, "The trip changed on its way through GPX");
+    const auto track = atlas::read_gpx("<gpx><wpt lat=\"1\" lon=\"2\"/><trk><trkseg><trkpt lon = '20.5' lat='-10'><ele>4</ele></trkpt>"
+                                       "<trkpt lat=\"91\" lon=\"0\"/><trkpt lat=\"x\" lon=\"0\"/><trkpt lat=\"5\" lon=\"6\"/></trkseg></trk></gpx>");
+    require(track.stops().size() == 2 && std::abs(atlas::latitude(track.stops()[0].at.y) + 10) < 1e-9 && track.stops()[0].at.x == 200.5, "A track was read wrongly");
+    const auto names = atlas::read_gpx("<?xml version=\"1.0\"?><x:gpx xmlns:x=\"g\"><x:rte><x:name>Coast</x:name><x:rtept lat=\"1\" lon=\"2\">"
+                                       "<x:name>O&#39;Hare<![CDATA[ & co]]></x:name></x:rtept><x:rtept lat=\"3\" lon=\"4\"><x:name>Bad &nope;</x:name></x:rtept></x:rte></x:gpx>");
+    require(names.stops().size() == 1 && names.stops()[0].name == L"O'Hare & co", "XML names were read wrongly");
+    require(atlas::read_gpx("<!DOCTYPE gpx [<!ENTITY a \"b\">]><gpx><wpt lat=\"1\" lon=\"2\"/></gpx>").empty(), "A document type was accepted");
+    require(atlas::read_gpx("<html>lat=\"1\" lon=\"2\"</html>").empty() && atlas::read_gpx("<gpx><rtept lat=\"1\"").empty() && atlas::read_gpx("").empty(),
+            "A file that is not GPX gave a trip");
+    return 0;
+}
+
+int planning(const testing::Options& options) {
+    testing::reset_keyboard();
+    const auto folder = std::filesystem::temp_directory_path() / (L"composia-atlas-" + std::to_wstring(GetCurrentProcessId()));
+    const auto cleanup = wil::scope_exit([&] { std::error_code error; std::filesystem::remove_all(folder, error); });
+    const auto route = folder / L"trip.gpx";
+    Application app{options.warp};
+    {
+        atlas::Atlas window{app, false};
+        window.show(SW_SHOWNOACTIVATE);
+        auto& root = window.elements().root();
+        auto& map = dynamic_cast<atlas::Map&>(*root.children().front());
+        const auto paint = [&] { window.invalidate(); UpdateWindow(window.hwnd()); window.rethrow_callback_error(); app.commit(); };
+        const auto settle = [&] { for (int i = 0; i < 3; ++i) { app.post([] { PostQuitMessage(0); }); app.run(); } window.rethrow_callback_error(); };
+        const auto press = [&](std::wstring_view name) {
+            auto* control = find<controls::Button>(root, name);
+            require(control && window.focus_element(*control) && window.elements().key({VK_RETURN, true}), "A trip command is missing or disabled");
+            paint();
+        };
+        // A route from the command line opens before the first layout.
+        require(atlas::write_file(route, "<gpx><wpt lat=\"51.5\" lon=\"-0.1\"/><wpt lat=\"48.2\" lon=\"16.4\"/></gpx>"), "Could not write a route");
+        window.import_trip(route);
+        paint();
+        const auto& places = map.world.places;
+        const auto place = [&](std::wstring_view name) { return *std::ranges::find(places, name, &atlas::Place::name); };
+        const auto beside_list = [&] {
+            return std::ranges::all_of(map.trip().stops(), [&](const atlas::Stop& stop) {
+                const auto at = map.view.screen(stop.at);
+                return at.x > 390 && at.x < map.view.size.width && at.y > 0 && at.y < map.view.size.height;
+            });
+        };
+        require(find<controls::List>(root)->items().count == 2 && beside_list() && map.view.zoom > 8, "Opening a trip did not show all of it beside its list");
+        map.clear();
+        press(L"Close results");
+        press(L"Trip");
+        auto* list = find<controls::List>(root);
+        require(list && list->items().count == 0 && !find<controls::Button>(root, L"Bookmark") && !find<controls::Button>(root, L"Save\u2026")->enabled(),
+                "The trip panel did not open empty");
+        for (const auto* name : {L"London", L"Paris", L"Vienna"}) { map.locate(place(name)); paint(); map.add_stop(place(name).at); }
+        require(list->items().count == 3 && list->items().label(1) == L"Paris", "Stops did not take the names of their cities");
+        require(list->select(2), "A stop cannot be selected");
+        const auto length = map.trip().length();
+        press(L"Move stop up");
+        require(map.trip().stops()[1].name == L"Vienna" && list->selected() == 1 && map.trip().length() > length, "Moving a stop did not change the trip");
+        require(std::abs(map.view.center.x - place(L"Vienna").at.x) < 1, "Selecting a stop did not show it");
+        window.export_trip(route);
+        press(L"Remove stop");
+        require(map.trip().stops().size() == 2 && list->items().count == 2, "Removing a stop did not shorten the trip");
+        window.import_trip(route);
+        require(map.trip().stops().size() == 3 && map.trip().stops()[1].name == L"Vienna", "The exported trip did not come back");
+
+        // Drag the first stop out to sea. Only the tiles it touches repaint, and capture ends with the button.
+        map.view.zoom = 8;
+        map.center(place(L"Paris").at);
+        paint();
+        const auto origin = map.viewport_bounds();
+        const auto pixel = [&](atlas::Point p) { return MAKELPARAM(std::lround((origin.x + p.x) * window.scale()), std::lround((origin.y + p.y) * window.scale())); };
+        auto from = map.view.screen(map.trip().stops()[0].at);
+        SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, pixel(from));
+        SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, pixel({from.x + 60, from.y - 40}));
+        paint();
+        SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, pixel({from.x + 60, from.y - 40}));
+        const auto moved = map.view.screen(map.trip().stops()[0].at);
+        require(map.trip().stops().size() == 3 && std::abs(moved.x - from.x - 60) < 2 && std::abs(moved.y - from.y + 40) < 2 &&
+                map.trip().stops()[0].name.empty() && !window.pointer_captured(), "Dragging a stop did not move just that stop");
+
+        // The menu under the pointer, by keyboard and by a click on a stop.
+        press(L"Close results");
+        window.focus_element(map);
+        SendMessageW(window.hwnd(), WM_CONTEXTMENU, reinterpret_cast<WPARAM>(window.hwnd()), -1);
+        settle();
+        const auto popup = FindWindowExW(nullptr, nullptr, nullptr, L"Map");
+        require(popup && IsWindowVisible(popup), "The keyboard did not open the map's menu");
+        PostMessageW(popup, WM_KEYDOWN, VK_DOWN, 1);
+        PostMessageW(popup, WM_KEYDOWN, VK_RETURN, 1);
+        settle();
+        require(!IsWindowVisible(popup), "Choosing did not close the menu");
+        THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd()));
+        window.rethrow_callback_error();
+    }
+    app.close();
+    return 0;
+}
+
 int navigation(const testing::Options& options) {
     atlas::View view{{800, 400}};
     const atlas::Point cursor{520, 120};
@@ -198,7 +316,7 @@ int navigation(const testing::Options& options) {
             atlas::distance(london->at, paris->at) < 360, "Unexpected London to Paris distance");
     paint();
     require(window.focus_element(map), "Could not focus the map");
-    require(window.elements().key({VK_BACK, true}) && map.summary().starts_with(L"1 stop"), "Could not undo a stop");
+    require(window.elements().key({VK_BACK, true}) && map.summary() == L"1 stop", "Could not undo a stop");
     map.clear();
     map.streets = true;
     const auto center = map.viewport_bounds();
@@ -233,5 +351,5 @@ int navigation(const testing::Options& options) {
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"navigation", navigation}, {"tiles", tiles}});
+    return testing::run(argc, argv, {{"trips", trips}, {"planning", planning}, {"navigation", navigation}, {"tiles", tiles}});
 }

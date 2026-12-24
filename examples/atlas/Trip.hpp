@@ -1,0 +1,48 @@
+#pragma once
+
+#include "World.hpp"
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace atlas {
+
+struct Stop {
+    Point at;
+    std::wstring name;   // Empty for a point picked on the map.
+    [[nodiscard]] std::wstring label() const;
+};
+
+// The stops in order, with great-circle distances between them.
+class Trip {
+public:
+    [[nodiscard]] const std::vector<Stop>& stops() const noexcept { return stops_; }
+    [[nodiscard]] bool empty() const noexcept { return stops_.empty(); }
+    void add(Stop stop) { stops_.push_back(std::move(stop)); }
+    void remove(std::size_t index);
+    void move(std::size_t from, std::size_t to);
+    void place(std::size_t index, Point);   // Moves a stop on the map. It loses the name of where it was.
+    void clear() { stops_.clear(); }
+    // Kilometers from the stop before, 0 for the first.
+    [[nodiscard]] double leg(std::size_t index) const;
+    [[nodiscard]] double length() const;
+private:
+    std::vector<Stop> stops_;
+};
+
+// In miles where the user's region measures in them.
+[[nodiscard]] std::wstring distance_text(double kilometers);
+// 51.50740, -0.12780: latitude first, as people write it and coordinates() reads it.
+[[nodiscard]] std::wstring position_text(Point);
+[[nodiscard]] std::optional<Point> coordinates(std::wstring_view);
+
+// The trip as a GPX route, which navigation devices and map sites read. Reading takes the
+// first route, track or list of waypoints, and gives no stops for anything else.
+[[nodiscard]] std::string write_gpx(const Trip&);
+[[nodiscard]] Trip read_gpx(std::string_view);
+
+// Replace a file in one step. False leaves the old one.
+[[nodiscard]] bool write_file(const std::filesystem::path&, std::string_view bytes) noexcept;
+[[nodiscard]] std::string read_file(const std::filesystem::path&);   // Empty for a missing or huge file.
+}

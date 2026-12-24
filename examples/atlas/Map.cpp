@@ -44,6 +44,7 @@ void Map::on_layout_updated() {
     layer.Size({b.width, b.height});
     layer.Offset({b.x, b.y, 0});
     view.size = {b.width, b.height};
+    if (const auto covered = std::exchange(covered_, std::nullopt)) { show_trip(*covered); }
     view.magnify({b.width / 2, b.height / 2}, 1);
     update();
 }
@@ -61,6 +62,16 @@ void Map::zoom(float factor) {
     update();
 }
 
+void Map::center(Point p) {
+    view.move(p);
+    update();
+}
+
+void Map::mark(std::optional<Point> p) {
+    marker_ = p;
+    refresh();
+}
+
 void Map::locate(const Place& place) {
     marker_ = place.at;
     view.zoom = place.country.empty() ? 8.f : (streets ? 2048.f : 32.f);
@@ -69,30 +80,107 @@ void Map::locate(const Place& place) {
     refresh();
 }
 
+void Map::edit(const std::function<void(Trip&)>& change) {
+    change(trip_);
+    length_ = trip_.length();
+    refresh();
+    if (tripChanged) { tripChanged(); }
+}
+
+void Map::set_trip(Trip trip) { edit([&](Trip& mine) { mine = std::move(trip); }); }
+
+void Map::show_trip(float covered) {
+    const auto& stops = trip_.stops();
+    if (stops.empty()) { return; }
+    if (view.size.width <= 0) { covered_ = covered; return; }   // The first layout comes back here.
+    const auto [west, east] = std::ranges::minmax(stops, {}, [](const Stop& s) { return s.at.x; });
+    const auto [north, south] = std::ranges::minmax(stops, {}, [](const Stop& s) { return s.at.y; });
+    constexpr float edge = 80;
+    if (view.size.width - covered < 4 * edge) { covered = 0; }
+    view.zoom = 1;
+    const auto fits = [&](float room, double extent) { return (room - 2 * edge) / (std::max(extent, 1e-6) * view.scale()); };
+    view.zoom = std::min({fits(view.size.width - covered, east.at.x - west.at.x), fits(view.size.height, south.at.y - north.at.y), streets ? 2048. : 32.});
+    view.magnify({view.size.width / 2, view.size.height / 2}, 1);
+    view.move({(west.at.x + east.at.x) / 2 - covered / 2 / view.scale(), (north.at.y + south.at.y) / 2});
+    refresh();
+}
+
+const Place* Map::near_place(Point p) const {
+    const Place* nearest{};
+    double best = 9 / view.scale();   // Nine DIPs.
+    for (const auto& place : world.places) {
+        if (place.country.empty() || (!place.visible && !place.saved)) { continue; }
+        if (const auto away = std::hypot(place.at.x - p.x, place.at.y - p.y); away < best) { best = away; nearest = &place; }
+    }
+    return nearest;
+}
+
 void Map::add_stop(Point p) {
     if (p.x < 0 || p.x > 360 || p.y < 0 || p.y > 360) { return; }
-    if (!route_.empty()) { length_ += distance(route_.back(), p); }
-    route_.push_back(p);
-    refresh();
+    const auto* place = near_place(p);
+    trip_.add(place ? Stop{place->at, place->name} : Stop{p, {}});
+    length_ = trip_.length();
+    damage(trip_.stops().size() - 1);
+    update();
+    if (tripChanged) { tripChanged(); }
+}
+
+// Repaints just the tiles that a stop and the lines to its neighbors cross.
+void Map::damage(std::size_t stop) {
+    if (!tiles_ || repaint_) { return; }
+    const auto& route = trip_.stops();
+    double left = 360, top = 360, right{}, bottom{};
+    for (auto i = stop ? stop - 1 : 0; i <= std::min(stop + 1, route.size() - 1); ++i) {
+        // A line over the date line touches both edges.
+        const bool around = i > (stop ? stop - 1 : 0) && std::abs(route[i].at.x - route[i - 1].at.x) > 180;
+        left = around ? 0 : std::min(left, route[i].at.x);
+        right = around ? 360 : std::max(right, route[i].at.x);
+        top = std::min(top, route[i].at.y);
+        bottom = std::max(bottom, route[i].at.y);
+    }
+    const double scale = tiles_->size().cx / 360.;
+    tiles_->invalidate({static_cast<LONG>(left * scale) - 10, static_cast<LONG>(top * scale) - 10,
+        static_cast<LONG>(right * scale) + 10, static_cast<LONG>(bottom * scale) + 10});
+}
+
+void Map::drag_stop(std::size_t stop, Point to) {
+    damage(stop);
+    trip_.place(stop, to);
+    damage(stop);
+    length_ = trip_.length();
+    update();
 }
 
 void Map::pop() {
-    if (route_.empty()) { return; }
-    const auto end = route_.back();
-    route_.pop_back();
-    length_ = route_.size() < 2 ? 0 : length_ - distance(route_.back(), end);
-    refresh();
+    if (!trip_.empty()) { edit([](Trip& trip) { trip.remove(trip.stops().size() - 1); }); }
 }
 
 void Map::clear() {
-    route_.clear();
-    length_ = 0;
-    refresh();
+    if (!trip_.empty()) { edit([](Trip& trip) { trip.clear(); }); }
+}
+
+std::optional<std::size_t> Map::stop_at(layout::Point p) const {
+    for (std::size_t i = trip_.stops().size(); i-- > 0;) {
+        const auto at = view.screen(trip_.stops()[i].at);
+        if (std::hypot(at.x - p.x, at.y - p.y) <= 10) { return i; }
+    }
+    return {};
+}
+
+std::optional<Cursor> Map::cursor_at(layout::Point p) const {
+    return held_ ? Cursor::resize_all : stop_at(p) ? Cursor::hand : dragging_ && pressed_ ? Cursor::resize_all : Cursor::arrow;
+}
+
+bool Map::on_context_menu(const ContextMenuEvent& e) {
+    if (!menu) { return false; }
+    const auto at = e.keyboard ? layout::Point{view.size.width / 2, view.size.height / 2} : e.position;
+    menu({at, e.keyboard}, view.at({at.x, at.y}));
+    return true;
 }
 
 std::wstring Map::summary() const {
-    if (route_.size() == 1) { return L"1 stop   ·   0.0 km"; }
-    if (!route_.empty()) { return std::format(L"{} stops   ·   {:.1f} km", route_.size(), length_); }
+    if (trip_.stops().size() == 1) { return L"1 stop"; }
+    if (!trip_.empty()) { return std::format(L"{} stops   ·   {}", trip_.stops().size(), distance_text(length_)); }
     return std::format(L"{:.5f}° {}   {:.5f}° {}", std::abs(latitude(view.center.y)), view.center.y <= 180 ? L"N" : L"S",
                        std::abs(view.center.x - 180), view.center.x >= 180 ? L"E" : L"W");
 }
@@ -111,13 +199,17 @@ bool Map::on_pointer(const PointerEvent& e) {
         anchor_ = view.at({press_.x, press_.y});
         dragging_ = false;
         pressed_ = capture_pointer();
+        if (pressed_) { held_ = stop_at(e.position); }
         return true;
     }
     if (!pressed_) { return false; }
     const auto p = e.position;
     if (e.kind == Kind::move) {
         if (std::hypot(p.x - press_.x, p.y - press_.y) >= 3) { dragging_ = true; }
-        if (dragging_) {
+        if (dragging_ && held_) {
+            const auto to = view.at({p.x, p.y});
+            drag_stop(*held_, {std::clamp(to.x, 0., 360.), std::clamp(to.y, 0., 360.)});
+        } else if (dragging_) {
             const auto under = view.at({p.x, p.y});
             view.move({view.center.x + anchor_.x - under.x, view.center.y + anchor_.y - under.y});
             update();
@@ -125,7 +217,21 @@ bool Map::on_pointer(const PointerEvent& e) {
         return true;
     }
     if (e.kind != Kind::up || e.button != PointerEvent::Button::left) { return false; }
+    const auto stop = std::exchange(held_, std::nullopt);
+    pressed_ = false;
     release_pointer();
+    if (stop) {
+        // Let go over a city, a stop takes its place and name.
+        if (const auto* place = dragging_ ? near_place(trip_.stops()[*stop].at) : nullptr) {
+            const Stop named{place->at, place->name};
+            edit([&](Trip& trip) {
+                trip.remove(*stop);
+                trip.add(named);
+                trip.move(trip.stops().size() - 1, *stop);
+            });
+        } else if (dragging_ && tripChanged) { tripChanged(); }
+        return true;
+    }
     if (!dragging_ && std::hypot(p.x - press_.x, p.y - press_.y) < 3) { add_stop(anchor_); }
     return true;
 }
@@ -152,11 +258,12 @@ bool Map::on_key(const KeyEvent& e) {
 }
 
 void Map::directions() const {
-    auto pin = route_.empty() ? marker_.value_or(view.center) : route_.back();
+    const auto& route = trip_.stops();
+    auto pin = route.empty() ? marker_.value_or(view.center) : route.back().at;
     auto url = std::format(L"https://www.openstreetmap.org/?mlat={:.6f}&mlon={:.6f}#map=16/{:.6f}/{:.6f}",
         latitude(pin.y), pin.x - 180, latitude(pin.y), pin.x - 180);
-    if (route_.size() >= 2) {
-        const auto start = route_[route_.size() - 2];
+    if (route.size() >= 2) {
+        const auto start = route[route.size() - 2].at;
         url = std::format(L"https://www.openstreetmap.org/directions?route={:.6f}%2C{:.6f}%3B{:.6f}%2C{:.6f}",
             latitude(start.y), start.x - 180, latitude(pin.y), pin.x - 180);
     }
@@ -306,10 +413,11 @@ void Map::tile(ScopedSurfaceDraw& draw, const RECT& tile) {
         dc->DrawEllipse({p, 8, 8}, draw.solid_brush(0xFFFFFF), 6);
         dc->DrawEllipse({p, 8, 8}, draw.solid_brush(accent), 3);
     }
-    for (std::size_t i = 0; i < route_.size(); ++i) {
-        const auto p = pixel(route_[i]);
+    const auto& route = trip_.stops();
+    for (std::size_t i = 0; i < route.size(); ++i) {
+        const auto p = pixel(route[i].at);
         if (i) {
-            auto a = pixel(route_[i - 1]);
+            auto a = pixel(route[i - 1].at);
             if (std::abs(a.x - p.x) > mapWidth / 2) {
                 const auto shift = a.x < p.x ? mapWidth : -mapWidth;
                 dc->DrawLine(a, {p.x - shift, p.y}, draw.solid_brush(accent), 3);
