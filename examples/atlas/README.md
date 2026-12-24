@@ -46,7 +46,10 @@ the embedded Natural Earth map and the areas you downloaded.
   first time, a button downloads the roads of the region and the program that
   reads them, 58 MB for Cambridgeshire. After that it works without a
   connection. **Offline** lists the roads you have and deletes them.
-- Right-click the map to add or remove a stop, center the map or copy the
+- To get directions, click the map twice, or right-click it for **Directions
+  from here** and **Directions to here**. A search result has **Directions**
+  as well, and then a click or another search sets the start.
+- Right-click the map also to add or remove a stop, center the map or copy the
   coordinates of that point.
 - Bookmarks, the trip, the view, the downloaded areas and roads and the
   names you have seen are kept in

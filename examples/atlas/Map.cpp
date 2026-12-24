@@ -89,6 +89,7 @@ void Map::locate(const Place& place) {
 void Map::edit(const std::function<void(Trip&)>& change) {
     change(trip_);
     route_ = {};
+    wantsStart = false;
     length_ = trip_.length();
     refresh();
     if (tripChanged) { tripChanged(); }
@@ -130,6 +131,7 @@ void Map::add_stop(Point p) {
     if (p.x < 0 || p.x > 360 || p.y < 0 || p.y > 360) { return; }
     const auto* place = near_place(p);
     trip_.add(place ? Stop{place->at, place->name} : Stop{p, {}});
+    if (std::exchange(wantsStart, false) && trip_.stops().size() == 2) { trip_.move(1, 0); }
     length_ = trip_.length();
     damage(trip_.stops().size() - 1);
     update();

@@ -46,6 +46,7 @@ public:
     void pop();
     void clear();
     void add_stop(Point);   // Takes the name of a place under it.
+    bool wantsStart{};      // The next stop goes before the only one.
     // The way along the streets. A stop that moves loses the part next to it.
     void set_route(Route);
     const Route& route() const { return route_; }
@@ -160,6 +161,7 @@ private:
     // Without a way, so the lines are straight.
     void go_straight(std::wstring text, std::wstring button = {});
     void say_way(std::wstring text, std::wstring button = {});
+    void direct(Stop, bool start);
     [[nodiscard]] std::optional<std::size_t> chosen_stop() const;
     [[nodiscard]] std::size_t row_of(std::size_t stop) const;
     [[nodiscard]] Place& spot(std::size_t id) { return id < firstFound ? map_->world.places[id] : found_[id - firstFound]; }
@@ -176,7 +178,7 @@ private:
     std::shared_ptr<composia::TextBox> search_;
     std::shared_ptr<composia::controls::List> results_;
     std::shared_ptr<composia::controls::RadioGroup> travel_;
-    std::shared_ptr<composia::controls::Button> save_, web_, guide_, up_, down_, remove_, export_, import_, shut_;
+    std::shared_ptr<composia::controls::Button> save_, to_, web_, guide_, up_, down_, remove_, export_, import_, shut_;
     std::unique_ptr<composia::controls::ContextMenu> menu_, layerMenu_;
     std::filesystem::path file_;
     composia::Timer pause_;

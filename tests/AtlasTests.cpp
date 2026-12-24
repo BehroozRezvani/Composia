@@ -1155,9 +1155,38 @@ int routes(const testing::Options& options) {
         SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, pixel(away));
         until([&] { return map.has_route() && fakes.questions == before + 1; }, "Letting go of a stop did not ask for the new way once");
 
-        // Too far to walk.
-        press(L"Trip");
-        map.pop();
+        // From the menu, to a place and then from one.
+        map.clear();
+        const auto menu = [&](atlas::Point p, int row) {
+            map.center(p);
+            paint();
+            window.focus_element(map);
+            SendMessageW(window.hwnd(), WM_CONTEXTMENU, reinterpret_cast<WPARAM>(window.hwnd()), -1);
+            const auto popup = FindWindowExW(nullptr, nullptr, nullptr, L"Map");
+            until([&] { return popup && IsWindowVisible(popup); }, "The map's menu did not open");
+            for (int i = 0; i < row; ++i) { PostMessageW(popup, WM_KEYDOWN, VK_DOWN, 1); }   // The first row is current already.
+            PostMessageW(popup, WM_KEYDOWN, VK_RETURN, 1);
+            until([&] { return !IsWindowVisible(popup); }, "Choosing did not close the map's menu");
+        };
+        menu(end, 2);
+        until([&] { return map.trip().stops().size() == 1 && map.wantsStart && find<controls::List>(root); }, "Directions to a place do not wait for the start");
+        look(at(52.205, .12), 14);
+        click(start);
+        until([&] { return map.has_route(); }, "The start that was clicked leads nowhere");
+        require(atlas::distance(map.trip().stops()[0].at, start) < .05 && atlas::distance(map.trip().stops()[1].at, end) < .05 && !map.wantsStart, "The start came after the end");
+        menu(third, 1);
+        until([&] { return map.has_route() && atlas::distance(map.trip().stops()[0].at, third) < .05; }, "A new start has no way");
+        require(map.trip().stops().size() == 2 && atlas::distance(map.trip().stops()[0].at, third) < .05 && atlas::distance(map.trip().stops()[1].at, end) < .05, "Directions from a place did not change just the start");
+
+        // From a search result, and too far away to walk.
+        auto& search = *find<TextBox>(root);
+        window.focus_element(search);
+        search.set_text(L"cambridge");
+        until([&] { return list->items().count && list->items().label(0).starts_with(L"Cambridge, England"); }, "The town was not found");
+        require(list->select(0), "The town cannot be selected");
+        press(L"Directions");
+        until([&] { return map.has_route(); }, "Directions to a town lead nowhere");
+        require(map.trip().stops()[1].name.starts_with(L"Cambridge, England") && map.trip().stops().size() == 2, "Directions to a town did not change just the end");
         map.edit([&](atlas::Trip& trip) { trip.add({at(48, 16), L"Vienna"}); });
         require(!map.has_route() && !has(root, L"Get the roads, 40 MB"), "A walk to Vienna was offered");
         map.pop();

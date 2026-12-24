@@ -308,6 +308,11 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
     });
     sheet_->add(results_);
     sheet_->add(save_);
+    to_ = button(L"Directions", 0, Face::action, [this] {
+        if (const auto i = results_->selected()) { direct({spot(matches_[*i]).at, spot(matches_[*i]).label()}, map_->wantsStart); }
+    });
+    to_->set_enabled(false);
+    if (!file_.empty()) { sheet_->add(to_); }
     travel_ = std::make_shared<ui::RadioGroup>(L"Way to travel", std::vector<std::wstring>{L"Line", L"Walk", L"Cycle"}, 0, layout::Axis::horizontal);
     for (std::size_t i = 0; i < 3; ++i) {
         travel_->option(i).set_preferred_size({72, 33});
@@ -447,6 +452,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
             return;
         }
         save_->set_enabled(i.has_value());
+        to_->set_enabled(i.has_value());
         if (!i) { return; }
         auto id = matches_[*i];
         const auto chosen = spot(id);
@@ -545,8 +551,10 @@ void Atlas::arrange_results() {
                                    165.f + tools, std::clamp(b.height - 175.f, 165.f + tools, 427.f + tools));
     place(*sheet_, sheetLeft, 72, width, height);
     place(*results_, 13, 47, width - 26, height - 101 - tools);
-    place(*save_, 15, height - 49, (width - 30) / 2, 38);
-    place(*web_, width / 2, height - 49, (width - 30) / 2, 38);
+    const float web = (width - 30) * (to_->parent() ? .38f : .5f), rest = (width - 30 - web) / (to_->parent() ? 2 : 1);
+    place(*save_, 15, height - 49, rest, 38);
+    place(*to_, 15 + rest, height - 49, rest, 38);
+    place(*web_, width - 15 - web, height - 49, web, 38);
     const float way = std::min(72.f, (width - 120) / 3);
     for (std::size_t i = 0; i < 3; ++i) { travel_->option(i).set_preferred_size({way, 33}); }
     place(*travel_, 66, 8, 3 * way, 33);
@@ -574,6 +582,7 @@ void Atlas::choose_tools() {
     };
     const bool offline = panel_ == Panel::offline;
     for (const auto& tool : {save_, web_}) { show(tool, !trip && !offline); }
+    show(to_, !trip && !offline && !file_.empty());
     show(travel_, trip && !file_.empty());
     for (const auto& tool : {fetch_, names_, drop_}) { show(tool, offline); }
     for (const auto& tool : {up_, down_, remove_, import_, export_}) { show(tool, trip); }
@@ -959,7 +968,7 @@ void Atlas::find_way() {
     ++question_;
     navigator_.forget();
     if (travel == Travel::line || file_.empty()) { go_straight({}); return; }
-    if (stops.size() < 2) { go_straight(stops.empty() ? L"Click the map for the start." : L"Now click where to go."); return; }
+    if (stops.size() < 2) { go_straight(stops.empty() ? L"Click the map for the start." : map_->wantsStart ? L"Now click the start, or search for it." : L"Now click where to go, or search for it."); return; }
     const auto* region = navigator_.region(stops);
     if (!region) { go_straight(L"These stops are too far apart to walk or cycle."); return; }
     if (making_ && !navigator_.ready(*region)) {
@@ -1012,6 +1021,22 @@ void Atlas::get_roads() {
     find_way();
 }
 
+// A new start or a new end, as a menu or a search result asks.
+void Atlas::direct(Stop stop, bool start) {
+    const auto count = map_->trip().stops().size();
+    const bool waiting = map_->wantsStart && count == 1;
+    map_->edit([&](Trip& trip) {
+        if (count >= 2 || (waiting && !start)) { trip.remove(start ? 0 : count - 1); }
+        trip.add(std::move(stop));
+        if (start) { trip.move(trip.stops().size() - 1, 0); }
+    });
+    // Without a start, the next stop is it.
+    map_->wantsStart = !start && map_->trip().stops().size() == 1;
+    if (static_cast<Travel>(travel_->selected()) == Travel::line) { set_travel(Travel::walk); }
+    display(Panel::trip);
+    find_way();
+}
+
 void Atlas::message(const std::wstring& what) { MessageBoxW(hwnd(), what.c_str(), L"Composia Atlas", MB_OK | MB_ICONWARNING); }
 
 void Atlas::export_trip(std::filesystem::path path) {
@@ -1041,6 +1066,12 @@ void Atlas::map_menu(const ContextMenuEvent& e, Point p) {
     else {
         const auto index = static_cast<std::size_t>(under - stops.begin());
         choices.emplace_back(L"Remove " + under->label(), [this, index] { map_->edit([&](Trip& trip) { trip.remove(index); }); });
+    }
+    if (!file_.empty()) {
+        const auto* place = map_->near_place(p);
+        const Stop here = under != stops.end() ? *under : place ? Stop{place->at, place->name} : Stop{p, {}};
+        choices.emplace_back(L"Directions from here", [this, here] { direct(here, true); });
+        choices.emplace_back(L"Directions to here", [this, here] { direct(here, false); });
     }
     choices.emplace_back(L"Center here", [this, p] { map_->center(p); });
     choices.emplace_back(L"Copy " + position_text(p), [this, text = position_text(p)] {
