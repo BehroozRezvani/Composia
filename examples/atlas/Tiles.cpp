@@ -19,6 +19,7 @@ using Image = std::shared_ptr<const Tiles::Bytes>;
 
 Image decode(Tiles::Bytes bytes) {
     if (bytes.empty() || bytes.size() > 512 * 1024) { return {}; }
+    if (bytes.size() == 256 * 256 * 4) { return std::make_shared<const Tiles::Bytes>(std::move(bytes)); }   // Pixels already.
     auto factory = wil::CoCreateInstance<IWICImagingFactory>(CLSID_WICImagingFactory);
     wil::com_ptr<IWICStream> stream;
     wil::com_ptr<IWICBitmapDecoder> decoder;
@@ -45,7 +46,8 @@ struct Tiles::State {
         std::uint64_t seen{};   // The last request that wanted it.
     };
     HWND owner{};
-    Source source;
+    std::shared_ptr<const Source> source;
+    std::uint64_t map{};   // Counts the calls to use().
     std::mutex mutex;
     std::map<Tile, Entry> entries;
     std::vector<Tile> visible, pending, decoded;
@@ -63,22 +65,26 @@ struct Tiles::State {
             if (!owner) { return; }
             const auto key = pending.back();
             pending.pop_back();
-            auto& entry = entries.at(key);
-            entry.loading = entry.tried = true;
+            auto& wanted = entries.at(key);
+            wanted.loading = wanted.tried = true;
+            const auto from = source;
+            const auto current = map;
             lock.unlock();
             Image image;
             bool wait{};
             try {
-                auto result = source(key);
+                auto result = (*from)(key);
                 wait = result.wait;
                 if (!stop.stop_requested()) { image = decode(std::move(result.bytes)); }
             } catch (...) { LOG_CAUGHT_EXCEPTION(); }   // Leave the local map visible.
             lock.lock();
             if (!owner) { return; }
+            if (map != current) { continue; }
             if (wait) {
                 pending.clear();
                 retry = Clock::now() + std::chrono::minutes(5);
             }
+            auto& entry = entries.at(key);
             entry.loading = false;
             if (!entry.visible) { entries.erase(key); }
             else if (image) {
@@ -92,7 +98,19 @@ struct Tiles::State {
 
 Tiles::Tiles(HWND owner, Source source) : state_(std::make_unique<State>()) {
     state_->owner = owner;
-    state_->source = std::move(source);
+    state_->source = std::make_shared<const Source>(std::move(source));
+}
+
+void Tiles::use(Source source) {
+    auto& s = *state_;
+    std::lock_guard lock{s.mutex};
+    s.source = std::make_shared<const Source>(std::move(source));
+    ++s.map;
+    s.entries.clear();
+    s.visible.clear();
+    s.pending.clear();
+    s.decoded.clear();
+    s.retry = {};
 }
 
 Tiles::~Tiles() {

@@ -24,11 +24,13 @@ public:
     using Bytes = std::vector<unsigned char>;
     struct Result {
         Result(Bytes image = {}, bool pause = false) : bytes(std::move(image)), wait(pause) {}
-        Bytes bytes;     // A 256 x 256 PNG. Empty when there is none.
+        Bytes bytes;     // A 256 x 256 PNG or its BGRA pixels. Empty when there is none.
         bool wait{};     // Ask for nothing else for a few minutes.
     };
     using Source = std::function<Result(Tile)>;  // Called on up to two workers.
     explicit Tiles(HWND owner, Source source);
+    // Starts over with another map. Work in progress for the last one is dropped.
+    void use(Source source);
     ~Tiles();
     void stop();  // Detach on WM_DESTROY. Destruction joins the workers after the window closes.
     Tiles(const Tiles&) = delete;

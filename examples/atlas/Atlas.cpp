@@ -1,4 +1,5 @@
 #include "Atlas.hpp"
+#include <composia/Accessible.hpp>
 #include <composia/Application.hpp>
 #include <composia/TextLayout.hpp>
 #include <winrt/Windows.Foundation.h>
@@ -77,6 +78,16 @@ private:
     Draw draw_;
 };
 
+// One row of a menu, with a check mark for the choice in effect.
+void menu_row(ScopedSurfaceDraw& d, std::size_t, std::wstring_view name, Size size, ui::State s, const StyleTokens& t) {
+    const bool lit = s.selected || s.hovered;
+    const auto ink = lit && t.hover == t.background ? t.accentForeground : t.foreground;
+    const D2D1_ROUNDED_RECT row{{4, 2, size.width - 4, size.height - 2}, 7, 7};
+    if (lit) { d.context()->FillRoundedRectangle(row, d.solid_brush(t.hover == t.background ? t.accent : t.hover)); }
+    if (s.checked) { text(d, L"\uE73E", 13, ink, size.width - 36, 0, 22, size.height, true, true); }
+    text(d, name, 14, ink, 16, 0, size.width - 52, size.height);
+}
+
 enum class Face { icon, rail, pill, primary, action, link };
 std::shared_ptr<ui::Button> button(const wchar_t* title, wchar_t glyph, Face face, std::function<void()> action) {
     auto result = std::make_shared<ui::Button>(title, std::move(action));
@@ -123,10 +134,12 @@ void search_box(ScopedSurfaceDraw& d, TextBox& box, const StyleTokens& t) {
     if (box.focus_visible()) { d.context()->DrawLine({4, b.height - 1}, {b.width - 4, b.height - 1}, d.solid_brush(t.focus), 2); }
 }
 
-// The button that changes the map. It shows and names the other one, which pressing it brings.
+constexpr std::array layerNames{L"Streets", L"Drawn", L"Simple"};
+
+// The button that opens the choice of maps shows and names the one in use.
 class Overview {
 public:
-    void paint(ScopedSurfaceDraw& d, Map& map, const ui::State& s, const StyleTokens& t, Application& app) {
+    void paint(ScopedSurfaceDraw& d, Map& map, Layer layer, const ui::State& s, const StyleTokens& t, Application& app) {
         const auto& look = app.appearance();
         const auto generation = app.graphics().generation();
         const unsigned landColor = look.highContrast ? t.foreground : 0x74AA8B;
@@ -147,29 +160,30 @@ public:
         }
         auto* dc = d.context().get();
         card(d, {0, 0, 84, 80}, 10, t);
-        if (s.checked || s.disabled) { dc->DrawBitmap(bitmap_.get(), {8, 7, 76, 50}, 1, D2D1_INTERPOLATION_MODE_LINEAR, D2D1::RectF(0, 12, 72, 57)); }
-        else { streets(d, look.highContrast, t); }
-        text(d, s.disabled ? L"Offline" : s.checked ? L"Simple" : L"Streets", 12, s.disabled ? t.disabled : t.foreground, 8, 51, 68, 21, true);
+        if (layer == Layer::simple) { dc->DrawBitmap(bitmap_.get(), {8, 7, 76, 50}, 1, D2D1_INTERPOLATION_MODE_LINEAR, D2D1::RectF(0, 12, 72, 57)); }
+        else { streets(d, look.highContrast, layer == Layer::drawn && look.dark, t); }
+        text(d, layerNames[static_cast<std::size_t>(layer)], 12, s.disabled ? t.disabled : t.foreground, 8, 51, 68, 21, true);
         if (s.focusVisible || s.pressed || (s.hovered && !s.disabled)) {
             dc->DrawRoundedRectangle({{5, 4, 79, 74}, 9, 9}, d.solid_brush(t.focus), s.pressed ? 4.f : 2.f);
         }
     }
 private:
     // A few blocks in the colors of the street map.
-    static void streets(ScopedSurfaceDraw& d, bool contrast, const StyleTokens& t) {
+    static void streets(ScopedSurfaceDraw& d, bool contrast, bool night, const StyleTokens& t) {
+        const auto pick = [&](unsigned light, unsigned dark) { return d.solid_brush(contrast ? t.foreground : night ? dark : light); };
         auto* dc = d.context().get();
         dc->PushAxisAlignedClip({8, 7, 76, 50}, D2D1_ANTIALIAS_MODE_ALIASED);
         const auto unclip = wil::scope_exit([&] { dc->PopAxisAlignedClip(); });
-        dc->FillRectangle({8, 7, 76, 50}, d.solid_brush(contrast ? t.background : 0xE9E5DC));
+        dc->FillRectangle({8, 7, 76, 50}, d.solid_brush(contrast ? t.background : night ? 0x1C2226 : 0xE9E5DC));
         if (!contrast) {
-            dc->FillRectangle({46, 7, 76, 24}, d.solid_brush(0xBFE0B0));
-            dc->DrawLine({8, 46}, {34, 53}, d.solid_brush(0xA9D3DE), 12);
+            dc->FillRectangle({46, 7, 76, 24}, pick(0xBFE0B0, 0x1F3429));
+            dc->DrawLine({8, 46}, {34, 53}, pick(0xA9D3DE, 0x14303F), 12);
         }
-        auto* minor = d.solid_brush(contrast ? t.foreground : 0xFFFFFF);
+        auto* minor = pick(0xFFFFFF, 0x455059);
         for (const float x : {20.f, 58.f}) { dc->DrawLine({x, 5}, {x + 6, 52}, minor, 2); }
         for (const float y : {16.f, 40.f}) { dc->DrawLine({6, y + 3}, {78, y - 3}, minor, 2); }
-        dc->DrawLine({6, 34}, {78, 22}, d.solid_brush(contrast ? t.foreground : 0xF2A04C), 4);
-        dc->DrawLine({36, 5}, {44, 52}, d.solid_brush(contrast ? t.foreground : 0xF7D358), 3);
+        dc->DrawLine({6, 34}, {78, 22}, pick(0xF2A04C, 0x94683C), 4);
+        dc->DrawLine({36, 5}, {44, 52}, pick(0xF7D358, 0x6A6147), 3);
     }
     wil::com_ptr<ID2D1Bitmap> bitmap_;
     unsigned land_{}, water_{};
@@ -199,13 +213,12 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
           std::make_shared<ui::StyleScope>(std::nullopt, ElementLayout{Kind::canvas})),
       map_(std::make_shared<Map>(app)), rail_(std::make_shared<Surface>(0)),
       bar_(std::make_shared<Surface>(24)), zoom_(std::make_shared<Surface>(9)),
-      layers_(std::make_shared<ui::Toggle>(L"Street layer", online)),
+      layers_(std::make_shared<ui::Button>(L"Map", [this] { choose_layer(); })),
       search_(std::make_shared<TextBox>(TextBox::Options{.name=L"Search Atlas", .maxLength=96})),
       results_(std::make_shared<ui::List>(L"Places", ui::Items{}, 36, 64)),
       save_(button(L"Bookmark", 0, Face::action, [this] { bookmark(); })), file_(std::move(file)),
       pause_(app, [this] { keep(); }) {
-    map_->streets = online;
-    if (online) { map_->source = std::make_unique<Tiles>(hwnd(), Tiles::pictures()); }
+    if (online) { map_->source = std::make_unique<Tiles>(hwnd(), Tiles::Source{}); }
     composition_target().root().Children().InsertAtBottom(map_->layer);
     auto& root = elements().root();
     root.add(map_);
@@ -239,8 +252,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
             panel_ == Panel::cities ? L"Cities" : panel_ == Panel::countries ? L"Countries" : panel_ == Panel::trip ? L"Trip" : L"Places";
         text(d, title, 17, t.foreground, 20, 9, b.width - 75, 34);
         if (panel_ == Panel::trip ? !map_->has_stops() : matches_.empty()) {
-            const auto hint = panel_ == Panel::trip ? L"Click the map to add stops." :
- panel_ == Panel::saved ? L"Bookmark a result to save it here." :
+            const auto hint = panel_ == Panel::trip ? L"Click the map to add stops." : panel_ == Panel::saved ? L"Bookmark a result to save it here." :
                 panel_ == Panel::recent ? L"Places you visit will appear here." : L"No local matches. Try web search.";
             text(d, hint, 13, t.foreground, 12, 52, b.width - 24, 44, true);
         }
@@ -280,16 +292,16 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
     import_->set_tooltip(L"Open a route from a GPX file");
     export_->set_tooltip(L"Save the trip as a GPX route");
 
-    layers_->set_enabled(online);
+    layers_->set_enabled(map_->source != nullptr);
     layers_->set_cursor(Cursor::hand);
-    name_layer();
     layers_->set_renderer([this, overview = Overview{}](ScopedSurfaceDraw& d, const ui::Control&, ui::State s,
                                                        const StyleTokens& t) mutable {
-        overview.paint(d, *map_, s, t, application());
+        overview.paint(d, *map_, layer_, s, t, application());
     });
     root.add(layers_);
     auto home = button(L"Center on selected place or fit the world", L'\uE81D', Face::icon, [this] {
-        if (auto i = results_->selected()) { map_->locate(map_->world.places[matches_[*i]]); }
+        const auto i = results_->selected();
+        if (i && panel_ != Panel::trip) { map_->locate(map_->world.places[matches_[*i]]); }
         else { map_->fit(); }
     });
     auto center = std::make_shared<Surface>(22);
@@ -323,7 +335,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
     });
     root.add(scaleBar_);
     credit_ = button(L"\u00A9 OpenStreetMap contributors", 0, Face::link, [this] {
-        ShellExecuteW(hwnd(), L"open", L"https://www.openstreetmap.org/copyright", nullptr, nullptr, SW_SHOWNORMAL);
+        ShellExecuteW(hwnd(), L"open", layer_ == Layer::drawn ? L"https://openfreemap.org/" : L"https://www.openstreetmap.org/copyright", nullptr, nullptr, SW_SHOWNORMAL);
     });
     root.add(credit_);
 
@@ -342,18 +354,11 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
         }
     };
     map_->dismiss = [this] {
-        // The trip and the map are edited together.
+        // The trip is planned on the map.
         if (panel_ == Panel::closed || panel_ == Panel::trip) { return false; }
         display(Panel::closed);
         return true;
     };
-    connections_.push_back(layers_->on_change([this](bool value) {
-        map_->streets = value;
-        map_->zoom(0);   // Within what this layer can show.
-        map_->refresh();
-        name_layer();
-        pause_.start(std::chrono::seconds{1});
-    }));
     map_->tripChanged = [this] {
         if (panel_ == Panel::trip) { list_stops(results_->selected()); }
         pause_.start(std::chrono::seconds{1});
@@ -412,6 +417,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
         pause_.stop();
         keep();
     }));
+    show_layer(Layer::streets);
     restore();
     on_resize();
     on_appearance_changed();
@@ -437,8 +443,9 @@ void Atlas::on_resize() {
     place(*status_, 171, h - 49, 257, 39);
     place(*homeCard_, w - 59, h - 178, 48, 48);
     place(*zoom_, w - 59, h - 128, 48, 86);
-    place(*scaleBar_, w - 347, h - 36, w < 780 ? 0.f : 145.f, 33);
-    place(*credit_, w - 202, h - 36, 196, 33);
+    const float credit = layer_ == Layer::drawn ? 316.f : 196.f;
+    place(*scaleBar_, w - credit - 151, h - 36, w < 584 + credit ? 0.f : 145.f, 33);
+    place(*credit_, w - credit - 6, h - 36, credit, 33);
     ElementWindow::on_resize();
 }
 
@@ -493,9 +500,47 @@ void Atlas::display(Panel value) {
     else { filter(); }
 }
 
-// The tooltip and the picture name the map that a press brings.
-void Atlas::name_layer() {
-    layers_->set_tooltip(!map_->source ? L"Atlas started offline" : map_->streets ? L"Show the simple built-in map" : L"Show streets from OpenStreetMap");
+// ---- Maps
+
+void Atlas::show_layer(Layer choice) {
+    if (wanted_ != choice) { pause_.start(std::chrono::seconds{1}); }
+    wanted_ = choice;
+    const auto layer = layer_ = map_->source ? choice : Layer::simple;
+    const bool night = layer == Layer::drawn && application().appearance().dark && !application().appearance().highContrast;
+    map_->streets = layer != Layer::simple;
+    map_->pale = !night;
+    map_->closer = map_->source ? L"Choose Streets to look closer" : L"";
+    if (layer == Layer::streets) { map_->source->use(Tiles::pictures()); }
+    if (layer == Layer::drawn) {
+        if (!drawn_) { drawn_ = std::make_shared<Drawn>([server = std::make_shared<ShapeServer>()](Tile key) { return server->get(key); }); }
+        map_->source->use([drawn = drawn_, night](Tile key) { return drawn->picture(key, night); });
+    }
+    map_->zoom(0);   // Within what this layer can show.
+    map_->refresh();
+    const auto name = [](Element& element, std::wstring value) {
+        auto a = *element.accessibility();
+        a.name = std::move(value);
+        element.set_accessibility(std::move(a));
+    };
+    name(*layers_, std::wstring{L"Map: "} + layerNames[static_cast<std::size_t>(layer_)]);
+    name(*credit_, layer_ == Layer::drawn ? L"OpenFreeMap \u00A9 OpenMapTiles Data from OpenStreetMap" : L"\u00A9 OpenStreetMap contributors");
+    layers_->set_tooltip(L"Choose the map");
+    layers_->invalidate();
+    on_resize();
+}
+
+void Atlas::choose_layer() {
+    static constexpr std::array about{L"Streets, pictures from OpenStreetMap", L"Drawn, also dark", L"Simple, built in"};
+    ui::Items items{about.size(), [](std::size_t i) { return std::wstring{about[i]}; }};
+    items.command = [this](std::size_t i) { return std::make_shared<ui::Command>([this, i] { show_layer(static_cast<Layer>(i)); }); };
+    items.checked = [this](std::size_t i) { return std::optional{static_cast<Layer>(i) == layer_}; };
+    if (!layerMenu_) {
+        layerMenu_ = std::make_unique<ui::ContextMenu>(L"Choose the map", items, 36.f, 300.f, 300.f);
+        layerMenu_->set_row_renderer(menu_row);
+    } else { layerMenu_->set_items(items); }
+    layerMenu_->set_tokens(palette(application().appearance()));
+    const auto b = layers_->viewport_bounds();
+    layerMenu_->show(*this, layout::Point{b.x + 4, b.y - 36.f * static_cast<float>(about.size()) - 8});
 }
 
 // ---- The trip
@@ -571,12 +616,7 @@ void Atlas::map_menu(const ContextMenuEvent& e, Point p) {
     items.command = [choices](std::size_t i) { return std::make_shared<ui::Command>(choices[i].second); };
     if (!menu_) {
         menu_ = std::make_unique<ui::ContextMenu>(L"Map", items, 36.f, 300.f, 270.f);
-        menu_->set_row_renderer([](ScopedSurfaceDraw& d, std::size_t, std::wstring_view name, Size size, ui::State s, const StyleTokens& t) {
-            const bool lit = s.selected || s.hovered;
-            const D2D1_ROUNDED_RECT row{{4, 2, size.width - 4, size.height - 2}, 7, 7};
-            if (lit) { d.context()->FillRoundedRectangle(row, d.solid_brush(t.hover == t.background ? t.accent : t.hover)); }
-            text(d, name, 14, lit && t.hover == t.background ? t.accentForeground : t.foreground, 16, 0, size.width - 28, size.height);
-        });
+        menu_->set_row_renderer(menu_row);
     } else { menu_->set_items(items); }
     menu_->set_tokens(palette(application().appearance()));
     menu_->show(*this, *map_, e);
@@ -586,7 +626,7 @@ void Atlas::map_menu(const ContextMenuEvent& e, Point p) {
 
 void Atlas::keep() {
     if (file_.empty()) { return; }
-    Kept kept{map_->trip(), {}, {}, map_->view, map_->streets || !map_->source};
+    Kept kept{map_->trip(), {}, {}, map_->view, wanted_};
     const auto& places = map_->world.places;
     for (const auto& place : places) { if (place.saved) { kept.saved.push_back({place.at, place.name}); } }
     for (const auto id : recent_) { kept.recent.push_back({places[id].at, places[id].name}); }
@@ -611,7 +651,7 @@ void Atlas::restore() {
     }
     for (const auto& stop : kept.recent) { if (const auto id = find(stop)) { recent_.push_back(*id); } }
     if (kept.view) { map_->view.center = kept.view->center; map_->view.zoom = kept.view->zoom; }
-    if (!kept.streets && map_->source) { layers_->set_checked(false); }
+    if (kept.layer != wanted_) { show_layer(kept.layer); }
     if (!kept.trip.empty()) { map_->set_trip(kept.trip); }
 }
 
@@ -714,6 +754,7 @@ void Atlas::on_appearance_changed() {
     style.selectionColor = rgb(t.accent);
     style.selectedTextColor = rgb(t.accentForeground);
     search_->set_style(style);
+    if (layer_ == Layer::drawn) { show_layer(wanted_); }   // In the colors of the new theme.
     map_->refresh();
 }
 

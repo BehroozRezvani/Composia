@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Trip.hpp"
+#include "Drawn.hpp"
 #include "Tiles.hpp"
 #include <composia/Controls.hpp>
 #include <composia/ElementWindow.hpp>
@@ -41,7 +42,9 @@ public:
     void clear();
     void add_stop(Point);   // Takes the name of a place under it.
     std::wstring summary() const;
-    bool streets{true};
+    bool streets{true};      // Tiles over the built-in map.
+    bool pale{true};         // Their colors, for what is drawn on them.
+    std::wstring closer;     // What to say where the built-in map ends.
     std::unique_ptr<Tiles> source;
     void arrived();
     void directions() const;
@@ -89,6 +92,9 @@ public:
     // Asks for a file with the system dialog when the path is empty.
     void export_trip(std::filesystem::path = {});
     void import_trip(std::filesystem::path = {});
+    // Remembers the choice. Offline, only the simple map shows.
+    void show_layer(Layer);
+    [[nodiscard]] Layer layer() const noexcept { return layer_; }
 private:
     enum class Panel { closed, places, saved, recent, cities, countries, trip };
     void display(Panel panel);
@@ -104,7 +110,7 @@ private:
     void remove_stop();
     void map_menu(const composia::ContextMenuEvent&, Point);
     void choose_tools();
-    void name_layer();
+    void choose_layer();
     void keep();
     void restore();
     void message(const std::wstring&);
@@ -114,14 +120,16 @@ private:
     std::shared_ptr<Map> map_;
     std::shared_ptr<composia::Element> rail_, bar_, sheet_, status_, scaleBar_, zoom_, homeCard_;
     std::shared_ptr<composia::controls::Button> cities_, countries_, add_, credit_, undo_, clear_;
-    std::shared_ptr<composia::controls::Toggle> layers_;
+    std::shared_ptr<composia::controls::Button> layers_;
     std::shared_ptr<composia::TextBox> search_;
     std::shared_ptr<composia::controls::List> results_;
     std::shared_ptr<composia::controls::Button> save_, web_, up_, down_, remove_, export_, import_, shut_;
-    std::unique_ptr<composia::controls::ContextMenu> menu_;
+    std::unique_ptr<composia::controls::ContextMenu> menu_, layerMenu_;
     std::filesystem::path file_;
     composia::Timer pause_;
     Panel panel_{Panel::closed};
+    Layer wanted_{Layer::streets}, layer_{Layer::simple};   // As chosen, and as shown.
+    std::shared_ptr<Drawn> drawn_;
     std::vector<std::size_t> recent_;
     std::optional<std::wstring> lastQuery_;
     std::vector<std::size_t> matches_;

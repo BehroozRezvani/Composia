@@ -11,6 +11,10 @@ the embedded Natural Earth map.
 - Drag the map to pan, or roll the wheel to zoom at the pointer, down to
   street names, shops and house numbers. With the map focused, use arrows to pan, Shift for a larger step, + and − to zoom, and
   Home or **World** for the world view. The scale is local to the map center.
+- The button at the lower left chooses the map. **Streets** shows
+  OpenStreetMap's own pictures. **Drawn** is drawn by Atlas, in the language
+  and the light or dark theme of Windows. **Simple** is built in and asks
+  nothing of any server.
 - Press Ctrl+F or click **Search Atlas**. Type a city or country name, or
   paste decimal coordinates such as `51.5074, -0.1278`. Enter selects the
   first match. Use the arrows to browse. **Cities** and **Countries** open
@@ -44,8 +48,7 @@ By default, Atlas requests tiles for the visible area from the
 OSM Foundation's [standard tile service](https://operations.osmfoundation.org/policies/tiles/).
 The service receives your IP address and which tiles you view. Windows
 manages the HTTP cache. Searches as you type and distance calculations
-run locally. The button at the lower left switches to the **Simple**
-embedded map, which asks nothing of any server, and back to **Streets**.
+run locally.
 
 The map uses Web Mercator to about 85° north and south. A `VirtualSurface`
 retains the viewport and a margin drawn locally. Natural Earth fills in while
@@ -61,6 +64,27 @@ To change providers, set `COMPOSIA_ATLAS_TILE_URL` to an HTTPS template
 with `{z}`, `{x}` and `{y}` for 256 × 256 PNG tiles. For a local server,
 `http://127.0.0.1:8080/{z}/{x}/{y}.png` also works. Check the provider's
 terms and update the attribution if needed.
+
+## The drawn map
+
+OpenFreeMap © OpenMapTiles. Data from
+[OpenStreetMap](https://www.openstreetmap.org/copyright).
+For the **Drawn** map, Atlas requests tiles from
+[OpenFreeMap](https://openfreemap.org/), which receives your IP address and
+which tiles you view.
+
+A tile holds shapes and names instead of a picture, as
+[Mapbox vector tiles](https://github.com/mapbox/vector-tile-spec) in the
+[OpenMapTiles schema](https://openmaptiles.org/schema/).
+`Shapes.cpp` reads one and `Cartography.cpp` draws it with Direct2D into the
+same 256-pixel tiles that the pictures come in, on the same two workers. The
+shapes end at level 14. Closer levels draw a smaller piece larger, so the map
+stays sharp down to house numbers. A name that crosses the edge of a tile is
+placed alike by both neighbors.
+
+To use another server, set `COMPOSIA_ATLAS_SHAPE_URL` to the HTTPS address of
+its TileJSON, or to a template with `{z}`, `{x}` and `{y}`. A local server
+works as above.
 
 ## Map data
 

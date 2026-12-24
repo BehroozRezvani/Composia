@@ -188,7 +188,7 @@ bool Map::on_context_menu(const ContextMenuEvent& e) {
 
 std::wstring Map::summary() const {
     if (trip_.stops().size() == 1) { return L"1 stop"; }
-    if (trip_.empty() && source && !streets && view.zoom >= simpleZoom * .99) { return L"Choose Streets to look closer"; }
+    if (trip_.empty() && !closer.empty() && !streets && view.zoom >= simpleZoom * .99) { return closer; }
     if (!trip_.empty()) { return std::format(L"{} stops   ·   {}", trip_.stops().size(), distance_text(length_)); }
     return std::format(L"{:.5f}° {}   {:.5f}° {}", std::abs(latitude(view.center.y)), view.center.y <= 180 ? L"N" : L"S",
                        std::abs(view.center.x - 180), view.center.x >= 180 ? L"E" : L"W");
@@ -428,8 +428,8 @@ void Map::tile(ScopedSurfaceDraw& draw, const RECT& tile) {
         if (parts.size() < 4) { parts.clear(); }
     }
     const bool data = !parts.empty();
-    // The street map is light in either theme.
-    const auto accent = look.highContrast ? c.hotlight : look.dark && !data ? 0xFFAD80u : 0xCA432Bu;
+    // The street pictures are light in either theme.
+    const auto accent = look.highContrast ? c.hotlight : look.dark && !(data && pale) ? 0xFFAD80u : 0xCA432Bu;
     if (data) {
         const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
@@ -492,7 +492,7 @@ void Map::tile(ScopedSurfaceDraw& draw, const RECT& tile) {
             leg(a, b);
         }
         dc->FillEllipse({p, 7, 7}, draw.solid_brush(accent));
-        dc->FillEllipse({p, 3, 3}, draw.solid_brush(data ? 0xFFFFFF : land));
+        dc->FillEllipse({p, 3, 3}, draw.solid_brush(data && pale ? 0xFFFFFF : land));
     }
 }
 }

@@ -140,6 +140,23 @@ int tiles(const testing::Options& options) {
     const auto held = [&](int row) { int n{}; for (int x = 0; x < 50; ++x) { n += map.source->pixels({10, x, row}) != nullptr; } return n; };
     require(held(4) == 50 && held(3) == 50 && held(2) == 50 && held(0) == 28 && held(1) == 0, "The tiles kept out of view are not the last ones, or not bounded");
 
+    // Another map starts over, and a picture of the last one that comes late is dropped.
+    gate->calls = 0;
+    gate->release.ResetEvent();
+    const atlas::Tile same{3, 1, 1};
+    map.source->use([gate](atlas::Tile) { gate->start.SetEvent(); gate->release.wait(5000); ++gate->calls; return blue(); });
+    map.source->request({same});
+    require(gate->start.wait(5000), "The first map did not start");
+    map.source->use([](atlas::Tile) { return atlas::Tiles::Bytes(256 * 256 * 4, 7); });
+    require(!map.source->pixels({10, 0, 4}), "The last map still shows");
+    map.source->request({same});
+    const auto soon = GetTickCount64() + 5000;
+    while (!map.source->pixels(same)) { require(GetTickCount64() < soon, "The next map never came"); Sleep(1); }
+    gate->release.SetEvent();
+    while (!gate->calls) { require(GetTickCount64() < soon, "The first map did not end"); Sleep(1); }
+    Sleep(20);
+    require((*map.source->pixels(same))[0] == 7, "A late picture of the last map took the place of the new one");
+
     // Close with both workers blocked. The third request must never start.
     map.source.reset();
     gate->calls = 0;
@@ -155,6 +172,189 @@ int tiles(const testing::Options& options) {
     gate->release.SetEvent();
     map.source.reset();
     require(gate->calls == 2, "The closed map kept downloading tiles");
+    return 0;
+}
+
+// ---- The drawn map
+
+// Writes vector tiles as a map server would, so that no test needs one.
+using Bytes = std::vector<unsigned char>;
+void varint(Bytes& out, std::uint64_t value) {
+    for (; value > 127; value >>= 7) { out.push_back(static_cast<unsigned char>(value | 128)); }
+    out.push_back(static_cast<unsigned char>(value));
+}
+void field(Bytes& out, unsigned id, std::uint64_t value) { varint(out, id << 3); varint(out, value); }
+template<class Range> void block(Bytes& out, unsigned id, const Range& bytes) {
+    varint(out, id << 3 | 2);
+    varint(out, bytes.size());
+    out.insert(out.end(), bytes.begin(), bytes.end());
+}
+enum class Form { point = 1, line, area };
+struct Feature {
+    Form form{};
+    std::vector<std::pair<std::string, std::string>> tags;   // Digits become a number.
+    std::vector<D2D1_POINT_2F> points;                       // Across the tile from 0 to 1.
+};
+void layer(Bytes& tile, std::string_view name, const std::vector<Feature>& features) {
+    Bytes out, keys, values;
+    std::uint64_t tags{};
+    field(out, 15, 2);
+    block(out, 1, name);
+    for (const auto& feature : features) {
+        Bytes shape, pairs, steps;
+        for (const auto& [key, value] : feature.tags) {
+            varint(pairs, tags);
+            varint(pairs, tags++);
+            block(keys, 3, key);
+            Bytes stored;
+            if (!value.empty() && std::ranges::all_of(value, [](char c) { return c >= '0' && c <= '9'; }) && key != "housenumber") { field(stored, 5, std::stoull(value)); }
+            else { block(stored, 1, value); }
+            block(values, 4, stored);
+        }
+        int x{}, y{};
+        for (std::size_t i = 0; i < feature.points.size(); ++i) {
+            if (i < 2) { varint(steps, i ? (feature.points.size() - 1) << 3 | 2 : 1 << 3 | 1); }
+            for (const auto& [to, from] : {std::pair{std::lround(feature.points[i].x * 4096), &x}, {std::lround(feature.points[i].y * 4096), &y}}) {
+                const int by = static_cast<int>(to) - *from;
+                varint(steps, static_cast<std::uint32_t>(by << 1 ^ by >> 31));
+                *from = static_cast<int>(to);
+            }
+        }
+        if (feature.form == Form::area) { varint(steps, 1 << 3 | 7); }
+        block(shape, 2, pairs);
+        field(shape, 3, static_cast<std::uint64_t>(feature.form));
+        block(shape, 4, steps);
+        block(out, 2, shape);
+    }
+    out.insert(out.end(), keys.begin(), keys.end());
+    out.insert(out.end(), values.begin(), values.end());
+    block(tile, 3, out);
+}
+
+// A town with one long street through its row of tiles, and a lane and a lake of its own in every tile.
+constexpr atlas::Tile town{14, 8186, 5447};
+Bytes countryside(atlas::Tile key) {
+    Bytes tile;
+    const float across = std::exp2(static_cast<float>(key.z - town.z));
+    const auto here = [&](double x, double y) { return D2D1_POINT_2F{static_cast<float>(x * across - key.x), static_cast<float>(y * across - key.y)}; };
+    std::vector<Feature> places;
+    for (const auto& [name, kind, at] : {std::tuple{"Testford", "town", here(town.x + .98, town.y + .3)}, {"Old Mill", "quarter", here(town.x - .5, town.y + .5)}}) {
+        if (at.x > -.5f && at.x < 1.5f && at.y > -.5f && at.y < 1.5f) { places.push_back({Form::point, {{"class", kind}, {"name", name}, {"rank", "3"}}, {at}}); }
+    }
+    layer(tile, "place", places);
+    layer(tile, "water", {{Form::area, {{"class", "lake"}}, {{.6f, .6f}, {.9f, .6f}, {.9f, .9f}, {.6f, .9f}}}});
+    const std::vector<D2D1_POINT_2F> road{{-.02f, .5f}, {.5f, .5f}, {1.02f, .5f}}, lane{{.1f, .8f}, {.5f, .8f}};
+    layer(tile, "transportation", {{Form::line, {{"class", "primary"}}, road}, {Form::line, {{"class", "minor"}}, lane}});
+    if (key.z == town.z) {
+        const std::string street = key.y == town.y ? "Long Stra\xC3\x9F""e" : "";
+        layer(tile, "transportation_name", {{Form::line, {{"class", "primary"}, {"name", street}}, road},
+            {Form::line, {{"class", "minor"}, {"name", "Lane " + std::to_string(key.x) + " " + std::to_string(key.y)}}, lane}});
+        layer(tile, "housenumber", {{Form::point, {{"housenumber", "12"}}, {{.3f, .3f}}}});
+    }
+    return tile;
+}
+
+int shapes(const testing::Options&) {
+    using atlas::Caption, atlas::Ink;
+    const D2D1_POINT_2F middle{.5f, .25f};
+    const std::vector<D2D1_POINT_2F> line{{0, 0}, {1, 1}}, square{{0, 0}, {.5f, 0}, {.5f, .5f}, {0, .5f}};
+    Bytes tile;
+    layer(tile, "place", {{Form::point, {{"class", "city"}, {"name", "\xE6\x9D\xB1\xE4\xBA\xAC"}, {"name:latin", "Tokio"}, {"name:nonlatin", "\xE6\x9D\xB1\xE4\xBA\xAC"}, {"name:en", "Tokyo"}, {"rank", "1"}}, {middle}},
+        {Form::point, {{"class", "town"}, {"name", "K\xC3\xB6ln"}, {"name:latin", "K\xC3\xB6ln"}}, {middle}},
+        {Form::point, {{"class", "unheard-of"}, {"name", "Nowhere"}}, {middle}}, {Form::point, {{"class", "city"}}, {middle}}});
+    layer(tile, "poi", {{Form::point, {{"class", "railway"}, {"subclass", "station"}, {"name", "Bank"}, {"name:en", "Bank station"}, {"rank", "9"}}, {middle}},
+        {Form::point, {{"class", "shop"}, {"name", "A shop"}}, {middle}}});
+    layer(tile, "transportation", {{Form::line, {{"class", "motorway"}, {"ramp", "1"}}, line}, {Form::line, {{"class", "primary"}, {"brunnel", "tunnel"}}, line},
+        {Form::line, {{"class", "transit"}, {"brunnel", "tunnel"}}, line}, {Form::line, {{"class", "path"}, {"subclass", "corridor"}}, line}});
+    layer(tile, "transportation_name", {{Form::line, {{"class", "minor"}, {"name", "Beak Street"}}, line}, {Form::line, {{"class", "path"}, {"name", "Station;Platform 1"}}, line}});
+    layer(tile, "building", {{Form::area, {{"height", "12"}}, square}});
+    layer(tile, "housenumber", {{Form::point, {{"housenumber", "221b"}}, {middle}}});
+    const auto read = atlas::read_shapes(tile, "en");
+    const auto count = [&](Ink ink) { return read.paths[static_cast<std::size_t>(ink)].size(); };
+    const auto text = [&](Caption kind) {
+        const auto found = std::ranges::find(read.texts, kind, &atlas::Shapes::Text::kind);
+        require(found != read.texts.end(), "A name is missing");
+        return *found;
+    };
+    require(text(Caption::city).name == L"Tokyo" && text(Caption::city).local == L"\u6771\u4EAC" && text(Caption::town).name == L"K\u00F6ln" && text(Caption::town).local.empty(),
+        "A place does not have its name in the reader's language");
+    require(atlas::read_shapes(tile, "fr").texts.front().name == L"Tokio", "A language without a name of its own did not fall back to Latin letters");
+    require(text(Caption::station).name == L"Bank" && text(Caption::street).name == L"Beak Street" && text(Caption::number).name == L"221b" && read.texts.size() == 5,
+        "A name that belongs on the map is wrong, or one that does not was kept");
+    const auto at = read.points[text(Caption::station).first];
+    require(at.x == middle.x && at.y == middle.y, "A place moved");
+    require(count(Ink::building) == 1 && count(Ink::motorway) == 1 && count(Ink::primary) == 1 && !count(Ink::rail) && !count(Ink::path) &&
+        read.paths[static_cast<std::size_t>(Ink::motorway)][0].ramp && read.paths[static_cast<std::size_t>(Ink::primary)][0].tunnel, "The lines of the map are wrong");
+
+    // Damage must not lead out of the data. The sanitizer build watches this closely.
+    const auto whole = countryside(town);
+    for (std::size_t size = 0; size < whole.size(); ++size) { (void)atlas::read_shapes(std::span{whole}.first(size), "en"); }
+    for (std::size_t i = 0; i < whole.size(); ++i) {
+        for (const unsigned char value : {0, 127, 128, 255}) {
+            auto damaged = whole;
+            damaged[i] = value;
+            const auto kept = atlas::read_shapes(damaged, "en");
+            require(std::ranges::all_of(kept.texts, [&](const auto& t) { return t.count && t.first + t.count <= kept.points.size(); }), "A damaged name points past the end");
+        }
+    }
+    return 0;
+}
+
+int drawing(const testing::Options&) {
+    using atlas::Caption, atlas::Cartography, atlas::Tile;
+    const auto com = wil::CoInitializeEx(COINIT_MULTITHREADED);
+    require(Cartography::source({19, 32 * town.x + 31, 32 * town.y}) == town && Cartography::source({15, 2 * town.x, 2 * town.y + 1}) == town &&
+        Cartography::source({14, 2 * 4093 + 1, 5}) == Tile{13, 4093, 2} && Cartography::source({0, 0, 0}) == Tile{0, 0, 0}, "A picture comes from the wrong shapes");
+    const Tile east{town.z, town.x + 1, town.y};
+    const auto left = atlas::read_shapes(countryside(town), "en"), right = atlas::read_shapes(countryside(east), "en");
+    const Cartography maps;
+    for (const int level : {15, 16, 17}) {
+        const float side = 256.f * static_cast<float>(1 << (level - town.z));
+        const auto here = maps.place(left, town, level), there = maps.place(right, east, level);
+        const auto named = [](const std::vector<Cartography::Name>& names, std::wstring_view text) { return std::ranges::find(names, text, &Cartography::Name::text); };
+        // The town's name lies across the edge, whole, at the same place for both.
+        if (level == 15) {
+            const auto a = named(here, L"Testford"), b = named(there, L"Testford");
+            require(a != here.end() && b != there.end() && std::abs(a->x - b->x - side) < .1f && std::abs(a->y - b->y) < .1f && a->x + a->width / 2 > side,
+                "Two neighbors disagree about a name on their edge");
+        }
+        // The street goes on in both, and only one of them names it near the edge.
+        const auto streets = [&](const std::vector<Cartography::Name>& names, float edge) {
+            return std::ranges::count_if(names, [&](const auto& n) { return n.kind == Caption::street && n.text.starts_with(L"Long") && std::abs(n.x - edge) < 170; });
+        };
+        require(streets(here, side) + streets(there, 0) <= 1, "A street is named twice at the edge of two tiles");
+        for (const auto* names : {&here, &there}) {
+            for (const auto& name : *names) {
+                if (name.kind != Caption::street) { continue; }
+                require(name.x - name.width / 2 >= 0 && name.x + name.width / 2 <= side && name.angle == 0, "A street's name is cut at the edge of its tile, or not on the street");
+            }
+        }
+        require(named(here, L"Long Stra\u00DFe") != here.end() || named(there, L"Long Stra\u00DFe") != there.end(), "The main street has no name");
+    }
+    const auto numbers = [&](int level) { const auto names = maps.place(left, town, level); return std::ranges::count(names, Caption::number, &Cartography::Name::kind); };
+    require(numbers(19) == 1 && !numbers(16), "House numbers show too far out, or not at all");
+
+    // The middle of the lake, and of the road, in both themes.
+    const Tile lake{16, 4 * town.x + 3, 4 * town.y + 3}, road{16, 4 * town.x + 1, 4 * town.y + 2};
+    const auto color = [&](Tile picture, int x, int y, bool dark) {
+        const auto pixels = maps.draw(left, {}, town, picture, dark);
+        require(pixels.size() == 256 * 256 * 4, "A picture has the wrong size");
+        const auto* p = &pixels[static_cast<std::size_t>(y * 256 + x) * 4];
+        return static_cast<unsigned>(p[2] << 16 | p[1] << 8 | p[0]);
+    };
+    require(color(lake, 80, 80, false) == 0xA9D3E5 && color(lake, 80, 80, true) == 0x14303F && color(road, 40, 0, false) == 0xFFE6A1 && color(road, 40, 0, true) == 0x6A6147,
+        "A shape is missing or has the wrong color");
+    // The same lake from the coarsest shapes that hold it, for places without their own.
+    require(color({19, 32 * town.x + 24, 32 * town.y + 24}, 9, 9, false) == 0xA9D3E5, "The closest level lost the shapes");
+
+    // One shape tile makes many pictures, and one that is missing is not asked for at once again.
+    std::atomic<int> asked{};
+    atlas::Drawn drawn{[&](Tile key) { ++asked; return atlas::Http::Answer{key == town ? countryside(key) : Bytes{}, key.x > town.x + 1 ? 429u : 200u}; }};
+    require(!drawn.picture(lake, false).empty() && !drawn.picture(road, true).empty() && asked == 1, "Two pictures did not share their shapes");
+    const Tile gone{16, lake.x + 4, lake.y};
+    require(drawn.picture(gone, false).empty() && drawn.picture(gone, true).empty() && asked == 2, "A missing tile was asked for twice in a row");
+    require(drawn.picture({16, lake.x + 8, lake.y}, false).empty() && drawn.picture({16, lake.x - 8, lake.y}, false).empty() && asked == 3 && !drawn.picture(lake, true).empty(),
+        "A server that asked for quiet did not get it");
     return 0;
 }
 
@@ -194,14 +394,15 @@ int trips(const testing::Options&) {
             "A file that is not GPX gave a trip");
 
     // What is kept between runs.
-    atlas::Kept kept{trip, {{at(35.6897, 139.6922), L"T\u014Dky\u014D"}}, {trip.stops()[0]}, atlas::View{{}, at(10, 20), 12.5}, false};
+    atlas::Kept kept{trip, {{at(35.6897, 139.6922), L"T\u014Dky\u014D"}}, {trip.stops()[0]}, atlas::View{{}, at(10, 20), 12.5}, atlas::Layer::simple};
     const auto again = atlas::read_kept(atlas::write_kept(kept));
     require(again.trip.stops().size() == 3 && again.saved.size() == 1 && again.saved[0].name == L"T\u014Dky\u014D" && again.recent.size() == 1 &&
-            again.view && again.view->zoom == 12.5 && std::abs(again.view->center.x - 200) < 1e-5 && !again.streets, "The saved state changed");
+            again.view && again.view->zoom == 12.5 && std::abs(again.view->center.x - 200) < 1e-5 && again.layer == atlas::Layer::simple, "The saved state changed");
     const auto damaged = atlas::read_kept("view 1\nstop 200 0 x\nstop 1 2\nnew-thing 4\n\nsaved a b c\nview 5 5 0\nrecent 3 4 Named place\r\n");
     require(damaged.trip.stops().size() == 1 && damaged.saved.empty() && !damaged.view && damaged.recent.size() == 1 &&
-            damaged.recent[0].name == L"Named place" && damaged.streets, "A damaged file was not read as far as it goes");
-    require(atlas::read_kept("streets 0\n").streets, "A layer turned off by a button that did not say so stayed off");
+            damaged.recent[0].name == L"Named place" && damaged.layer == atlas::Layer::streets, "A damaged file was not read as far as it goes");
+    require(atlas::read_kept(atlas::write_kept({{}, {}, {}, {}, atlas::Layer::drawn})).layer == atlas::Layer::drawn, "The drawn map was not kept");
+    require(atlas::read_kept("streets 0\n").layer == atlas::Layer::streets, "A layer turned off by a button that did not say so stayed off");
     return 0;
 }
 
@@ -297,38 +498,69 @@ int planning(const testing::Options& options) {
     return 0;
 }
 
-// Online, with a tile server that is never there.
+// Neither address is allowed, so nothing here ever goes online.
+void stay_local() {
+    THROW_IF_WIN32_BOOL_FALSE(SetEnvironmentVariableW(L"COMPOSIA_ATLAS_TILE_URL", L"none"));
+    THROW_IF_WIN32_BOOL_FALSE(SetEnvironmentVariableW(L"COMPOSIA_ATLAS_SHAPE_URL", L"none"));
+}
+
+// The choice of maps, and what a run without a connection makes of it.
 int layers(const testing::Options& options) {
+    using atlas::Layer;
     testing::reset_keyboard();
-    THROW_IF_WIN32_BOOL_FALSE(SetEnvironmentVariableW(L"COMPOSIA_ATLAS_TILE_URL", L"http://127.0.0.1:9/{z}/{x}/{y}.png"));
+    stay_local();
     const auto file = std::filesystem::temp_directory_path() / (L"composia-atlas-layers-" + std::to_wstring(GetCurrentProcessId())) / L"atlas.txt";
     const auto cleanup = wil::scope_exit([&] { std::error_code error; std::filesystem::remove_all(file.parent_path(), error); });
     Application app{options.warp};
-    for (const bool first : {true, false}) {
-        atlas::Atlas window{app, true, file};
+    const auto run = [&](bool online, Layer expected, auto&& body) {
+        atlas::Atlas window{app, online, file};
         window.show(SW_SHOWNOACTIVATE);
         auto& root = window.elements().root();
         auto& map = dynamic_cast<atlas::Map&>(*root.children().front());
-        auto& layer = *find<controls::Toggle>(root, L"Street layer");
         const auto paint = [&] { window.invalidate(); UpdateWindow(window.hwnd()); window.rethrow_callback_error(); app.commit(); };
+        const auto settle = [&] { for (int i = 0; i < 3; ++i) { app.post([] { PostQuitMessage(0); }); app.run(); } window.rethrow_callback_error(); };
         paint();
-        require(map.streets == first && layer.checked() == first && layer.enabled(), "Atlas did not start on the layer it was left on");
-        const auto press = [&] {
-            require(window.focus_element(layer) && window.elements().key({VK_SPACE, true}) && window.elements().key({VK_SPACE, false}), "The layer button did not take a key");
+        require(window.layer() == expected && map.streets == (expected != Layer::simple), "Atlas did not start on the map it was left on");
+        // By keyboard, down to a row of the menu.
+        const auto choose = [&](std::wstring_view now, int row, std::size_t rows) {
+            auto* button = find<controls::Button>(root, now);
+            require(button && window.focus_element(*button) && window.elements().key({VK_RETURN, true}), "The map button does not say which map is in use, or took no key");
+            settle();
+            const auto popup = FindWindowExW(nullptr, nullptr, nullptr, L"Choose the map");
+            RECT box{};
+            require(popup && IsWindowVisible(popup) && GetClientRect(popup, &box) && std::lround(static_cast<float>(box.bottom) / window.scale() / 36) == static_cast<long>(rows), "The choice of maps did not open, or offers a map that cannot show");
+            for (int i = 0; i <= row; ++i) { PostMessageW(popup, WM_KEYDOWN, VK_DOWN, 1); }
+            PostMessageW(popup, WM_KEYDOWN, VK_RETURN, 1);
+            settle();
             paint();
         };
-        if (first) {
-            map.zoom(10);
-            press();
-            require(!map.streets && map.view.zoom <= atlas::Map::simpleZoom * 1.01 && map.summary() == L"Choose Streets to look closer" &&
-                layer.tooltip() == L"Show streets from OpenStreetMap", "The simple map did not say where to find more");
-        } else {
-            press();
-            require(map.streets && layer.tooltip() == L"Show the simple built-in map" && map.summary() != L"Choose Streets to look closer", "The streets did not come back");
-        }
+        body(window, map, choose);
         THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd()));
         window.rethrow_callback_error();
-    }
+    };
+    run(true, Layer::streets, [&](atlas::Atlas& window, atlas::Map& map, auto&& choose) {
+        map.zoom(10);
+        choose(L"Map: Streets", 2, 3);
+        require(window.layer() == Layer::simple && !map.streets && map.view.zoom <= atlas::Map::simpleZoom * 1.01 && map.summary() == L"Choose Streets to look closer",
+            "The simple map did not say where to find more");
+    });
+    run(true, Layer::simple, [&](atlas::Atlas& window, atlas::Map& map, auto&& choose) {
+        choose(L"Map: Simple", 1, 3);
+        require(window.layer() == Layer::drawn && map.streets, "The drawn map did not come");
+        auto* credit = find<controls::Button>(window.elements().root(), L"OpenFreeMap \u00A9 OpenMapTiles Data from OpenStreetMap");
+        require(credit && credit->bounds().width > 300, "The drawn map does not credit its makers");
+    });
+    run(true, Layer::drawn, [&](atlas::Atlas& window, atlas::Map& map, auto&& choose) {
+        choose(L"Map: Drawn", 0, 3);
+        require(window.layer() == Layer::streets && map.streets && find<controls::Button>(window.elements().root(), L"\u00A9 OpenStreetMap contributors"), "The streets did not come back");
+    });
+    // One run offline must not change what the next one online shows.
+    run(false, Layer::simple, [&](atlas::Atlas&, atlas::Map& map, auto&& choose) {
+        map.zoom(10);
+        require(map.summary() != L"Choose Streets to look closer", "Atlas offers streets it cannot load");
+        (void)choose;
+    });
+    run(true, Layer::streets, [](auto&&...) {});
     app.close();
     return 0;
 }
@@ -467,5 +699,6 @@ int navigation(const testing::Options& options) {
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"trips", trips}, {"planning", planning}, {"navigation", navigation}, {"layers", layers}, {"tiles", tiles}});
+    return testing::run(argc, argv, {{"trips", trips}, {"planning", planning}, {"navigation", navigation}, {"layers", layers}, {"tiles", tiles},
+        {"shapes", shapes}, {"drawing", drawing}});
 }

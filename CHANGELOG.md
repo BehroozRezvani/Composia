@@ -187,7 +187,8 @@ an intermediate checkout should assign the wheel fields by name.
 - Atlas shows OpenStreetMap street tiles down to house numbers and includes a
   Natural Earth map for offline use. Search the local index or paste coordinates, plan a trip by
   dragging its stops, save it as GPX and open directions between two stops in a
-  browser. Bookmarks and the trip are kept between runs.
+  browser. Bookmarks and the trip are kept between runs. Atlas also draws a map of its own from
+  OpenFreeMap's vector tiles, dark in the dark theme.
 
 - A list with `Items::level` counts siblings when UI Automation or an application asks for
   a row's position or set size. Use `Element::position_in_set()` to read both. Such rows
