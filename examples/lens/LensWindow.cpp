@@ -27,6 +27,21 @@ template<class Step, class Failed> void attempt(Step&& step, Failed&& failed) {
     catch (const wil::ResultException& error) { failed(error.GetErrorCode()); }
 }
 
+std::filesystem::path choose_file(HWND owner, std::span<const COMDLG_FILTERSPEC> types, const wchar_t* name) {
+    const auto dialog = wil::CoCreateInstance<IFileSaveDialog>(CLSID_FileSaveDialog);
+    THROW_IF_FAILED(dialog->SetFileTypes(static_cast<UINT>(types.size()), types.data()));
+    THROW_IF_FAILED(dialog->SetDefaultExtension(types.front().pszSpec + 2));
+    THROW_IF_FAILED(dialog->SetFileName(name));
+    const auto shown = dialog->Show(owner);
+    if (shown == HRESULT_FROM_WIN32(ERROR_CANCELLED)) { return {}; }
+    THROW_IF_FAILED(shown);
+    wil::com_ptr<IShellItem> item;
+    THROW_IF_FAILED(dialog->GetResult(item.put()));
+    wil::unique_cotaskmem_string path;
+    THROW_IF_FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, path.put()));
+    return path.get();
+}
+
 std::shared_ptr<Element> spacer(float width, float grow = 0) {
     auto space = std::make_shared<Element>();
     space->set_preferred_size({width, 1});
@@ -35,14 +50,15 @@ std::shared_ptr<Element> spacer(float width, float grow = 0) {
 }
 }
 
-LensWindow::LensWindow(Application& app)
-    : LensWindow(app, std::make_shared<ui::StyleScope>(std::nullopt, ElementLayout{Kind::flex, layout::Axis::vertical})) {}
+LensWindow::LensWindow(Application& app, std::filesystem::path palette)
+    : LensWindow(app, std::move(palette), std::make_shared<ui::StyleScope>(std::nullopt, ElementLayout{Kind::flex, layout::Axis::vertical})) {}
 
-LensWindow::LensWindow(Application& app, std::shared_ptr<ui::StyleScope> root)
-    : ElementWindow(app, L"Composia Lens", 1140, 720, root), root_(std::move(root)),
+LensWindow::LensWindow(Application& app, std::filesystem::path palette, std::shared_ptr<ui::StyleScope> root)
+    : ElementWindow(app, L"Composia Lens", 1140, 720, root), file_(std::move(palette)), root_(std::move(root)),
       swapChain_(app, {1, 1}, DXGI_ALPHA_MODE_IGNORE),
       sourceGone_(app, [this] { if (capture_.target_closed()) { stop(L"The captured window or monitor closed"); } }),
       feedbackEnd_(app, [this] { status_->set_feedback({}); }), supported_(ScreenCapture::supported()) {
+    if (!file_.empty()) { model_.set_history(read_history(read_file(file_))); }
     build();
     connections_.push_back(on_key_preview([this](const KeyEvent& e) { return on_shortcut(e); }));
     connections_.push_back(on_destroy([this] { release(); }));
@@ -70,6 +86,8 @@ void LensWindow::release() noexcept {
 void LensWindow::build() {
     choose_ = std::make_shared<ui::Command>([this] { choose_source(); });
     stop_ = std::make_shared<ui::Command>([this] { stop(L"Capture stopped"); });
+    saveImage_ = std::make_shared<ui::Command>([this] { save_image(); });
+    savePalette_ = std::make_shared<ui::Command>([this] { save_palette(); });
     root_->add(build_toolbar());
 
     auto column = std::make_shared<Element>(ElementLayout{.kind = Kind::flex, .axis = layout::Axis::vertical, .gap = 8, .padding = layout::Insets::all(12)});
@@ -133,6 +151,7 @@ std::shared_ptr<Element> LensWindow::build_toolbar() {
     bar->add(spacer(4));
     measure_ = toggle(L"Measure", 76, L"Drag to measure in pixels (M, or hold Shift)", [this](bool on) { set_measuring(on); });
     grid_ = toggle(L"Grid", 52, L"Show the pixel grid (G)", [this](bool on) { model_.set_show_grid(on); present(); });
+    dress(std::make_shared<ui::Button>(L"Save image\u2026", saveImage_), 96, L"Save the frame on view as a PNG (Ctrl+S)");
     bar->add(spacer(8, 1));
     zoomOut_ = button(L"\u2212", [this] { model_.zoom_step(-1); refresh_view(); }, 32, L"Zoom out (\u2212)");
     zoom_ = std::make_shared<ui::Slider>(L"Magnification", LensModel::minZoom, LensModel::maxZoom, LensModel::defaultZoom, 1, 4);
@@ -200,7 +219,12 @@ std::shared_ptr<Element> LensWindow::build_inspector() {
     header->add(historyHeading_);
     save_ = small_button(L"Add", [this] { save_color(); }, {44, 26}, L"Keep the sampled color (S)");
     header->add(save_);
-    clear_ = small_button(L"Clear", [this] { model_.clear_history(); refresh_history(); refresh(); feedback(L"Colors cleared"); }, {50, 26}, L"Remove every kept color");
+    auto exportButton = std::make_shared<ui::Button>(L"Export\u2026", savePalette_);
+    exportButton->set_preferred_size({64, 26});
+    exportButton->set_tooltip(L"Save the colors as text, CSS or a GIMP palette");
+    exportButton->set_renderer(button_renderer(&theme_));
+    header->add(exportButton);
+    clear_ = small_button(L"Clear", [this] { model_.clear_history(); keep_history(); refresh(); feedback(L"Colors cleared"); }, {50, 26}, L"Remove every kept color");
     header->add(clear_);
     side->add(header);
 
@@ -231,6 +255,7 @@ void LensWindow::refresh() {
     const bool ready = !picking_ && !closeAfterPick_, frame = model_.mode() != ViewMode::empty;
     choose_->enabled.set(supported_ && ready);
     stop_->enabled.set(capture_.active() && ready);
+    saveImage_->enabled.set(frame);
     follow_->set_enabled(supported_ && ready);
     follow_->set_checked(following_);
     freeze_->set_enabled(ready && (model_.mode() == ViewMode::live || (model_.frozen() && model_.has_live_frame())));
@@ -252,6 +277,7 @@ void LensWindow::refresh() {
     zoomIn_->set_enabled(frame && model_.zoom() < LensModel::maxZoom - .01f);
     zoomText_->set_text(zoom_text(model_.zoom()));
     clear_->set_enabled(!model_.history().empty());
+    savePalette_->enabled.set(!model_.history().empty());
     viewport_->show_picture(frame);
     if (!frame && !launch_->parent()) { viewport_->add(launch_); }
     if (frame && launch_->parent()) { viewport_->remove(*launch_); }
@@ -281,6 +307,13 @@ void LensWindow::refresh_history() {
         return std::format(L"{}, {}, {}", format_hex(color), pixel.x, pixel.y);
     }});
     historyHeading_->set_text(count ? std::format(L"Colors ({})", count) : L"Colors");
+}
+
+void LensWindow::keep_history() {
+    refresh_history();
+    if (file_.empty()) { return; }
+    // A worker writes, after the write before it has finished.
+    keeper_ = std::jthread{[file = file_, bytes = write_history(model_.history())] { (void)write_file(file, bytes); }};
 }
 
 // ---- Capture
@@ -602,7 +635,7 @@ void LensWindow::present() {
     presentPending_ = !primary();
 }
 
-// ---- Colors
+// ---- Colors and files
 
 void LensWindow::set_measuring(bool on) {
     viewport_->set_measuring(on);
@@ -614,7 +647,7 @@ void LensWindow::set_measuring(bool on) {
 void LensWindow::copy(ColorFormat format) {
     const auto color = model_.primary_color();
     if (!color) { return; }
-    if (model_.record_current_swatch()) { refresh_history(); refresh(); }
+    if (model_.record_current_swatch()) { keep_history(); refresh(); }
     copy_text(format_color(*color, format));
 }
 
@@ -639,9 +672,46 @@ void LensWindow::save_color() {
     if (!model_.primary_color()) { return; }
     const auto hex = format_hex(*model_.primary_color());
     const bool added = model_.record_current_swatch();
-    if (added) { refresh_history(); }
+    if (added) { keep_history(); }
     refresh();
     feedback(added ? L"Kept " + hex : hex + L" is already on top");
+}
+
+void LensWindow::save_image(std::filesystem::path path) {
+    if (!primary()) { return; }
+    // Keep the frame that was on view when the command ran, not the one the dialog closes on.
+    LensRenderer::Pixels pixels;
+    IntSize size{};
+    application().render([&] {
+        auto& graphics = application().graphics();
+        const auto* frame = primary();
+        if (!frame) { return; }
+        size = frame->size;
+        pixels = LensRenderer::read_frame(graphics.d3d_device().get(), graphics.d3d_context().get(), *frame);
+    });
+    if (size.empty()) { return; }
+    constexpr COMDLG_FILTERSPEC types[]{{L"PNG image", L"*.png"}};
+    if (path.empty()) { path = choose_file(hwnd(), types, L"Lens.png"); }
+    if (path.empty()) { return; }
+    feedback(L"Saving\u2026");
+    writer_ = std::jthread{[&app = application(), path, size, pixels = std::move(pixels),
+                            done = lifetime_.guard([this, name = path.filename().wstring()](bool saved) { feedback(saved ? L"Saved " + name : L"The image could not be saved there"); })]() mutable {
+        bool saved{};
+        try {
+            const auto com = wil::CoInitializeEx(COINIT_MULTITHREADED);
+            write_png(path, size, pixels.bytes, pixels.stride);
+            saved = true;
+        } catch (...) { LOG_CAUGHT_EXCEPTION(); }
+        app.post([done = std::move(done), saved]() mutable { done(saved); });
+    }};
+}
+
+void LensWindow::save_palette(std::filesystem::path path) {
+    if (model_.history().empty()) { return; }
+    constexpr COMDLG_FILTERSPEC types[]{{L"Text", L"*.txt"}, {L"CSS custom properties", L"*.css"}, {L"GIMP palette", L"*.gpl"}};
+    if (path.empty()) { path = choose_file(hwnd(), types, L"Palette.txt"); }
+    if (path.empty()) { return; }
+    feedback(write_file(path, write_palette(model_.history(), path)) ? L"Saved " + path.filename().wstring() : L"The colors could not be saved there");
 }
 
 void LensWindow::feedback(std::wstring text) {
@@ -659,6 +729,7 @@ bool LensWindow::on_shortcut(const KeyEvent& e) {
         if (e.key == 'C') { copy(e.alt ? ColorFormat::hsl : e.shift ? ColorFormat::rgb : ColorFormat::hex); return true; }
         if (e.alt) { return false; }
         if (e.key == 'O') { choose_source(); return true; }
+        if (e.key == 'S') { save_image(); return true; }
         return false;
     }
     if (e.alt) { return false; }

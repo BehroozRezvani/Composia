@@ -144,6 +144,7 @@ public:
     bool record_swatch(RgbColor color, IntPoint pixel, std::wstring_view sourceName);
     bool record_current_swatch();
     void clear_history() noexcept { history_.clear(); }
+    void set_history(std::vector<SwatchEntry> colors);   // At most maxHistory, newest first.
 
 private:
     void clamp_center();

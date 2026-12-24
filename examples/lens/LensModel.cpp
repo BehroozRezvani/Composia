@@ -354,6 +354,11 @@ std::optional<Measurement> LensModel::measurement() const noexcept {
     return measurement_ && inside(measurement_->from) && inside(measurement_->to) ? measurement_ : std::nullopt;
 }
 
+void LensModel::set_history(std::vector<SwatchEntry> colors) {
+    history_ = std::move(colors);
+    if (history_.size() > maxHistory) { history_.resize(maxHistory); }
+}
+
 void LensModel::clamp_center() {
     const auto size = active_frame_size();
     if (size.empty()) {

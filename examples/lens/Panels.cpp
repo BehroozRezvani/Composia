@@ -193,7 +193,7 @@ ui::Control::Renderer history_renderer(const LensTheme* theme, const LensModel* 
         const auto b = c.bounds();
         fill_card(draw, rounded(b.width, b.height, 6), theme->card, s.focusVisible ? t.focus : theme->line);
         if (model->history().empty()) {
-            hint.draw(draw, L"Copied and saved colors appear here.", {12, b.height / 2 - 18, b.width - 12, b.height},
+            hint.draw(draw, L"Copied and saved colors appear here\nand stay for the next time.", {12, b.height / 2 - 18, b.width - 12, b.height},
                 theme->muted, {.size = 11.5f * theme->textScale, .align = center, .wrap = true});
         }
     };

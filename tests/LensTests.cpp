@@ -3,7 +3,9 @@
 #include <windows.graphics.capture.interop.h>
 #include "LensModel.hpp"
 #include "LensRenderer.hpp"
+#include "Palette.hpp"
 #include "Panels.hpp"
+#include <wincodec.h>
 
 #include <d3d11.h>
 #include <array>
@@ -286,8 +288,8 @@ void test_gpu_renderer_and_single_pixel_readback(bool warp) {
     require(splitRight && *splitRight == RgbColor{0, 200, 255, 255}, "Split compare right side (Slot B) mismatch");
 }
 
-// Measuring and contrast grades. None of it needs a window.
-void test_measuring() {
+// Measuring, contrast grades and the files Lens writes. None of it needs a window.
+void test_measuring_and_files() {
     LensModel model;
     model.on_live_frame({100, 50}, L"Source");
     model.set_mode(ViewMode::live);
@@ -297,6 +299,32 @@ void test_measuring() {
     require(!model.measurement(), "A measurement outside a smaller picture stayed");
     require(contrast_grade(contrast_ratio({0, 0, 0}, {255, 255, 255})) == L"AAA" && contrast_grade(4.5) == L"AA" && contrast_grade(3.2) == L"AA large" &&
         contrast_grade(1) == L"fails AA", "A contrast grade is wrong");
+
+    require(parse_hex("#2D7FF9") == RgbColor{45, 127, 249} && parse_hex("fff") == RgbColor{255, 255, 255} && parse_hex("#abc") == RgbColor{170, 187, 204} &&
+        !parse_hex("") && !parse_hex("#12345") && !parse_hex("#gggggg") && !parse_hex("+12345"), "HEX was read wrongly");
+    const std::vector<SwatchEntry> colors{{{45, 127, 249}, {3, 4}, L"Caf\u00E9 window"}, {{0, 0, 0}, {0, 0}, L""}};
+    require(read_history(write_history(colors)) == colors, "Kept colors changed between runs");
+    require(read_history("nonsense\n#00ff00 5\r\n\n#12 1 1 x\n#0000FF -3 x y").size() == 2, "Damaged lines were not skipped");
+    require(write_palette(colors, L"a.txt") == "#2D7FF9\n#000000\n" && write_palette(colors, L"a.CSS") == ":root {\n  --color-1: #2D7FF9;\n  --color-2: #000000;\n}\n" &&
+        write_palette(colors, L"a.gpl").starts_with("GIMP Palette\n") && write_palette(colors, L"a.gpl").ends_with("  0   0   0\t#000000\n"), "A palette file is not in its format");
+
+    THROW_IF_FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+    const auto com = wil::scope_exit([] { CoUninitialize(); });
+    const auto path = std::filesystem::temp_directory_path() / (L"composia-lens-" + std::to_wstring(GetCurrentProcessId()) + L".png");
+    const auto cleanup = wil::scope_exit([&] { DeleteFileW(path.c_str()); });
+    // Two rows of three pixels with padding, and an alpha that must not matter.
+    const std::array<std::uint8_t, 32> bytes{0, 0, 255, 0, 0, 255, 0, 9, 255, 0, 0, 255, 1, 1, 1, 1, 10, 20, 30, 0, 40, 50, 60, 0, 70, 80, 90, 0, 1, 1, 1, 1};
+    write_png(path, {3, 2}, bytes, 16);
+    const auto factory = wil::CoCreateInstance<IWICImagingFactory>(CLSID_WICImagingFactory);
+    wil::com_ptr<IWICBitmapDecoder> decoder;
+    THROW_IF_FAILED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, decoder.put()));
+    wil::com_ptr<IWICBitmapFrameDecode> frame;
+    THROW_IF_FAILED(decoder->GetFrame(0, frame.put()));
+    wil::com_ptr<IWICBitmapSource> back;
+    THROW_IF_FAILED(WICConvertBitmapSource(GUID_WICPixelFormat32bppBGRA, frame.get(), back.put()));
+    std::array<std::uint8_t, 24> read{};
+    THROW_IF_FAILED(back->CopyPixels(nullptr, 12, static_cast<UINT>(read.size()), read.data()));
+    require(read[2] == 255 && read[3] == 255 && read[5] == 255 && read[12] == 10 && read[22] == 90, "The PNG does not hold the picture");
 }
 
 // Only capture this test's own source window.
@@ -316,7 +344,10 @@ int capture_window(const composia::testing::Options& options) {
         capture::GraphicsCaptureItem item{nullptr};
         THROW_IF_FAILED(interop->CreateForWindow(source.hwnd(), winrt::guid_of<capture::GraphicsCaptureItem>(), winrt::put_abi(item)));
 
-        LensWindow lens{app};
+        const auto palette = std::filesystem::temp_directory_path() / (L"composia-lens-capture-" + std::to_wstring(GetCurrentProcessId()) + L".txt");
+        const auto picture = std::filesystem::path{palette}.replace_extension(L".png");
+        const auto cleanup = wil::scope_exit([&] { DeleteFileW(palette.c_str()); DeleteFileW(picture.c_str()); });
+        LensWindow lens{app, palette};
         lens.show(SW_SHOWNOACTIVATE);
         require(lens.start_capture(item), "Lens could not start capturing the test window");
         const auto key = [&](WPARAM vk) {
@@ -343,6 +374,7 @@ int capture_window(const composia::testing::Options& options) {
                 break;
             case 2:
                 require(sample && sample->r > 175, "A frozen sample followed the live window");
+                lens.save_image(picture);
                 key('F');
                 break;
             case 3:
@@ -359,6 +391,7 @@ int capture_window(const composia::testing::Options& options) {
             case 5:
                 if (model.mode() != ViewMode::live || !sample || sample->b <= 175) { return; }
                 require(model.history().size() == 1 && !model.can_compare(), "Recovery lost history or retained old textures");
+                require(std::filesystem::file_size(picture) > 100 && read_history(read_file(palette)).size() == 1, "The image or the kept color did not reach its file");
                 THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(source.hwnd()));
                 break;
             case 6:
@@ -376,17 +409,25 @@ int capture_window(const composia::testing::Options& options) {
     return 0;
 }
 
-// The window without a source: its commands wait.
+// The window without a source: its commands wait, and kept colors come back and go out.
 int window(const composia::testing::Options& options) {
     using namespace composia;
     testing::reset_keyboard();
+    const auto palette = std::filesystem::temp_directory_path() / (L"composia-lens-window-" + std::to_wstring(GetCurrentProcessId()) + L".txt");
+    const auto exported = std::filesystem::path{palette}.replace_extension(L".css");
+    const auto cleanup = wil::scope_exit([&] { DeleteFileW(palette.c_str()); DeleteFileW(exported.c_str()); });
+    require(write_file(palette, "#2D7FF9 3 4 Kept\n#00FF00 1 1 Other\n"), "Could not write a palette to start from");
     Application app{options.warp};
     {
-        LensWindow lens{app};
+        LensWindow lens{app, palette};
         lens.show(SW_SHOWNOACTIVATE);
         const auto paint = [&] { lens.invalidate(); UpdateWindow(lens.hwnd()); lens.rethrow_callback_error(); app.commit(); };
         paint();
+        require(lens.model().history().size() == 2 && lens.model().mode() == ViewMode::empty, "The kept colors did not come back");
+        lens.save_palette(exported);
+        require(read_file(exported).starts_with(":root {\n  --color-1: #2D7FF9;"), "The palette was not exported");
         // Nothing is on view, so none of these may start or throw.
+        lens.save_image(L"never.png");
         for (const wchar_t key : std::wstring_view{L"FAVXSCGM\x1B"}) { PostMessageW(lens.hwnd(), WM_KEYDOWN, key, 1); }
         app.post([] { PostQuitMessage(0); });
         app.run();
@@ -407,7 +448,7 @@ int inspect(const composia::testing::Options& options) {
     test_lens_model_navigation_and_zoom();
     test_lens_model_freeze_compare_and_history();
     test_gpu_renderer_and_single_pixel_readback(options.warp);
-    test_measuring();
+    test_measuring_and_files();
     return 0;
 }
 }

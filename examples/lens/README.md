@@ -4,7 +4,7 @@ Magnify, measure and pick colors from a window or the screen. From the repositor
 run `.\out\build\release\examples\lens\composia-lens.exe`. Lens captures nothing until you
 choose.
 
-![Lens ready to select a capture source](lens.png)
+![Lens magnifying a stop on Atlas's map](lens.png)
 
 - **Choose** opens the Windows capture picker for one window or monitor (Ctrl+O).
 - **Follow** magnifies whatever is under the pointer, on any monitor, while you work in
@@ -17,7 +17,9 @@ choose.
   compares them side by side, with the contrast between the two pixels and its WCAG grade.
   Drag the divider or use the bracket keys to move it. X swaps the slots.
 - C copies HEX, Ctrl+Shift+C copies RGB and Ctrl+Alt+C copies HSL. S keeps a color. The
-  last 64 stay until Lens closes.
+  last 64 stay in `%LOCALAPPDATA%\Composia\Lens`. **Export** writes them as text, CSS or a
+  GIMP palette.
+- Ctrl+S saves the frame on view as a PNG.
 
 ## How it is built
 
@@ -32,9 +34,10 @@ choose.
 Frames and both slots stay on the GPU. A capture event wakes the window for each new frame,
 and a still or frozen picture leaves it asleep. Following the pointer needs no timer either:
 moving it changes the screen. Lens then draws only when the pixels in view differ, or its
-own drawing would keep the capture going. Sampling reads back one pixel.
+own drawing would keep the capture going. Sampling reads back one pixel. Saving an image
+reads back the frame, and a worker thread encodes it.
 
 The values are the captured RGB channels, without alpha. Replacing the graphics device
 discards the stored frames and resumes live capture if the source is still there. Pass
 `--warp` for software rendering. [LensTests.cpp](../../tests/LensTests.cpp) checks color
-conversion, navigation, pixel readback and a capture of the test's own window.
+conversion, navigation, pixel readback, the files and a capture of the test's own window.
