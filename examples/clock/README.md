@@ -1,22 +1,37 @@
 # Composia Clock
 
-From the repository root, run `.\out\build\release\examples\clock\composia-clock.exe`.
-Drag the face to move the clock. Float keeps a smaller readout above other windows.
-Expand restores the dial.
+A clock, timer, stopwatch and alarm in a small borderless window. From the repository
+root, run `.\out\build\release\examples\clock\composia-clock.exe`. Drag the face to move
+it. **Float** keeps a smaller readout above other windows and **Expand** brings back the
+dial.
 
-- Clock shows local time and the system's date. Switch between 12 and 24 hours.
-- Timer counts down from 1 to 99 minutes. Pause to change the duration. Switching
-  tabs leaves the timer running. At zero the window shows the timer and announces it.
-- Stopwatch records splits. Review them with Previous and Next, even while timing.
-  Pause and Reset to clear the history.
+![The clock's dial with the time and date](clock.png)
 
-Use Tab and Shift+Tab to move between buttons and Space or Enter to press them.
-The window exposes the readout through UI Automation's Value pattern.
+- **Clock** shows local time and the date, in 12 or 24 hours.
+- **Timer** counts down from a minute to a day. The taskbar button shows its progress. At
+  zero it rings, flashes and tells screen readers.
+- **Stopwatch** records laps and marks the quickest and slowest. Roll the wheel for
+  older ones.
+- **Alarm** rings once a day while the clock is running.
 
-![Clock in 24-hour mode](clock.png)
+Tab and Shift+Tab move between buttons. The keys 1 to 4 choose a page, S starts and
+stops, L records a lap, R resets and F floats. Settings, laps and the window's place are
+kept in `%LOCALAPPDATA%\Composia\Clock`. A timer or stopwatch goes on counting while the
+program is closed.
 
-The buttons, window and timer use only `Composia::UI`. Windows Composition animates
-the countdown arc. A one-shot timer wakes at the next display change, normally once
-per second or ten times per second for a running stopwatch. The watch keeps elapsed
-time independently of the number of callbacks. A paused timer or stopwatch with no
-other deadline has no timer running.
+## How it is built
+
+This is the example that links only `Composia::UI`. It has no element tree: every button
+is a child window with its own painter and UI Automation element.
+
+| Source | What it shows |
+| --- | --- |
+| [Timing.cpp](Timing.cpp) | Time as plain values. Nothing in it counts timer callbacks |
+| [Clock.cpp](Clock.cpp) | `Window`, `Button`, `Accessible` and `CompositionWindowTarget` |
+
+Windows Composition draws the hands and the countdown arc. The arc runs in the compositor
+for the whole countdown without waking this process. One one-shot `Timer` sleeps until the
+next change on screen: a second for the clock, a tenth for a running stopwatch, and nothing
+at all while the window is minimized with no timer or alarm to wait for. A tick repaints
+just the digits. [ClockTests.cpp](../../tests/ClockTests.cpp) checks the timekeeping
+without a window and then presses every button.

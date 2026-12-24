@@ -179,6 +179,8 @@ an intermediate checkout should assign the wheel fields by name.
   others also use Controls. The first window fits in the README.
 - The editor example opens documents in tabs in its own title bar, moves tabs between
   windows and reads every encoding Notepad does.
+- The clock example has hands, laps and an alarm beside its timer, and Composition draws the
+  parts that move. Running times carry on while it is closed.
 - Atlas shows OpenStreetMap street tiles and includes a Natural Earth map for
   offline use. Search the local index or paste coordinates, measure distances
   and open directions between two stops in a browser.
