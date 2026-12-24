@@ -1,10 +1,11 @@
 #include "Editor.hpp"
 #include "Commands.h"
+#include "FileDialog.hpp"
 #include <composia/Application.hpp>
 #include <composia/ElementAccessibility.hpp>
 #include <composia/ScopedSurfaceDraw.hpp>
 #include <composia/TextLayout.hpp>
-#include <commdlg.h>
+#include <commdlg.h>   // The search flags.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -510,7 +511,7 @@ void Editor::update_title() {
 }
 
 void Editor::update_meta_status() {
-    metaLabel_->set_text(std::wstring(bom_ ? L"UTF-8 BOM" : L"UTF-8") + L" \u00B7 " + std::wstring(newline_label(newline_)));
+    metaLabel_->set_text(std::wstring(label(encoding_)) + L" \u00B7 " + std::wstring(label(ending_)));
 }
 
 void Editor::update_stats_status() {
@@ -718,8 +719,8 @@ void Editor::replace(const std::filesystem::path& path, Document doc) {
     field_->set_text(doc.text);
     field_->select(0, 0);
     path_ = path;
-    newline_ = std::move(doc.newline);
-    bom_ = doc.bom;
+    encoding_ = doc.encoding;
+    ending_ = doc.ending;
     dirty_ = false;
     wordCount_ = words;
     update_title();
@@ -729,8 +730,8 @@ void Editor::replace(const std::filesystem::path& path, Document doc) {
     focus_element(*field_);
 }
 
-void Editor::open(const std::filesystem::path& path) {
-    replace(path, read_document(path));
+void Editor::open(const std::filesystem::path& path, std::optional<Encoding> encoding) {
+    replace(path, read_document(path, encoding));
     record_recent_file(path);
 }
 
@@ -759,30 +760,26 @@ void Editor::rebuild_recent_menu() {
     AppendMenuW(recentMenu_, MF_STRING, FILE_RECENT_CLEAR, L"&Clear Recent");
 }
 
-std::filesystem::path Editor::choose_file(bool saving) {
-    std::vector<wchar_t> buffer(32768);
-    if (const auto initial = saving ? path_.wstring() : std::wstring{}; initial.size() < buffer.size()) {
-        initial.copy(buffer.data(), initial.size());
-    }
-    OPENFILENAMEW dialog{};
-    dialog.lStructSize = sizeof(dialog);
-    dialog.hwndOwner = hwnd();
-    dialog.lpstrFilter = L"Text documents (*.txt)\0*.txt\0All files (*.*)\0*.*\0";
-    dialog.lpstrFile = buffer.data();
-    dialog.nMaxFile = static_cast<DWORD>(buffer.size());
-    dialog.lpstrDefExt = L"txt";
-    dialog.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (saving ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
-    if (saving ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog)) { return buffer.data(); }
-    if (CommDlgExtendedError()) { throw std::runtime_error("Windows could not open the file dialog."); }
-    return {};
-}
-
 bool Editor::save(bool choosePath) {
-    const auto path = choosePath || path_.empty() ? choose_file(true) : path_;
-    if (path.empty()) { return false; }
-    write_document(path, field_->text(), newline_, bom_);
+    SaveChoice choice{path_, encoding_};
+    if (choosePath || path_.empty()) {
+        choice = choose_save(hwnd(), path_, path_.empty() ? L"Untitled" : path_.filename().wstring(), encoding_);
+        if (choice.path.empty()) { return false; }
+    }
+    const auto path = choice.path;
+    Document document{field_->text(), choice.encoding, ending_};
+    if (!representable(document.text, document.encoding)) {
+        switch (MessageBoxW(hwnd(), L"ANSI would replace some characters with question marks. Save as UTF-8 to keep them?",
+            L"Composia Editor", MB_YESNOCANCEL | MB_ICONWARNING)) {
+        case IDYES: document.encoding = Encoding::utf8; break;
+        case IDNO: break;
+        default: return false;
+        }
+    }
+    write_document(path, document);
     field_->mark_saved();
     path_ = path;
+    encoding_ = document.encoding;
     dirty_ = false;
     record_recent_file(path);
     update_title();
@@ -839,7 +836,9 @@ void Editor::command(unsigned id) {
     switch (id) {
     case FILE_NEW: if (may_discard()) { replace({}, {}); } break;
     case FILE_OPEN:
-        if (const auto path = choose_file(false); !path.empty() && may_discard()) { open(path); }
+        if (const auto choice = choose_open(hwnd(), path_.parent_path()); !choice.paths.empty() && may_discard()) {
+            open(choice.paths.front(), choice.encoding);
+        }
         break;
     case FILE_RECENT_CLEAR: recentFiles_.clear(); rebuild_recent_menu(); break;
     case FILE_SAVE: save(false); break;

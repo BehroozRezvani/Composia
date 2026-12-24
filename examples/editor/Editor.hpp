@@ -29,7 +29,7 @@ public:
 
     explicit Editor(composia::Application&);
     ~Editor() override;
-    void open(const std::filesystem::path&);
+    void open(const std::filesystem::path&, std::optional<Encoding> encoding = {});
 
     [[nodiscard]] composia::TextBox& document() noexcept { return *field_; }
     [[nodiscard]] composia::TextBox& find_input() noexcept { return *findInput_; }
@@ -62,7 +62,6 @@ private:
     void on_paint() override;
     std::optional<LRESULT> on_message(UINT, WPARAM, LPARAM) override;
     bool on_key_shortcut(const composia::KeyEvent&);
-    std::filesystem::path choose_file(bool saving);
     bool save(bool choosePath);
     bool may_discard();
     void replace(const std::filesystem::path&, Document);
@@ -108,8 +107,8 @@ private:
     HMENU recentMenu_{};
     std::filesystem::path path_;
     std::vector<std::filesystem::path> recentFiles_;
-    std::wstring newline_{L"\r\n"};
-    bool bom_{};
+    Encoding encoding_{Encoding::utf8};
+    LineEnding ending_{LineEnding::crlf};
     bool dirty_{};
     bool arranged_{};
     bool findVisible_{};

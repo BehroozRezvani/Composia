@@ -51,8 +51,8 @@ if(COMPOSIA_BUILD_EXAMPLES)
 
     composia_test_target(composia-editor-tests EditorTests.cpp)
     target_sources(composia-editor-tests PRIVATE ../examples/editor/Document.cpp ../examples/editor/Editor.cpp
-        ../examples/editor/Editor.rc)
-    target_link_libraries(composia-editor-tests PRIVATE comdlg32)
+        ../examples/editor/FileDialog.cpp ../examples/editor/Editor.rc)
+    composia_add_scenarios(composia-editor-tests editor CORE SCENARIOS documents)
     composia_add_scenarios(composia-editor-tests editor WARP SCENARIOS document)
     if(COMPOSIA_BUILD_CONTROLS)
         composia_test_target(composia-atlas-tests AtlasTests.cpp Composia::Controls)

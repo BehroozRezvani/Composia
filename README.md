@@ -27,7 +27,7 @@ build tree, so there is nothing to install.
 | Application | What to try | Library |
 | --- | --- | --- |
 | [Clock](examples/clock/README.md) | Float a timer above other windows or record laps | UI |
-| [Editor](examples/editor/README.md) | Edit a UTF-8 file, find and replace text, zoom and undo | UI |
+| [Editor](examples/editor/README.md) | Edit text in any Notepad encoding, find and replace, zoom and undo | UI |
 | [Lens](examples/lens/README.md) | Magnify a window, sample pixels and compare two frames | UI and Controls |
 | [Atlas](examples/atlas/README.md) | Browse OpenStreetMap, bookmark places and measure a trip | UI and Controls |
 

@@ -6,8 +6,79 @@
 #include <string>
 
 using composia::testing::require;
+using composia::testing::throws;
+namespace testing = composia::testing;
+using namespace editor;
 
 namespace {
+std::string file_bytes(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>{file}, {}};
+}
+void write_bytes(const std::filesystem::path& path, std::string_view bytes) {
+    std::ofstream(path, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
+// A folder of its own for each scenario, removed with everything the scenario wrote.
+struct Folder {
+    std::filesystem::path path;
+    Folder() {
+        GUID id{};
+        THROW_IF_FAILED(CoCreateGuid(&id));
+        wchar_t name[40]{};
+        StringFromGUID2(id, name, 40);
+        path = std::filesystem::temp_directory_path() / (std::wstring{L"composia-editor-"} + name);
+        std::filesystem::create_directory(path);
+    }
+    ~Folder() { std::error_code error; std::filesystem::remove_all(path, error); }
+};
+
+int documents(const testing::Options&) {
+    const auto encoding_of = [](std::string_view bytes) { return detect_encoding(bytes); };
+    require(encoding_of("") == Encoding::utf8 && encoding_of("plain") == Encoding::utf8 && encoding_of("Caf\xC3\xA9") == Encoding::utf8,
+        "UTF-8 without a mark was not recognized");
+    require(encoding_of("\xEF\xBB\xBFx") == Encoding::utf8_bom && encoding_of(std::string_view{"\xFF\xFEx\0", 4}) == Encoding::utf16_le &&
+        encoding_of(std::string_view{"\xFE\xFF\0x", 4}) == Encoding::utf16_be, "A byte order mark did not decide the encoding");
+    require(encoding_of(std::string_view{"H\0i\0\r\0\n\0", 8}) == Encoding::utf16_le &&
+        encoding_of(std::string_view{"\0H\0i\0\r\0\n", 8}) == Encoding::utf16_be, "UTF-16 without a mark was not recognized");
+    require(encoding_of("Caf\xE9 au lait") == Encoding::ansi, "Bytes that are not UTF-8 were not read as ANSI");
+
+    const std::wstring text = L"Café 東京 \U0001F642\rSecond line\r\rEnd";
+    for (const auto encoding : {Encoding::utf8, Encoding::utf8_bom, Encoding::utf16_le, Encoding::utf16_be}) {
+        for (const auto ending : {LineEnding::crlf, LineEnding::lf, LineEnding::cr}) {
+            const auto bytes = encode(text, encoding, ending);
+            const auto back = decode(bytes);
+            require(back.text == text && back.encoding == encoding && back.ending == ending, "A document did not survive a round trip");
+            require(encode(back.text, back.encoding, back.ending) == bytes, "Saving an unchanged document changed its bytes");
+        }
+    }
+    require(decode("a\nb\r\nc\rd").text == L"a\rb\rc\rd" && decode("a\nb\r\nc").ending == LineEnding::lf, "Mixed line endings did not follow the first");
+    require(decode("one line").ending == LineEnding::crlf, "A single line did not default to CRLF");
+    require(throws<std::runtime_error>([] { (void)decode(std::string_view{"a\0b", 3}); }), "Embedded NUL was accepted");
+    require(throws<std::runtime_error>([] { (void)decode("\xFF\xFE\x41", Encoding::utf16_le); }), "Half a UTF-16 character was accepted");
+    require(throws<std::runtime_error>([] { (void)decode("Caf\xE9", Encoding::utf8); }), "Invalid UTF-8 was accepted when asked for");
+    require(throws<std::runtime_error>([] { (void)encode(L"\xD800", Encoding::utf8, LineEnding::lf); }), "Half a surrogate pair was written");
+    require(representable(text, Encoding::utf16_be) && representable(L"plain", Encoding::ansi), "Representable text was refused");
+    if (GetACP() == 1252) {
+        require(!representable(text, Encoding::ansi) && representable(L"Café", Encoding::ansi), "ANSI loss was not noticed");
+        require(encode(L"Café", Encoding::ansi, LineEnding::crlf) == "Caf\xE9", "ANSI was not written in the system's code page");
+    }
+
+    const Folder folder;
+    const auto path = folder.path / L"kept.txt";
+    write_bytes(path, "original");
+    write_document(path, {L"new\rtext", Encoding::utf8, LineEnding::lf});
+    require(file_bytes(path) == "new\ntext", "The file was not replaced");
+    THROW_IF_WIN32_BOOL_FALSE(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY));
+    require(throws<wil::ResultException>([&] { write_document(path, {L"lost"}); }), "A read-only file was replaced");
+    THROW_IF_WIN32_BOOL_FALSE(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL));
+    require(file_bytes(path) == "new\ntext" && std::distance(std::filesystem::directory_iterator{folder.path}, {}) == 1,
+        "A failed save touched the file or left a temporary one");
+    write_bytes(path, std::string(documentLimit + 1, 'x'));
+    require(throws<std::runtime_error>([&] { (void)read_document(path); }), "A file over the limit was opened");
+    return 0;
+}
+
 std::filesystem::path unique_temp_file() {
     GUID id{};
     THROW_IF_FAILED(CoCreateGuid(&id));
@@ -78,10 +149,6 @@ void check_document_helpers() {
 
     const auto unicode = editor::count_stats(L"Caf\u00E9 \u6771\u4EAC\r  spaced   words  ");
     require(unicode.lines == 2 && unicode.words == 4, "Unicode word counting failed");
-
-    require(editor::newline_label(L"\r\n") == L"CRLF", "CRLF label mismatch");
-    require(editor::newline_label(L"\n") == L"LF", "LF label mismatch");
-    require(editor::newline_label(L"\r") == L"CR", "CR label mismatch");
 }
 
 void check_find_and_replace(editor::Editor& window) {
@@ -201,7 +268,7 @@ void check_caret_zoom_and_recent(editor::Editor& window) {
 }
 
 int main(int argc, char** argv) {
-    return composia::testing::run(argc, argv, {{"document", [](const auto& options) {
+    return composia::testing::run(argc, argv, {{"documents", documents}, {"document", [](const auto& options) {
         composia::testing::reset_keyboard();
         check_document_helpers();
 
@@ -247,16 +314,16 @@ int main(int argc, char** argv) {
                 "New must clear the document and stats");
 
             const auto recentBeforeInvalid = window.recent_files().size();
-            std::ofstream(path, std::ios::binary) << "\xff";
-            require(composia::testing::throws<std::runtime_error>([&] { window.open(path); }), "Invalid UTF-8 accepted");
-            require(field.text().empty() && window.recent_files().size() == recentBeforeInvalid,
-                "A failed open changed the document or recent list");
-
             {
                 std::ofstream nulFile(path, std::ios::binary);
                 nulFile.write("a\0b", 3);
             }
             require(composia::testing::throws<std::runtime_error>([&] { window.open(path); }), "Embedded NUL accepted");
+            require(field.text().empty() && window.recent_files().size() == recentBeforeInvalid,
+                "A failed open changed the document or recent list");
+            std::ofstream(path, std::ios::binary) << "Caf\xe9";
+            window.open(path);
+            require(field.text().starts_with(L"Caf") && field.text().size() == 4, "A file that is not UTF-8 did not open as ANSI");
 
             check_find_and_replace(window);
             check_caret_zoom_and_recent(window);
