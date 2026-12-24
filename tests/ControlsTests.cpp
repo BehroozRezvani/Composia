@@ -146,6 +146,29 @@ void splitter() {
     }
 }
 
+int progress(const testing::Options&) {
+    auto bar = std::make_shared<ui::Progress>(L"Export", 5, 25);
+    ElementTree tree(bar);
+    tree.set_viewport({150, 12});
+    require(!tree.next_focus() && !bar->value() && bar->accessibility()->controlType == UIA_ProgressBarControlTypeId,
+            "Busy indicator is focusable or has a value");
+    bar->set_value(10);
+    const auto& range = std::get<ElementAccessibility::RangeValue>(bar->accessibility()->value);
+    require(!range.set && range.minimum == 5 && range.maximum == 25 && range.value == 10, "Not a read-only range");
+    (void)tree.take_dirty_bounds();
+    bar->set_value(10);
+    require(!tree.take_dirty_bounds(), "Same progress value repainted");
+    bar->set_value(25);
+    require(tree.take_dirty_bounds() && bar->value() == 25, "Progress did not repaint");
+    require(testing::throws<std::invalid_argument>([&] { bar->set_value(26); }) && bar->value() == 25,
+            "Out-of-range progress changed the indicator");
+    bar->set_value(std::nullopt);
+    require(std::holds_alternative<std::monostate>(bar->accessibility()->value), "Busy indicator exposed a range");
+    require(testing::throws<std::invalid_argument>([] { ui::Progress invalid{L"Bad", 2, 2}; }),
+            "Progress accepted an empty range");
+    return 0;
+}
+
 int behaviour(const testing::Options&) {
     radio_group();
     splitter();
@@ -1881,5 +1904,5 @@ int main(int argc, char** argv) {
         {"separators", separators}, {"positions", positions}, {"checks", checks}, {"stays-open", stays_open}, {"roles", roles},
         {"style", style}, {"scrollbar", scrollbar}, {"context", context}, {"heights", heights},
         {"current", current}, {"tree", tree}, {"replace", replace}, {"disclosure", disclosure},
-        {"content", content}});
+        {"content", content}, {"progress", progress}});
 }

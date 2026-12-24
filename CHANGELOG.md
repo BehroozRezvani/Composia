@@ -19,6 +19,7 @@ an intermediate checkout should assign the wheel fields by name.
 - `Panel` paints behind its children through a callback, without subclassing `Element`.
 - `Image` displays decoded pixels with DPI-aware sizing and device recovery.
 - `TextBox::Options::placeholder` gives an empty field a hint outside its document.
+- `controls::Progress` represents a read-only range or a busy operation without a known value.
 
 - A top-level `Window` can be borderless, fixed or resizable. `set_frame_hit_test` gives
   Windows a drag area and a maximize button for Snap Layouts. `set_shape` clips the window
