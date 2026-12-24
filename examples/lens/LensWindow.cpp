@@ -121,7 +121,7 @@ void LensWindow::build() {
 }
 
 std::shared_ptr<Element> LensWindow::build_toolbar() {
-    auto bar = std::make_shared<Panel>(theme_, ElementLayout{.kind = Kind::flex, .axis = layout::Axis::horizontal, .gap = 6,
+    auto bar = make_panel(theme_, {.kind = Kind::flex, .axis = layout::Axis::horizontal, .gap = 6,
         .padding = {12, 9, 12, 10}, .crossAlign = layout::Align::center}, true);
     bar->set_preferred_size({0, 52});
     const auto dress = [&](auto control, float width, std::wstring tip, bool primary = false) {
@@ -167,7 +167,7 @@ std::shared_ptr<Element> LensWindow::build_toolbar() {
 }
 
 std::shared_ptr<Element> LensWindow::build_inspector() {
-    auto side = std::make_shared<Panel>(theme_, ElementLayout{.kind = Kind::flex, .axis = layout::Axis::vertical, .gap = 10, .padding = {14, 12, 14, 12}}, false);
+    auto side = make_panel(theme_, {.kind = Kind::flex, .axis = layout::Axis::vertical, .gap = 10, .padding = {14, 12, 14, 12}}, false);
     side->set_preferred_size({310, 0});
     card_ = std::make_shared<SwatchCard>(theme_, model_);
     side->add(card_);

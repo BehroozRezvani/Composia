@@ -2,6 +2,7 @@
 #include "Files.hpp"
 #include <composia/Accessible.hpp>
 #include <composia/Application.hpp>
+#include <composia/Panel.hpp>
 #include <composia/TextLayout.hpp>
 #include <winrt/Windows.Foundation.h>
 #include <cmath>
@@ -63,21 +64,15 @@ void card(ScopedSurfaceDraw& d, layout::Rect b, float radius, const StyleTokens&
     dc->DrawRoundedRectangle(box, d.solid_brush(t.border));
 }
 
-class Surface final : public Element {
-public:
-    using Draw = std::function<void(ScopedSurfaceDraw&, layout::Rect, const StyleTokens&)>;
-    explicit Surface(float radius, Draw draw = {})
-        : Element({Kind::canvas}), radius_(radius), draw_(std::move(draw)) {}
-private:
-    void paint(ScopedSurfaceDraw& d) override {
-        const auto t = palette(host_window()->application().appearance());
-        if (radius_) { card(d, bounds(), radius_, t); }
-        else { d.context()->FillRectangle({0, 0, bounds().width, bounds().height}, d.solid_brush(t.background)); }
-        if (draw_) { draw_(d, bounds(), t); }
-    }
-    float radius_;
-    Draw draw_;
-};
+// A card, or a plain area without a radius, that places its children by hand.
+std::shared_ptr<Panel> surface(Application& app, float radius, std::function<void(ScopedSurfaceDraw&, Size, const StyleTokens&)> draw = {}) {
+    return std::make_shared<Panel>([&app, radius, draw = std::move(draw)](ScopedSurfaceDraw& d, Size size) {
+        const auto t = palette(app.appearance());
+        if (radius) { card(d, {0, 0, size.width, size.height}, radius, t); }
+        else { d.context()->FillRectangle({0, 0, size.width, size.height}, d.solid_brush(t.background)); }
+        if (draw) { draw(d, size, t); }
+    }, ElementLayout{Kind::canvas});
+}
 
 // One row of a menu, with a check mark for the choice in effect.
 void menu_row(ScopedSurfaceDraw& d, std::size_t, std::wstring_view name, Size size, ui::State s, const StyleTokens& t) {
@@ -215,8 +210,8 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
 Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers servers)
     : ElementWindow(app, L"Composia Atlas", 1120, 664,
           std::make_shared<ui::StyleScope>(std::nullopt, ElementLayout{Kind::canvas})),
-      map_(std::make_shared<Map>(app)), rail_(std::make_shared<Surface>(0)),
-      bar_(std::make_shared<Surface>(24)), zoom_(std::make_shared<Surface>(9)),
+      map_(std::make_shared<Map>(app)), rail_(surface(app, 0)),
+      bar_(surface(app, 24)), zoom_(surface(app, 9)),
       layers_(std::make_shared<ui::Button>(L"Map", [this] { choose_layer(); })),
       search_(std::make_shared<TextBox>(TextBox::Options{.name=L"Search Atlas", .maxLength=96, .placeholder=L"Search Atlas"})),
       results_(std::make_shared<ui::List>(L"Places", ui::Items{}, 36, 64)),
@@ -255,7 +250,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
     root.add(countries_);
     root.add(add_);
 
-    sheet_ = std::make_shared<Surface>(16, [this](ScopedSurfaceDraw& d, layout::Rect b, const StyleTokens& t) {
+    sheet_ = surface(app, 16, [this](ScopedSurfaceDraw& d, Size b, const StyleTokens& t) {
         const auto title = panel_ == Panel::saved ? L"Saved places" : panel_ == Panel::recent ? L"Recent places" :
             panel_ == Panel::cities ? L"Cities" : panel_ == Panel::countries ? L"Countries" : panel_ == Panel::trip ? L"Trip" :
             panel_ == Panel::offline ? L"Offline maps" : L"Places";
@@ -362,7 +357,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
         if (i && panel_ != Panel::trip && panel_ != Panel::offline) { map_->locate(spot(matches_[*i])); }
         else { map_->fit(); }
     });
-    auto center = std::make_shared<Surface>(22);
+    auto center = surface(app, 22);
     tool(*center, home, 4, 3, 40, 40);
     root.add(center);
     homeCard_ = center;
@@ -370,7 +365,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
     tool(*zoom_, button(L"Zoom out", L'\uE738', Face::icon, [this] { map_->zoom(-1); }), 4, 43, 40, 38);
     root.add(zoom_);
 
-    status_ = std::make_shared<Surface>(10, [this](ScopedSurfaceDraw& d, layout::Rect b, const StyleTokens& t) {
+    status_ = surface(app, 10, [this](ScopedSurfaceDraw& d, Size b, const StyleTokens& t) {
         text(d, map_->summary(), 12, t.foreground, 12, 0, b.width - 24 - (map_->has_stops() ? 72 : 0), b.height - 2, true);
     });
     undo_ = button(L"Undo last stop", L'\uE7A7', Face::icon, [this] { map_->pop(); });
@@ -382,7 +377,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
         status_->add(tool);
     }
     root.add(status_);
-    scaleBar_ = std::make_shared<Surface>(6, [this](ScopedSurfaceDraw& d, layout::Rect, const StyleTokens& t) {
+    scaleBar_ = surface(app, 6, [this](ScopedSurfaceDraw& d, Size, const StyleTokens& t) {
         // A horizontal DIP at the center latitude. Pick the longest 1, 2 or 5 step that fits.
         const auto& view = map_->view;
         const double meters = distance(view.center, {view.center.x + 1 / view.scale(), view.center.y}) * 1000;
@@ -831,7 +826,7 @@ void Atlas::offer_names() {
     const auto* pack = gazetteer_.offer(country);
     if (!online_ || offered_ || !pack || std::ranges::contains(gazetteer_.here(), country)) { return; }
     offerText_ = std::format(L"{}, {} from GitHub", country_name(country), size_text(pack->bytes));
-    offer_ = std::make_shared<Surface>(16, [this](ScopedSurfaceDraw& d, layout::Rect b, const StyleTokens& t) {
+    offer_ = surface(application(), 16, [this](ScopedSurfaceDraw& d, Size b, const StyleTokens& t) {
         text(d, L"Find streets by name, also offline?", 15, t.foreground, 20, 9, b.width - 40, 26);
         text(d, offerText_, 12, t.foreground, 20, 33, b.width - 40, 20);
     });

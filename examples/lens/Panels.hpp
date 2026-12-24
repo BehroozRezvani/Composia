@@ -3,21 +3,17 @@
 #include "LensModel.hpp"
 #include "Theme.hpp"
 #include <composia/List.hpp>
+#include <composia/Panel.hpp>
 #include <memory>
 #include <string>
 
 namespace lens {
 
-// The parts around the picture. Each reads the model when it paints. The window invalidates
-// the ones a change concerns.
-class Panel final : public composia::Element {
-public:
-    Panel(const LensTheme& theme, composia::ElementLayout layout, bool lineBelow) : Element(layout), theme_(theme), lineBelow_(lineBelow) {}
-private:
-    void paint(composia::ScopedSurfaceDraw&) override;
-    const LensTheme& theme_;
-    bool lineBelow_;
-};
+// The parts around the picture. Those with a model read it when they paint. The window
+// invalidates the ones a change concerns.
+
+// A plain area with a line below it or on its left.
+[[nodiscard]] std::shared_ptr<composia::Panel> make_panel(const LensTheme&, composia::ElementLayout, bool lineBelow);
 
 class Heading final : public composia::Element {
 public:

@@ -21,10 +21,11 @@ void fill_card(ScopedSurfaceDraw& draw, const D2D1_ROUNDED_RECT& box, std::uint3
 
 std::wstring_view contrast_grade(double ratio) noexcept { return ratio >= 7 ? L"AAA" : ratio >= 4.5 ? L"AA" : ratio >= 3 ? L"AA large" : L"fails AA"; }
 
-void Panel::paint(ScopedSurfaceDraw& draw) {
-    const auto b = bounds();
-    draw.context()->FillRectangle({0, 0, b.width, b.height}, draw.solid_brush(theme_.surface));
-    draw.context()->FillRectangle(lineBelow_ ? D2D1_RECT_F{0, b.height - 1, b.width, b.height} : D2D1_RECT_F{0, 0, 1, b.height}, draw.solid_brush(theme_.line));
+std::shared_ptr<Panel> make_panel(const LensTheme& theme, ElementLayout layout, bool lineBelow) {
+    return std::make_shared<Panel>([&theme, lineBelow](ScopedSurfaceDraw& draw, layout::Size b) {
+        draw.context()->FillRectangle({0, 0, b.width, b.height}, draw.solid_brush(theme.surface));
+        draw.context()->FillRectangle(lineBelow ? D2D1_RECT_F{0, b.height - 1, b.width, b.height} : D2D1_RECT_F{0, 0, 1, b.height}, draw.solid_brush(theme.line));
+    }, layout);
 }
 
 void Heading::set_text(std::wstring text) {
