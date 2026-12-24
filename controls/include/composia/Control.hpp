@@ -57,11 +57,19 @@ public:
     [[nodiscard]] const std::optional<StyleTokens>& own_tokens() const noexcept { return tokens_; }
     [[nodiscard]] virtual State state() const;
     [[nodiscard]] std::wstring_view name() const noexcept;
+    // Update the renderer label and UI Automation name together.
+    virtual void set_name(std::wstring);
+    // Optional intrinsic size in DIPs for the current name, including any padding.
+    // Capture the font by value and replace this function when the font changes.
+    // Runs during measurement on the UI thread. Leave the control and tree unchanged.
+    using LabelMeasure = std::function<layout::Size(std::wstring_view)>;
+    void set_label_measure(LabelMeasure);
     // A context menu request on the control or inside it. While a callback is connected, the
     // control handles the request, so it goes no further up.
     Connection on_context_requested(std::function<void(const ContextMenuEvent&)> f) { return contextMenu_.connect(std::move(f)); }
 protected:
     Control(std::wstring name, long role, ElementLayout = {});
+    layout::Size measure_content(layout::Size) const override;
     bool on_context_menu(const ContextMenuEvent&) override;
     void paint(ScopedSurfaceDraw&) override;
     void on_hover_changed(bool) override { invalidate(); }
@@ -71,6 +79,7 @@ protected:
 private:
     bool pressed_{};
     Renderer renderer_;
+    std::unique_ptr<LabelMeasure> measure_;
     std::optional<StyleTokens> tokens_;
     Signal<const ContextMenuEvent&> contextMenu_;
 };

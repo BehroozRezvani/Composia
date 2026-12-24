@@ -234,7 +234,29 @@ int behaviour(const testing::Options&) {
     return 0;
 }
 
+void labels() {
+    auto button = std::make_shared<ui::Button>(L"Hi", [] {});
+    auto row = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack, layout::Axis::horizontal});
+    row->add(button);
+    ElementTree tree(row);
+    tree.set_viewport({400, 80});
+    button->set_label_measure([](std::wstring_view text) { return layout::Size{20.f * text.size(), 26}; });
+    tree.update_layout();
+    require(button->bounds().width == 96, "Short label overrode preferred size");
+    button->set_name(L"Download");
+    tree.update_layout();
+    require(button->bounds().width == 160 && button->accessibility()->name == L"Download" &&
+            button->accessibility()->invoke, "Rename lost size, name or invocation");
+    button->set_label_measure({});
+    tree.update_layout();
+    require(button->bounds().width == 96, "Clearing label measurement kept old width");
+    ui::Dropdown picker(L"Old", ui::Items::strings({L"A"}));
+    picker.set_name(L"New");
+    require(picker.popup().name() == L"New", "Picker list kept its old name");
+}
+
 int style(const testing::Options&) {
+    labels();
     Appearance dark;
     dark.dark = true;
     dark.accent = 0xffd700;

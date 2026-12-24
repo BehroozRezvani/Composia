@@ -85,6 +85,29 @@ State Control::state() const {
 std::wstring_view Control::name() const noexcept {
     return accessibility() ? std::wstring_view(accessibility()->name) : std::wstring_view{};
 }
+void Control::set_name(std::wstring name) {
+    if (name == this->name()) { return; }
+    if (!accessibility()) { throw std::logic_error("Control has no accessibility description"); }
+    auto info = *accessibility();
+    info.name = std::move(name);
+    if (measure_) { invalidate_measure(); }
+    set_accessibility(std::move(info));
+}
+void Control::set_label_measure(LabelMeasure measure) {
+    if (!measure && !measure_) { return; }
+    auto next = measure ? std::make_unique<LabelMeasure>(std::move(measure)) : nullptr;
+    invalidate_measure();
+    measure_ = std::move(next);
+}
+layout::Size Control::measure_content(layout::Size available) const {
+    auto size = Element::measure_content(available);
+    if (!measure_) { return size; }
+    const auto label = (*measure_)(name());
+    if (!std::isfinite(label.width) || !std::isfinite(label.height) || label.width < 0 || label.height < 0) {
+        throw std::invalid_argument("Invalid label size");
+    }
+    return {std::max(size.width, label.width), std::max(size.height, label.height)};
+}
 void Control::set_renderer(Renderer fn) { renderer_ = std::move(fn); invalidate(); }
 void Control::set_tokens(std::optional<StyleTokens> tokens) {
     if (tokens == tokens_) { return; }

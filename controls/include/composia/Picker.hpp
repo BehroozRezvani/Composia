@@ -27,6 +27,7 @@ private:
 class Picker : public Pressable {
 public:
     ~Picker() override;
+    void set_name(std::wstring) override;
     bool open();
     void close();
     [[nodiscard]] bool expanded() const noexcept;

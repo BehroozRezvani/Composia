@@ -20,7 +20,8 @@ an intermediate checkout should assign the wheel fields by name.
 - `Image` displays decoded pixels with DPI-aware sizing and device recovery.
 - `TextBox::Options::placeholder` gives an empty field a hint outside its document.
 - `controls::Progress` represents a read-only range or a busy operation without a known value.
-
+- `Control::set_name` updates labels and automation together. `set_label_measure` lets
+  a renderer supply an intrinsic size for its label.
 - A top-level `Window` can be borderless, fixed or resizable. `set_frame_hit_test` gives
   Windows a drag area and a maximize button for Snap Layouts. `set_shape` clips the window
   and its input to rectangles in DIPs.

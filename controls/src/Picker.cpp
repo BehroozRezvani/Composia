@@ -133,6 +133,16 @@ Picker::Picker(std::wstring name, Items items, bool menu, float rowHeight, float
         if (*alive && current()) { commit(index, stay || menu_); }
     });
 }
+void Picker::set_name(std::wstring name) {
+    const auto alive = alive_;
+    auto list = list_;
+    Control::set_name(std::move(name));
+    if (*alive) { list->set_name(std::wstring{this->name()}); }
+    if (*alive && window_ && window_->hwnd()) {
+        const std::wstring title{this->name()};
+        THROW_IF_WIN32_BOOL_FALSE(SetWindowTextW(window_->hwnd(), title.c_str()));
+    }
+}
 Picker::~Picker() {
     *alive_ = false;
     release_window();

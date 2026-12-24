@@ -508,6 +508,11 @@ foreground, background, accent and the text on it, hover, pressed, border, focus
 disabled content, with padding, corner radius and font size. A control passes its renderer
 its own tokens, else those of the nearest ancestor control or `StyleScope` that has some,
 else `StyleTokens{}`. Wrap content in a `StyleScope` to theme everything inside it at once.
+Use `control.set_name(L"Retry")` to change a control's label and accessible name.
+For content sizing, `set_label_measure` accepts a function from the name to the
+intrinsic size in DIPs, including padding. The preferred size acts as a minimum.
+Capture the chosen font when installing the callback and replace it on font changes.
+
 `StyleTokens::from` turns the system appearance into tokens, dark mode, the accent color,
 the text size and high contrast included, for an application that chooses to follow it:
 
