@@ -39,12 +39,17 @@ the embedded Natural Earth map and the areas you downloaded.
 - **Trip** lists the stops with the distance from the one before. Move a
   stop with the arrow buttons or Ctrl+Up and Ctrl+Down, and remove it with
   Delete. **Save** writes a GPX route that navigation devices and other maps
-  read. **Open** or a file on the command line brings one back. Distances follow great circles, in the
-  units of your region. The lines sketch the trip and do not follow roads.
+  read. **Open** or a file on the command line brings one back. **Line** joins
+  the stops directly, along great circles.
+- **Walk** and **Cycle** in the same panel follow the streets, with the
+  distance, the time and every turn. Choose a turn to see it on the map. The
+  first time, a button downloads the roads of the region and the program that
+  reads them, 58 MB for Cambridgeshire. After that it works without a
+  connection. **Offline** lists the roads you have and deletes them.
 - Right-click the map to add or remove a stop, center the map or copy the
   coordinates of that point.
-- Bookmarks, the trip, the view, the downloaded areas and the names you
-  have seen are kept in
+- Bookmarks, the trip, the view, the downloaded areas and roads and the
+  names you have seen are kept in
   `%LOCALAPPDATA%\Composia\Atlas` for the next start.
 - **Web search ↗** sends the search text to OpenStreetMap in your browser.
   The directions arrow in the search bar opens the last stop, selected
@@ -107,6 +112,47 @@ To use another server, set `COMPOSIA_ATLAS_SHAPE_URL` to the HTTPS address of
 its TileJSON, or to a template with `{z}`, `{x}` and `{y}`. A local server
 works as above.
 
+## Directions
+
+[Valhalla](https://github.com/valhalla/valhalla) finds the way, an open-source
+route finder under the MIT license. It runs on your computer, so your stops go
+nowhere. Atlas has none of it built in. **Get Valhalla and the roads** in the
+**Trip** panel fetches two things:
+
+- The Windows programs of Valhalla 3.9.3, 22 MB, from the
+  [Python package](https://pypi.org/project/pyvalhalla/3.9.3/) that its makers
+  publish. Atlas takes only the file with the SHA-256 hash it knows and
+  needs no Python.
+- The roads around your stops, from
+  [Geofabrik](https://download.geofabrik.de/), as an extract of OpenStreetMap,
+  © OpenStreetMap contributors, under the
+  [Open Database License](https://opendatacommons.org/licenses/odbl/). Atlas
+  picks the smallest region that holds every stop.
+
+Both servers receive your IP address, and Geofabrik which region you ask for.
+Valhalla then prepares the roads once. It leaves one processor thread free, runs
+below other programs and gets at most three quarters of the memory. Measured
+on a laptop with two cores:
+
+| Region | Download | Preparing | On disk | Memory |
+|---|---:|---:|---:|---:|
+| Cambridgeshire | 35 MB | 30 s | 55 MB | 0.3 GB |
+| Greater London | 131 MB | 2 min | 178 MB | 1.1 GB |
+| New York State | 501 MB | 7 min | 707 MB | 2.4 GB |
+
+Everything lies in `navigation` beside the bookmarks. Atlas starts the program
+for each question, which takes about 0.4 s, and nothing keeps running in
+between. To bring the roads up to date, delete the region and get it again.
+
+`regions.bin` has the borders and sizes of 515 regions up to 1 GB. All stops
+have to lie in one of them. There is no driving yet: without more data about
+speed limits, Valhalla's times for cars mostly come out far too short.
+
+`Navigator.cpp` downloads, prepares and asks. `Regions.cpp` also writes a
+tiny map file with one country in it, since an extract does not say where it
+lies, and the side of the road and the rules for bicycles depend on it.
+`valhalla.json` has Valhalla's own default settings.
+
 ## Map data
 
 The [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)
@@ -151,4 +197,6 @@ To update the towns, build `composia-atlas-pack`, unpack
 For the streets, pipe the unpacked `planet-latest_geonames.tsv` of an
 OSMNames release into `composia-atlas-pack streets <folder>`, which writes the
 files and prints `packs.txt`. A new edition needs a new release name in
-`Gazetteer.cpp`.
+`Gazetteer.cpp`. `composia-atlas-pack regions` makes `regions.bin` from
+Geofabrik's `index-v1.json`, a line with the name and the bytes of each region,
+and GeoNames' `countryInfo.txt`.

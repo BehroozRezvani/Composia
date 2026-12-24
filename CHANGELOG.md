@@ -190,6 +190,7 @@ an intermediate checkout should assign the wheel fields by name.
   browser. Bookmarks and the trip are kept between runs. Atlas also draws a map of its own from
   OpenFreeMap's vector tiles, dark in the dark theme. Download the area in view to use that map
   without a connection, or the street names of a whole country to find any street in it.
+  Click two points for the way on foot or by bicycle, which Valhalla finds on your computer.
 
 - A list with `Items::level` counts siblings when UI Automation or an application asks for
   a row's position or set size. Use `Element::position_in_set()` to read both. Such rows

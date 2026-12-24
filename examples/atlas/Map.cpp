@@ -88,6 +88,7 @@ void Map::locate(const Place& place) {
 
 void Map::edit(const std::function<void(Trip&)>& change) {
     change(trip_);
+    route_ = {};
     length_ = trip_.length();
     refresh();
     if (tripChanged) { tripChanged(); }
@@ -154,7 +155,29 @@ void Map::damage(std::size_t stop) {
     tiles_->invalidate({across(left, base_.x, -10), across(top, base_.y, -10), across(right, base_.x, 10), across(bottom, base_.y, 10)});
 }
 
+void Map::set_route(Route route) {
+    route_ = std::move(route);
+    length_ = has_route() ? route_.kilometers() : trip_.length();
+    refresh();
+}
+
+// Back to the straight line for one part.
+void Map::drop_route(std::size_t leg) {
+    if (leg >= route_.legs.size() || route_.legs[leg].line.empty()) { return; }
+    route_.legs[leg] = {};
+    repaint_ = true;
+}
+
+void Map::look(Point p) {
+    marker_ = p;
+    if (streets && view.level() < 17) { view.step({view.size.width / 2, view.size.height / 2}, 17 - static_cast<int>(std::lround(view.level()))); }
+    view.move(p);
+    refresh();
+}
+
 void Map::drag_stop(std::size_t stop, Point to) {
+    drop_route(stop);
+    if (stop) { drop_route(stop - 1); }
     damage(stop);
     trip_.place(stop, to);
     damage(stop);
@@ -192,6 +215,7 @@ bool Map::on_context_menu(const ContextMenuEvent& e) {
 std::wstring Map::summary() const {
     if (trip_.stops().size() == 1) { return L"1 stop"; }
     if (trip_.empty() && !closer.empty() && !streets && view.zoom >= simpleZoom * .99) { return closer; }
+    if (has_route()) { return std::format(L"{}   ·   {}", distance_text(length_), time_text(route_.seconds())); }
     if (!trip_.empty()) { return std::format(L"{} stops   ·   {}", trip_.stops().size(), distance_text(length_)); }
     return std::format(L"{:.5f}° {}   {:.5f}° {}", std::abs(latitude(view.center.y)), view.center.y <= 180 ? L"N" : L"S",
                        std::abs(view.center.x - 180), view.center.x >= 180 ? L"E" : L"W");
@@ -468,7 +492,7 @@ void Map::tile(ScopedSurfaceDraw& draw, const RECT& tile) {
         dc->DrawEllipse({p, 8, 8}, draw.solid_brush(accent), 3);
     }
     // Close in, the next stop can be a hundred million pixels away. Draw only the part near the tile.
-    const auto leg = [&](Point a, Point b) {
+    const auto leg = [&](Point a, Point b, float thick = 3) {
         double from{}, to{1};
         for (const auto axis : {&Point::x, &Point::y}) {
             const double by = b.*axis - a.*axis;
@@ -479,12 +503,40 @@ void Map::tile(ScopedSurfaceDraw& draw, const RECT& tile) {
         }
         if (from >= to) { return; }
         const auto along = [&](double t) { return dot({a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t}); };
-        dc->DrawLine(along(from), along(to), draw.solid_brush(accent), 3);
+        dc->DrawLine(along(from), along(to), draw.solid_brush(accent), thick);
+    };
+    // The way along the streets, as the runs of its points that come near the tile.
+    wil::com_ptr<ID2D1PathGeometry> way;
+    wil::com_ptr<ID2D1GeometrySink> sink;
+    const auto follow = [&](const std::vector<Point>& line) {
+        bool open{};
+        Point before = near_tile(line.front());
+        for (std::size_t i = 1; i < line.size(); ++i) {
+            const auto next = near_tile(line[i]);
+            const bool passes = std::max(before.x, next.x) > -12 && std::min(before.x, next.x) < w + 12 && std::max(before.y, next.y) > -12 && std::min(before.y, next.y) < h + 12;
+            if (passes && !way) {
+                wil::com_ptr<ID2D1Factory> factory;
+                dc->GetFactory(factory.put());
+                THROW_IF_FAILED(factory->CreatePathGeometry(way.put()));
+                THROW_IF_FAILED(way->Open(sink.put()));
+            }
+            if (passes && !open) { sink->BeginFigure(dot(before), D2D1_FIGURE_BEGIN_HOLLOW); }
+            if (passes) { sink->AddLine(dot(next)); }
+            if (!passes && open) { sink->EndFigure(D2D1_FIGURE_END_OPEN); }
+            open = passes;
+            before = next;
+        }
+        if (open) { sink->EndFigure(D2D1_FIGURE_END_OPEN); }
     };
     const auto& route = trip_.stops();
     for (std::size_t i = 0; i < route.size(); ++i) {
-        const auto p = pixel(route[i].at);
-        if (i) {
+        if (i && i <= route_.legs.size() && !route_.legs[i - 1].line.empty()) {
+            const auto& line = route_.legs[i - 1].line;
+            follow(line);
+            // From the stop to the street, and at the end from there.
+            leg(near_tile(route[i - 1].at), near_tile(line.front()), 1.5f);
+            leg(near_tile(line.back()), near_tile(route[i].at), 1.5f);
+        } else if (i) {
             auto a = near_tile(route[i - 1].at);
             const auto b = near_tile(route[i].at);
             if (std::abs(a.x - b.x) > mapWidth / 2) {
@@ -494,6 +546,19 @@ void Map::tile(ScopedSurfaceDraw& draw, const RECT& tile) {
             }
             leg(a, b);
         }
+    }
+    if (way) {
+        THROW_IF_FAILED(sink->Close());
+        wil::com_ptr<ID2D1Factory> factory;
+        dc->GetFactory(factory.put());
+        wil::com_ptr<ID2D1StrokeStyle> round;
+        THROW_IF_FAILED(factory->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND), nullptr, 0, round.put()));
+        // An edge keeps it apart from the roads in similar colors.
+        dc->DrawGeometry(way.get(), draw.solid_brush(look.highContrast ? c.window : data && pale ? 0xFFFFFFu : 0x1C2226u), 8, round.get());
+        dc->DrawGeometry(way.get(), draw.solid_brush(accent), 5, round.get());
+    }
+    for (const auto& stop : route) {
+        const auto p = pixel(stop.at);
         dc->FillEllipse({p, 7, 7}, draw.solid_brush(accent));
         dc->FillEllipse({p, 3, 3}, draw.solid_brush(data && pale ? 0xFFFFFF : land));
     }

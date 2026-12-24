@@ -35,13 +35,13 @@ StyleTokens palette(const Appearance& look) {
 }
 
 void text(ScopedSurfaceDraw& d, std::wstring_view value, float size, unsigned color,
-          float x, float y, float width, float height, bool center = false, bool icon = false) {
+          float x, float y, float width, float height, bool center = false, bool icon = false, bool wrap = false) {
     if (width <= 0 || height <= 0 || value.empty()) { return; }
     TextLayout label(d.text_factory().get(), value, size, icon ? DWRITE_FONT_WEIGHT_NORMAL : DWRITE_FONT_WEIGHT_SEMI_BOLD,
                      icon ? L"Segoe MDL2 Assets" : L"Segoe UI");
     label.resize(width, height);
     THROW_IF_FAILED(label.layout()->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER));
-    THROW_IF_FAILED(label.layout()->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
+    THROW_IF_FAILED(label.layout()->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP));
     if (center) { THROW_IF_FAILED(label.layout()->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)); }
     auto* brush = d.solid_brush(color);
     d.context()->PushAxisAlignedClip({x, y, x + width, y + height}, D2D1_ANTIALIAS_MODE_ALIASED);
@@ -88,6 +88,8 @@ void menu_row(ScopedSurfaceDraw& d, std::size_t, std::wstring_view name, Size si
     if (s.checked) { text(d, L"\uE73E", 13, ink, size.width - 36, 0, 22, size.height, true, true); }
     text(d, name, 14, ink, 16, 0, size.width - 52, size.height);
 }
+
+constexpr float turnRoom = 74;   // For the distance after a turn.
 
 std::wstring size_text(std::uint64_t bytes) { return bytes < 950'000 ? std::format(L"{} KB", (bytes + 999) / 1000) : std::format(L"{:.1f} MB", static_cast<double>(bytes) / 1e6); }
 
@@ -212,7 +214,7 @@ std::filesystem::path choose_trip(HWND owner, bool save) {
 }
 
 Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
-    : Atlas(app, online, std::move(file), {[server = std::make_shared<ShapeServer>()](Tile key) { return server->get(key); }, Gazetteer::known(), Gazetteer::fetch}) {}
+    : Atlas(app, online, std::move(file), {[server = std::make_shared<ShapeServer>()](Tile key) { return server->get(key); }, Gazetteer::known(), Gazetteer::fetch, Navigator::usual()}) {}
 
 Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers servers)
     : ElementWindow(app, L"Composia Atlas", 1120, 664,
@@ -224,7 +226,8 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
       results_(std::make_shared<ui::List>(L"Places", ui::Items{}, 36, 64)),
       save_(button(L"Bookmark", 0, Face::action, [this] { bookmark(); })), file_(std::move(file)),
       pause_(app, [this] { keep(); }), online_(online), shapes_(std::move(servers.shapes)),
-      gazetteer_(file_.empty() ? file_ : file_.parent_path() / L"names", std::move(servers.packs), std::move(servers.names)) {
+      gazetteer_(file_.empty() ? file_ : file_.parent_path() / L"names", std::move(servers.packs), std::move(servers.names)),
+      navigator_(file_.empty() ? file_ : file_.parent_path() / L"navigation", std::move(servers.roads)) {
     if (!file_.empty()) { offline_ = std::make_shared<Offline>(file_.parent_path() / L"offline.db"); }
     if (online || offline_) { map_->source = std::make_unique<Tiles>(hwnd(), Tiles::Source{}); }
     composition_target().root().Children().InsertAtBottom(map_->layer);
@@ -263,7 +266,8 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
         const bool noted = panel_ == Panel::offline && !notice_.empty();
         text(d, title, 17, t.foreground, 20, noted ? 4.f : 9.f, b.width - 75, noted ? 26.f : 34.f);
         if (noted) { text(d, notice_, 12, t.foreground, 20, 27, b.width - 34, 19); }
-        if (panel_ == Panel::trip ? !map_->has_stops() : panel_ == Panel::offline ? areas_.empty() && kept_.empty() && progress_.state != Offline::State::running : matches_.empty()) {
+        if (panel_ == Panel::trip && !way_.empty()) { text(d, way_, 13, t.foreground, 20, b.height - 49 - (guide_->parent() ? 38 : 0) - 27, b.width - 40, 26, true); }
+        if (panel_ == Panel::trip ? !map_->has_stops() : panel_ == Panel::offline ? areas_.empty() && kept_.empty() && regions_.empty() && progress_.state != Offline::State::running : matches_.empty()) {
             const auto hint = panel_ == Panel::trip ? L"Click the map to add stops." :
                 panel_ == Panel::offline ? L"Move the map to a town and download what is in view." : panel_ == Panel::saved ? L"Bookmark a result to save it here." :
                 panel_ == Panel::recent ? L"Places you visit will appear here." : L"No local matches. Try web search.";
@@ -275,21 +279,49 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
         const D2D1_ROUNDED_RECT r{{1, 1, size.width - 3, size.height - 1}, 9, 9};
         if (s.selected || s.hovered) { d.context()->FillRoundedRectangle(r, d.solid_brush(s.selected ? t.accent : t.hover)); }
         const auto color = s.selected ? t.accentForeground : t.foreground;
-        const bool stop = panel_ == Panel::trip && row < map_->trip().stops().size();
+        if (panel_ == Panel::trip && row < rows_.size() && rows_[row].turn) {
+            const auto& turn = map_->route().legs[rows_[row].stop].turns[*rows_[row].turn];
+            constexpr wchar_t arrows[]{L'\uE74A', L'\uE72B', L'\uE72A', L'\uE7A7'};
+            text(d, {&arrows[static_cast<std::size_t>(turn.side)], 1}, 12, color, 34, 0, 20, size.height, true, true);
+            text(d, turn.text, 13, color, 62, 0, size.width - 62 - turnRoom, size.height, false, false, true);
+            text(d, distance_text(turn.kilometers), 12, color, size.width - 12 - 58, 0, 58, size.height, true);
+            if (s.focusVisible) { d.context()->DrawRoundedRectangle(r, d.solid_brush(t.focus), 2); }
+            return;
+        }
+        const auto stopped = panel_ == Panel::trip && row < rows_.size() ? rows_[row].stop : 0;
+        const bool stop = panel_ == Panel::trip && row < rows_.size();
         const bool area = panel_ == Panel::offline && row < areas_.size();
         const bool country = panel_ == Panel::offline && !area && row - areas_.size() < kept_.size();
         const auto* pack = country ? gazetteer_.offer(kept_[row - areas_.size()]) : nullptr;
-        const float leg = (stop && row) || area || pack ? 78.f : 0.f;
-        if (stop) { text(d, std::to_wstring(row + 1), 13, color, 5, 0, 25, size.height, true); }
+        const auto past = areas_.size() + kept_.size();
+        const auto* roads = panel_ == Panel::offline && row >= past && row - past < regions_.size() ? &regions_[row - past] : nullptr;
+        const bool along = stop && stopped && stopped <= map_->route().legs.size() && !map_->route().legs[stopped - 1].line.empty();
+        const float leg = (stop && stopped) || area || pack || roads ? 78.f : 0.f;
+        if (stop) { text(d, std::to_wstring(stopped + 1), 13, color, 5, 0, 25, size.height, true); }
+        else if (roads) { text(d, L"\uE805", 14, color, 5, 0, 25, size.height, true, true); }
         else if (country) { text(d, L"\uE8D2", 14, color, 5, 0, 25, size.height, true, true); }
         else if (area) { text(d, L"\uE896", 14, color, 5, 0, 25, size.height, true, true); }
         else { text(d, L"\uE707", 15, color, 5, 0, 25, size.height, true, true); }
         text(d, name, 14, color, 34, 0, size.width - 46 - leg, size.height);
-        if (leg) { text(d, pack ? size_text(pack->bytes) : !area ? distance_text(map_->trip().leg(row)) : areas_[row].bytes ? size_text(areas_[row].bytes) : L"", 12, color, size.width - 12 - leg, 0, leg, size.height, true); }
+        if (leg) { text(d, roads ? size_text(roads->bytes) : pack ? size_text(pack->bytes) : along ? distance_text(map_->route().legs[stopped - 1].kilometers) : !area ? distance_text(map_->trip().leg(stopped)) : areas_[row].bytes ? size_text(areas_[row].bytes) : L"", 12, color, size.width - 12 - leg, 0, leg, size.height, true); }
         if (s.focusVisible) { d.context()->DrawRoundedRectangle(r, d.solid_brush(t.focus), 2); }
     });
     sheet_->add(results_);
     sheet_->add(save_);
+    travel_ = std::make_shared<ui::RadioGroup>(L"Way to travel", std::vector<std::wstring>{L"Line", L"Walk", L"Cycle"}, 0, layout::Axis::horizontal);
+    for (std::size_t i = 0; i < 3; ++i) {
+        travel_->option(i).set_preferred_size({72, 33});
+        travel_->option(i).set_cursor(Cursor::hand);
+        travel_->option(i).set_renderer([](ScopedSurfaceDraw& d, const ui::Control& c, ui::State s, const StyleTokens& t) {
+            const auto b = c.bounds();
+            const D2D1_ROUNDED_RECT box{{2, 2, b.width - 2, b.height - 2}, 14, 14};
+            const bool lit = s.checked || s.selected;
+            if (lit || s.hovered) { d.context()->FillRoundedRectangle(box, d.solid_brush(lit ? t.accent : t.hover)); }
+            if (s.focusVisible) { d.context()->DrawRoundedRectangle(box, d.solid_brush(t.focus), 2); }
+            text(d, c.name(), 13, lit ? t.accentForeground : t.foreground, 0, 0, b.width, b.height - 1, true);
+        });
+    }
+    guide_ = button(L"Get the roads", 0, Face::action, [this] { get_roads(); });
     web_ = button(L"Web search \u2197", 0, Face::action, [this] {
         const auto query = search_->text();
         if (query.empty()) { return; }
@@ -382,9 +414,11 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
         return true;
     };
     map_->tripChanged = [this] {
-        if (panel_ == Panel::trip) { list_stops(results_->selected()); }
+        if (panel_ == Panel::trip) { list_stops(chosen_stop()); }
+        find_way();
         pause_.start(std::chrono::seconds{1});
     };
+    connections_.push_back(travel_->on_selection([this](std::size_t i) { find_way(); (void)i; pause_.start(std::chrono::seconds{1}); }));
     map_->menu = [this](const ContextMenuEvent& e, Point p) { map_menu(e, p); };
     connections_.push_back(search_->on_text_changed([this] {
         web_->set_enabled(!search_->text().empty());
@@ -393,10 +427,15 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
     connections_.push_back(results_->on_selection([this](auto i) {
         if (panel_ == Panel::trip) {
             const auto count = map_->trip().stops().size();
-            up_->set_enabled(i && *i > 0);
-            down_->set_enabled(i && *i + 1 < count);
-            remove_->set_enabled(i.has_value());
-            if (i && *i < count) { map_->center(map_->trip().stops()[*i].at); }
+            const auto stop = chosen_stop();
+            up_->set_enabled(stop && *stop > 0);
+            down_->set_enabled(stop && *stop + 1 < count);
+            remove_->set_enabled(stop.has_value());
+            if (stop) { map_->center(map_->trip().stops()[*stop].at); }
+            else if (i && *i < rows_.size()) {
+                const auto& leg = map_->route().legs[rows_[*i].stop];
+                map_->look(leg.line[leg.turns[*rows_[*i].turn].at]);
+            }
             return;
         }
         if (panel_ == Panel::offline) {
@@ -450,6 +489,8 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
         pause_.stop();
         if (offline_) { offline_->stop(); }
         gazetteer_.stop();
+        navigator_.stop();
+        navigator_.forget();
         keep();
     }));
     show_layer(Layer::streets);
@@ -497,14 +538,19 @@ float Atlas::sheet_width() const { return std::clamp(client_bounds().width - 422
 void Atlas::arrange_results() {
     const auto b = client_bounds();
     const auto width = sheet_width();
-    const auto rows = panel_ == Panel::trip ? map_->trip().stops().size() : panel_ == Panel::offline ? areas_.size() + kept_.size() : matches_.size();
-    const float tools = panel_ == Panel::offline ? 38.f : 0.f;   // A second row of them.
+    const auto rows = panel_ == Panel::trip ? rows_.size() : panel_ == Panel::offline ? areas_.size() + kept_.size() + regions_.size() : matches_.size();
+    // A second row of them, and a line about the way.
+    const float tools = panel_ == Panel::offline ? 38.f : panel_ == Panel::trip ? (guide_->parent() ? 38.f : 0.f) + (way_.empty() ? 0.f : 27.f) : 0.f;
     const auto height = std::clamp(103.f + tools + 36.f * static_cast<float>(std::min<std::size_t>(rows, 9)),
                                    165.f + tools, std::clamp(b.height - 175.f, 165.f + tools, 427.f + tools));
     place(*sheet_, sheetLeft, 72, width, height);
     place(*results_, 13, 47, width - 26, height - 101 - tools);
     place(*save_, 15, height - 49, (width - 30) / 2, 38);
     place(*web_, width / 2, height - 49, (width - 30) / 2, 38);
+    const float way = std::min(72.f, (width - 120) / 3);
+    for (std::size_t i = 0; i < 3; ++i) { travel_->option(i).set_preferred_size({way, 33}); }
+    place(*travel_, 66, 8, 3 * way, 33);
+    place(*guide_, 15, height - 49 - 38, width - 30, 38);
     place(*shut_, width - 49, 8, 33, 33);
     float x = 13;
     for (auto* tool : {up_.get(), down_.get(), remove_.get()}) { place(*tool, x, height - 48, 36, 36); x += 38; }
@@ -519,15 +565,16 @@ void Atlas::arrange_results() {
 // The buttons at the foot of the sheet fit what it lists.
 void Atlas::choose_tools() {
     const bool trip = panel_ == Panel::trip;
-    const auto show = [&](const std::shared_ptr<ui::Button>& tool, bool wanted) {
+    const auto show = [&](const std::shared_ptr<ui::Control>& tool, bool wanted) {
         if (wanted && !tool->parent()) { sheet_->add(tool); }
         if (!wanted && tool->parent()) {
-            if (tool->focused()) { focus_element(*results_); }
+            if (tool->focused() || std::ranges::any_of(tool->children(), [](const auto& part) { return part->focused(); })) { focus_element(*results_); }
             sheet_->remove(*tool);
         }
     };
     const bool offline = panel_ == Panel::offline;
     for (const auto& tool : {save_, web_}) { show(tool, !trip && !offline); }
+    show(travel_, trip && !file_.empty());
     for (const auto& tool : {fetch_, names_, drop_}) { show(tool, offline); }
     for (const auto& tool : {up_, down_, remove_, import_, export_}) { show(tool, trip); }
 }
@@ -628,9 +675,11 @@ void Atlas::choose_layer() {
 void Atlas::list_areas(std::optional<std::size_t> select) {
     areas_ = offline_->areas();
     kept_ = gazetteer_.here();
+    regions_ = navigator_.here();
     if (panel_ != Panel::offline) { return; }
     const bool running = progress_.state == Offline::State::running;
-    results_->replace_items({areas_.size() + kept_.size(), [this](std::size_t i) {
+    results_->replace_items({areas_.size() + kept_.size() + regions_.size(), [this](std::size_t i) {
+        if (i >= areas_.size() + kept_.size()) { return L"Roads, " + regions_[i - areas_.size() - kept_.size()].region->name; }
         if (i >= areas_.size()) { return L"Street names, " + country_name(kept_[i - areas_.size()]); }
         return areas_[i].name.empty() ? std::wstring{!i && progress_.state == Offline::State::running ? L"Downloading\u2026" : L"Unfinished"} : areas_[i].whole ? areas_[i].name : areas_[i].name + L" (part)";
     }}, select);
@@ -666,6 +715,13 @@ void Atlas::delete_area() {
     if (row && *row >= areas_.size() && *row - areas_.size() < kept_.size()) {
         gazetteer_.remove(kept_[*row - areas_.size()]);
         list_areas();
+        return;
+    }
+    if (row && *row >= areas_.size() + kept_.size()) {
+        if (making_) { return; }
+        navigator_.remove(*regions_[*row - areas_.size() - kept_.size()].region);
+        list_areas();
+        find_way();
         return;
     }
     if (!row || *row >= areas_.size() || progress_.state == Offline::State::running) { return; }
@@ -810,11 +866,31 @@ void Atlas::answered() {
 
 // ---- The trip
 
+// Each stop, and after it the turns on the way to the next.
 void Atlas::list_stops(std::optional<std::size_t> select) {
     const auto& stops = map_->trip().stops();
     if (select && *select >= stops.size()) { select = stops.empty() ? std::nullopt : std::optional{stops.size() - 1}; }
-    results_->replace_items({stops.size(), [this](std::size_t i) { return map_->trip().stops()[i].label(); }}, select);
-    if (select) { results_->reveal(*select); }
+    rows_.clear();
+    for (std::size_t stop = 0; stop < stops.size(); ++stop) {
+        rows_.push_back({stop, {}});
+        if (!map_->has_route() || stop + 1 == stops.size()) { continue; }
+        for (std::size_t turn = 0; turn < map_->route().legs[stop].turns.size(); ++turn) { rows_.push_back({stop, turn}); }
+    }
+    ui::Items items{rows_.size(), [this](std::size_t i) {
+        const auto& row = rows_[i];
+        return row.turn ? map_->route().legs[row.stop].turns[*row.turn].text : map_->trip().stops()[row.stop].label();
+    }};
+    // Long directions take two or three lines.
+    items.height = [this, width = sheet_width() - 26 - 62 - turnRoom](std::size_t i) {
+        const auto& row = rows_[i];
+        if (!row.turn) { return 36.f; }
+        TextLayout label(application().graphics().text_factory().get(), map_->route().legs[row.stop].turns[*row.turn].text, 13, DWRITE_FONT_WEIGHT_SEMI_BOLD, L"Segoe UI");
+        label.resize(width, 200);
+        return std::max(32.f, std::ceil(label.metrics().height) + 12);
+    };
+    const auto row = select ? std::optional{row_of(*select)} : std::nullopt;
+    results_->replace_items(std::move(items), row);
+    if (row) { results_->reveal(*row); }
     up_->set_enabled(select && *select > 0);
     down_->set_enabled(select && *select + 1 < stops.size());
     remove_->set_enabled(select.has_value());
@@ -823,16 +899,117 @@ void Atlas::list_stops(std::optional<std::size_t> select) {
     sheet_->invalidate();
 }
 
+std::optional<std::size_t> Atlas::chosen_stop() const {
+    const auto row = results_->selected();
+    return row && *row < rows_.size() && !rows_[*row].turn ? std::optional{rows_[*row].stop} : std::nullopt;
+}
+
+std::size_t Atlas::row_of(std::size_t stop) const {
+    return static_cast<std::size_t>(std::ranges::find_if(rows_, [&](const Row& row) { return row.stop == stop && !row.turn; }) - rows_.begin());
+}
+
 void Atlas::move_stop(int by) {
-    const auto from = results_->selected();
+    const auto from = chosen_stop();
     if (!from || (by < 0 && !*from) || (by > 0 && *from + 1 >= map_->trip().stops().size())) { return; }
     const auto to = by < 0 ? *from - 1 : *from + 1;
     map_->edit([&](Trip& trip) { trip.move(*from, to); });
-    results_->go_to(to);
+    results_->go_to(row_of(to));
 }
 
 void Atlas::remove_stop() {
-    if (const auto stop = results_->selected()) { map_->edit([&](Trip& trip) { trip.remove(*stop); }); }
+    if (const auto stop = chosen_stop()) { map_->edit([&](Trip& trip) { trip.remove(*stop); }); }
+}
+
+// ---- The way along the streets
+
+void Atlas::set_travel(Travel travel) {
+    if (static_cast<Travel>(travel_->selected()) != travel) { travel_->select(static_cast<std::size_t>(travel)); }
+}
+
+void Atlas::say_way(std::wstring text, std::wstring button) {
+    way_ = std::move(text);
+    if (button.empty() == (guide_->parent() != nullptr)) {
+        if (!button.empty()) { sheet_->add(guide_); }
+        else {
+            if (guide_->focused()) { focus_element(*results_); }
+            sheet_->remove(*guide_);
+        }
+    }
+    if (!button.empty() && guide_->name() != button) {
+        auto a = *guide_->accessibility();
+        a.name = std::move(button);
+        guide_->set_accessibility(std::move(a));
+        guide_->invalidate();
+    }
+    if (panel_ == Panel::trip) { arrange_results(); }
+    sheet_->invalidate();
+}
+
+void Atlas::go_straight(std::wstring text, std::wstring button) {
+    if (!map_->route().legs.empty()) {
+        map_->set_route({});
+        if (panel_ == Panel::trip) { list_stops(chosen_stop()); }
+    }
+    say_way(std::move(text), std::move(button));
+}
+
+void Atlas::find_way() {
+    const auto travel = static_cast<Travel>(travel_->selected());
+    const auto& stops = map_->trip().stops();
+    ++question_;
+    navigator_.forget();
+    if (travel == Travel::line || file_.empty()) { go_straight({}); return; }
+    if (stops.size() < 2) { go_straight(stops.empty() ? L"Click the map for the start." : L"Now click where to go."); return; }
+    const auto* region = navigator_.region(stops);
+    if (!region) { go_straight(L"These stops are too far apart to walk or cycle."); return; }
+    if (making_ && !navigator_.ready(*region)) {
+        const auto& p = *making_;
+        go_straight(p.state == Navigator::State::downloading ? std::format(L"Getting the roads: {} of {}", size_text(p.done), size_text(p.total)) :
+            std::format(L"Preparing the roads: {} %", p.done), L"Stop");
+        return;
+    }
+    if (!navigator_.ready(*region)) {
+        go_straight(online_ ? L"This needs the roads of " + region->name + L"." : L"Start Atlas online to get the roads of " + region->name + L".",
+            online_ ? std::format(L"{}, {} MB", navigator_.has_engine() ? L"Get the roads" : L"Get Valhalla and the roads", navigator_.megabytes(*region)) : std::wstring{});
+        return;
+    }
+    say_way(L"Finding the way\u2026");
+    navigator_.find(*region, stops, travel, [&app = application(), show = lifetime_.guard([this](std::uint64_t question, std::shared_ptr<Navigator::Answer> answer) {
+        using Outcome = Navigator::Outcome;
+        if (question != question_) { return; }
+        if (answer->outcome != Outcome::found) {
+            go_straight(answer->outcome == Outcome::no_road ? L"There is no road near one of the stops." : answer->outcome == Outcome::no_way ? L"There is no way between these stops." : L"The way could not be found.");
+            announce(automation_provider(), way_, L"way");
+            return;
+        }
+        map_->set_route(std::move(answer->route));
+        say_way(std::format(L"{}, {}", distance_text(map_->route().kilometers()), time_text(map_->route().seconds())));
+        announce(automation_provider(), way_, L"way");
+        if (panel_ == Panel::trip) { list_stops(chosen_stop()); }
+    }), question = question_](Navigator::Answer answer) {
+        app.post([show, question, answer = std::make_shared<Navigator::Answer>(std::move(answer))]() mutable { show(question, std::move(answer)); });
+    });
+}
+
+// Downloads and prepares the roads around the stops, or stops that.
+void Atlas::get_roads() {
+    if (making_) { navigator_.stop(); return; }
+    const auto* region = navigator_.region(map_->trip().stops());
+    if (!region || !online_) { return; }
+    making_ = {Navigator::State::downloading, 0, std::uint64_t{navigator_.megabytes(*region)} * 1'000'000};
+    navigator_.prepare(*region, [&app = application(), report = lifetime_.guard([this](Navigator::Progress p) {
+        using State = Navigator::State;
+        const bool working = p.state == State::downloading || p.state == State::preparing;
+        making_ = working ? std::optional{p} : std::nullopt;
+        if (!working && panel_ == Panel::offline) { list_areas(); }
+        find_way();
+        if (working) { return; }
+        const auto* trouble = p.state == State::missing ? L"The roads did not arrive. Try again later." : p.state == State::broken ? L"The roads could not be prepared on this computer." :
+            p.state == State::unsaved ? L"There is not enough room on your disk for the roads." : nullptr;
+        if (trouble) { say_way(trouble, std::wstring{guide_->parent() ? guide_->name() : std::wstring_view{}}); }
+        announce(automation_provider(), way_, L"way");
+    })](Navigator::Progress p) { app.post([report, p]() mutable { report(p); }); });
+    find_way();
 }
 
 void Atlas::message(const std::wstring& what) { MessageBoxW(hwnd(), what.c_str(), L"Composia Atlas", MB_OK | MB_ICONWARNING); }
@@ -891,7 +1068,7 @@ void Atlas::map_menu(const ContextMenuEvent& e, Point p) {
 
 void Atlas::keep() {
     if (file_.empty()) { return; }
-    Kept kept{map_->trip(), {}, {}, map_->view, wanted_, offered_};
+    Kept kept{map_->trip(), {}, {}, map_->view, wanted_, offered_, static_cast<Travel>(travel_->selected())};
     const auto& places = map_->world.places;
     for (const auto& place : places) { if (place.saved) { kept.saved.push_back({place.at, place.name}); } }
     for (const auto id : recent_) { kept.recent.push_back({places[id].at, places[id].name}); }
@@ -922,6 +1099,7 @@ void Atlas::restore() {
     if (kept.view) { map_->view.center = kept.view->center; map_->view.zoom = kept.view->zoom; }
     if (kept.layer != wanted_) { show_layer(kept.layer); }
     offered_ = kept.offered;
+    set_travel(kept.travel);
     if (!kept.trip.empty()) { map_->set_trip(kept.trip); }
 }
 

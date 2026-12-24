@@ -29,7 +29,7 @@ build tree, so there is nothing to install.
 | [Clock](examples/clock/README.md) | Float a timer above other windows, record laps or set an alarm | UI |
 | [Editor](examples/editor/README.md) | Edit documents in tabs like Windows 11's Notepad, in one window or several | UI and Controls |
 | [Lens](examples/lens/README.md) | Magnify a window or what is under the pointer, measure and collect colors | UI and Controls |
-| [Atlas](examples/atlas/README.md) | Browse OpenStreetMap, save a trip as GPX and take a town offline | UI and Controls |
+| [Atlas](examples/atlas/README.md) | Browse OpenStreetMap offline, search it and find the way on foot or by bicycle | UI and Controls |
 
 The [drawing comparison](benchmarks/README.md) measures startup, memory,
 executable size and render timings for Composia, Direct2D and GDI.

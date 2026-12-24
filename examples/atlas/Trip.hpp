@@ -30,6 +30,29 @@ private:
     std::vector<Stop> stops_;
 };
 
+// How to get along a trip: straight from stop to stop, or on foot or by bicycle along the streets.
+enum class Travel { line, walk, cycle };
+enum class Side { ahead, left, right, back };
+struct Turn {
+    std::wstring text;          // "Turn left onto Station Road."
+    Side side{};
+    std::uint32_t at{};         // The point of the line where it is.
+    double kilometers{};        // To the next one.
+};
+struct Leg {
+    std::vector<Point> line;    // Along the streets, from near one stop to near the next. Empty when it is not known.
+    double kilometers{}, seconds{};
+    std::vector<Turn> turns;
+};
+struct Route {
+    std::vector<Leg> legs;      // One between every two stops.
+    [[nodiscard]] bool whole(std::size_t stops) const;
+    [[nodiscard]] double kilometers() const;
+    [[nodiscard]] double seconds() const;
+};
+// "25 min", "1 h 5 min".
+[[nodiscard]] std::wstring time_text(double seconds);
+
 // In miles where the user's region measures in them.
 [[nodiscard]] std::wstring distance_text(double kilometers);
 // 51.50740, -0.12780: latitude first, as people write it and coordinates() reads it.
@@ -52,6 +75,7 @@ struct Kept {
     std::optional<View> view;
     Layer layer{Layer::streets};
     bool offered{};   // The street names of the user's country.
+    Travel travel{Travel::line};
 };
 [[nodiscard]] std::string write_kept(const Kept&);
 [[nodiscard]] Kept read_kept(std::string_view);

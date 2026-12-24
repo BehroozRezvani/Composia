@@ -3,6 +3,7 @@
 #include "Trip.hpp"
 #include "Drawn.hpp"
 #include "Gazetteer.hpp"
+#include "Navigator.hpp"
 #include "Offline.hpp"
 #include "Tiles.hpp"
 #include <composia/Controls.hpp>
@@ -45,6 +46,11 @@ public:
     void pop();
     void clear();
     void add_stop(Point);   // Takes the name of a place under it.
+    // The way along the streets. A stop that moves loses the part next to it.
+    void set_route(Route);
+    const Route& route() const { return route_; }
+    bool has_route() const { return route_.whole(trip_.stops().size()); }
+    void look(Point);       // Close enough to see a turn.
     std::wstring summary() const;
     bool streets{true};      // Tiles over the built-in map.
     bool pale{true};         // Their colors, for what is drawn on them.
@@ -70,7 +76,9 @@ private:
     std::optional<composia::VirtualSurface> tiles_;
     composia::composition::CompositionSurfaceBrush brush_;
     composia::composition::SpriteVisual cursor_;
+    void drop_route(std::size_t leg);
     Trip trip_;
+    Route route_;
     std::optional<Point> marker_;
     double length_{};
     std::optional<std::size_t> held_;    // The stop being dragged.
@@ -98,6 +106,7 @@ public:
         Offline::Get shapes;
         std::vector<Gazetteer::Pack> packs;
         Gazetteer::Get names;
+        Navigator::Tools roads;
     };
     Atlas(composia::Application&, bool online, std::filesystem::path file, Servers);
     ~Atlas() override;
@@ -144,6 +153,15 @@ private:
     void open_names();
     void offer_names();
     void answered();
+    // Along the streets or straight. Asks for the way when the roads are here.
+    void set_travel(Travel);
+    void find_way();
+    void get_roads();
+    // Without a way, so the lines are straight.
+    void go_straight(std::wstring text, std::wstring button = {});
+    void say_way(std::wstring text, std::wstring button = {});
+    [[nodiscard]] std::optional<std::size_t> chosen_stop() const;
+    [[nodiscard]] std::size_t row_of(std::size_t stop) const;
     [[nodiscard]] Place& spot(std::size_t id) { return id < firstFound ? map_->world.places[id] : found_[id - firstFound]; }
     void keep();
     void restore();
@@ -157,7 +175,8 @@ private:
     std::shared_ptr<composia::controls::Button> layers_, fetch_, names_, drop_, accept_, decline_;
     std::shared_ptr<composia::TextBox> search_;
     std::shared_ptr<composia::controls::List> results_;
-    std::shared_ptr<composia::controls::Button> save_, web_, up_, down_, remove_, export_, import_, shut_;
+    std::shared_ptr<composia::controls::RadioGroup> travel_;
+    std::shared_ptr<composia::controls::Button> save_, web_, guide_, up_, down_, remove_, export_, import_, shut_;
     std::unique_ptr<composia::controls::ContextMenu> menu_, layerMenu_;
     std::filesystem::path file_;
     composia::Timer pause_;
@@ -174,6 +193,13 @@ private:
     std::vector<std::string> kept_;        // Countries whose streets are here, listed after the areas.
     std::string inView_, coming_;          // The country at the center of the map, and the one that downloads.
     std::wstring offerText_;
+    Navigator navigator_;
+    struct Row { std::size_t stop{}; std::optional<std::size_t> turn; };   // The turns after a stop lead to the next.
+    std::vector<Row> rows_;                // Of the trip.
+    std::vector<Navigator::Here> regions_; // Whose roads are here, listed after the street names.
+    std::optional<Navigator::Progress> making_;   // Roads, from the download until they are ready.
+    std::uint64_t question_{};             // Counts them, so that only the last answer shows.
+    std::wstring way_;                     // Under the list of the trip.
     bool offered_{};
     std::vector<std::string> plain_;     // The built-in places, folded for the search.
     static constexpr std::size_t firstFound = 1 << 30;

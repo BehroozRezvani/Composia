@@ -1,3 +1,5 @@
 1 RCDATA "earth.bin"
 2 RCDATA "towns.bin"
 3 RCDATA "packs.txt"
+4 RCDATA "regions.bin"
+5 RCDATA "valhalla.json"

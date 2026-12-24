@@ -347,6 +347,205 @@ int countries(const testing::Options&) {
     return 0;
 }
 
+// ---- The way along the streets
+
+// Google's encoding with six digits, as Valhalla sends a line.
+std::string encoded(const std::vector<std::pair<double, double>>& line) {
+    std::string text;
+    long long before[2]{};
+    for (const auto& [lat, lon] : line) {
+        int i{};
+        for (const double degrees : {lat, lon}) {
+            const auto now = std::llround(degrees * 1e6), by = now - std::exchange(before[i++], now);
+            for (auto value = static_cast<unsigned long long>(by < 0 ? ~(by << 1) : by << 1);; value >>= 5) {
+                const auto part = static_cast<char>((value & 31) + (value > 31 ? 32 : 0) + 63);
+                if (part == '\\') { text += '\\'; }   // For JSON.
+                text += part;
+                if (value <= 31) { break; }
+            }
+        }
+    }
+    return text;
+}
+// What Valhalla writes for these stops: a corner between every two, and a turn there.
+std::string valhalla_says(const std::vector<std::pair<double, double>>& stops) {
+    std::string legs;
+    for (std::size_t i = 1; i < stops.size(); ++i) {
+        const auto [a, b] = stops[i - 1];
+        const auto [c, d] = stops[i];
+        legs += (i > 1 ? "," : "") + std::string{"{\"maneuvers\":[{\"type\":1,\"instruction\":\"Walk north on Long Lane.\",\"length\":0.4,\"begin_shape_index\":0},"
+            "{\"type\":15,\"instruction\":\"Turn left onto Mill Road.\",\"length\":0.6,\"begin_shape_index\":1},{\"type\":4,\"instruction\":\"You have arrived.\",\"length\":0,\"begin_shape_index\":2}],"
+            "\"summary\":{\"length\":1.0,\"time\":750},\"shape\":\""} + encoded({{a, b}, {c, b}, {c, d}}) + "\"}";
+    }
+    return "2026-12-24 [INFO] algorithm::bidirectional_a*\n{\"trip\":{\"legs\":[" + legs + "],\"units\":\"kilometers\"}}\n";
+}
+std::vector<std::pair<double, double>> asked_stops(const std::string& question) {
+    std::vector<std::pair<double, double>> stops;
+    for (auto at = question.find("\"lat\":"); at != question.npos; at = question.find("\"lat\":", at + 1)) { stops.emplace_back(std::stod(question.substr(at + 6)), std::stod(question.substr(question.find("\"lon\":", at) + 6))); }
+    return stops;
+}
+atlas::Region square(std::string path, std::wstring name, std::uint32_t megabytes, double west, double south, double east, double north) {
+    const auto at = [](double lat, double lon) { return atlas::Point{lon + 180, atlas::northing(lat)}; };
+    return {std::move(path), std::move(name), "GB", "United Kingdom", "United Kingdom", megabytes, {{at(south, west), at(south, east), at(north, east), at(north, west)}}};
+}
+// Stands in for the downloads and for the programs.
+struct Fakes {
+    std::atomic<bool> connected{true}, works{true}, slow{};
+    std::atomic<int> saves{}, questions{};
+    std::mutex mutex;
+    std::string last;
+    atlas::Navigator::Tools tools(std::vector<atlas::Region> regions) {
+        const std::string package = "the package";
+        return {std::move(regions), {L"https://example.invalid/engine", 11, atlas::hash({reinterpret_cast<const unsigned char*>(package.data()), package.size()})},
+            [this, package](const std::wstring& url, const std::filesystem::path& to, std::uint64_t, const atlas::Http::Progress& progress) {
+                ++saves;
+                return connected && atlas::write_file(to, url.ends_with(L"engine") ? package : "roads") && progress(1'000'000);
+            },
+            [this](const atlas::Program& program, const std::stop_token& stop, const std::function<void(std::string_view)>& piece) {
+                atlas::Program::Result result{true, works ? 0u : 1u, {}};
+                const auto name = program.file.filename();
+                if (name == L"tar.exe") { if (!atlas::write_file(program.folder / L"engine" / L"valhalla_service.exe", "program")) { result.code = 1; } }
+                if (name == L"valhalla_build_tiles.exe" && works) {
+                    for (const auto* line : {"Parsing ways...\n", "Vali", "dating, finishing\n"}) { piece(line); }
+                    while (slow && !stop.stop_requested()) { Sleep(1); }
+                    if (stop.stop_requested() || !atlas::write_file(program.folder / L"tiles" / L"0.gph", "tile")) { result.code = 1; }
+                }
+                if (name == L"valhalla_service.exe") {
+                    ++questions;
+                    while (slow && !stop.stop_requested()) { Sleep(1); }
+                    const auto question = atlas::read_file(program.folder / L"question.json");
+                    const std::scoped_lock lock{mutex};
+                    last = question;
+                    result.output = valhalla_says(asked_stops(question));
+                }
+                return result;
+            }};
+    }
+};
+
+int routing(const testing::Options&) {
+    using atlas::Navigator, atlas::Region, atlas::Stop, atlas::Travel;
+    using Outcome = Navigator::Outcome;
+    using State = Navigator::State;
+    const auto com = wil::CoInitializeEx(COINIT_MULTITHREADED);
+    const auto at = [](double lat, double lon) { return atlas::Point{lon + 180, atlas::northing(lat)}; };
+    const auto stops = [&](std::initializer_list<std::pair<double, double>> places) { std::vector<Stop> result; for (const auto& [lat, lon] : places) { result.push_back({at(lat, lon), {}}); } return result; };
+
+    // Regions: the smallest one around every stop, with holes and over the date line.
+    auto county = square("a/b/county", L"County", 40, 0, 52, 1, 53), country = square("a/b", L"Country", 400, -5, 50, 2, 56), islands = square("c/islands", L"Islands", 10, 177, -20, 183, -10);
+    country.rings.push_back(square("", L"", 0, -4, 54, -3, 55).rings[0]);
+    const auto regions = atlas::read_regions(atlas::write_regions(std::vector{country, county, islands}));
+    require(regions.size() == 3 && regions[1].id() == "county" && regions[1].name == L"County" && regions[1].megabytes == 40 && regions[1].country == "GB" && atlas::read_regions({}).empty(), "The table of regions did not come back");
+    const auto around = [&](std::vector<atlas::Point> points) { const auto* r = atlas::smallest_region(regions, points); return r ? r->id() : ""; };
+    require(around({at(52.5, .5)}) == "county" && around({at(52.5, .5), at(55.5, -4.5)}) == "b" && around({at(54.5, -3.5)}).empty() && around({at(-15, 179)}) == "islands" && around({at(-15, -178)}) == "islands" &&
+        around({at(52.5, .5), at(-15, 179)}).empty(), "Stops are in the wrong region");
+    const auto known = Navigator::usual().regions;
+    const auto finds = [&](std::vector<atlas::Point> points) { const auto* r = atlas::smallest_region(known, points); return r ? r->id() + " " + r->country : ""; };
+    require(finds({at(52.2, .12), at(52.4, .26)}) == "cambridgeshire GB" && finds({at(48.8566, 2.3522)}) == "ile-de-france FR" && finds({at(40.7128, -74.006)}) == "new-york US" && finds({at(-17.8, 178)}) == "fiji FJ" && finds({at(30, -40)}).empty(),
+        "The regions that Atlas knows are wrong");
+
+    // The file that says which country it is: blocks that end where they say.
+    const auto file = atlas::country_file(regions[1]);
+    std::size_t place{}, blocks{};
+    while (place + 4 < file.size()) {
+        const auto header = static_cast<std::size_t>(static_cast<unsigned char>(file[place + 3]));
+        const auto size_at = file.rfind('\x18', place + 4 + header - 1);
+        std::size_t size{}, shift{};
+        for (auto i = size_at + 1; i < place + 4 + header; ++i, shift += 7) { size |= static_cast<std::size_t>(file[i] & 127) << shift; }
+        place += 4 + header + size;
+        ++blocks;
+    }
+    require(place == file.size() && blocks == 4 && file.contains("United Kingdom") && file.contains("ISO3166-1:alpha2") && !file.contains("Metropolitan"), "The file with the country is not well formed");
+    auto french = regions[1];
+    french.country = "FR";
+    require(atlas::country_file(french).contains("Metropolitan France"), "France is not named as Valhalla knows it");
+
+    // The question and the answer.
+    const auto three = stops({{52.2, .1}, {52.21, .12}, {52.22, .11}});
+    require(atlas::route_question(three, Travel::cycle, "en-GB") == "{\"locations\":[{\"lat\":52.200000,\"lon\":0.100000},{\"lat\":52.210000,\"lon\":0.120000},{\"lat\":52.220000,\"lon\":0.110000}],"
+        "\"costing\":\"bicycle\",\"directions_options\":{\"units\":\"kilometers\",\"language\":\"en-GB\"}}", "The question is wrong");
+    const std::vector<std::pair<double, double>> places{{52.2, .1}, {52.21, .12}, {52.22, .11}};
+    const auto answer = atlas::read_route(valhalla_says(places), three);
+    require(answer.outcome == Outcome::found && answer.route.whole(3) && !answer.route.whole(2) && answer.route.kilometers() == 2 && answer.route.seconds() == 1500, "An answer was not understood");
+    const auto& leg = answer.route.legs[0];
+    require(leg.line.size() == 3 && atlas::distance(leg.line[1], at(52.21, .1)) < .001 && atlas::distance(leg.line[2], at(52.21, .12)) < .001 && leg.turns.size() == 2 && leg.turns[1].text == L"Turn left onto Mill Road." &&
+        leg.turns[1].side == atlas::Side::left && leg.turns[1].at == 1 && leg.turns[1].kilometers == .6, "The line or its turns are wrong");
+    require(atlas::read_route("{\"error_code\":171,\"error\":\"No suitable edges\"}", three).outcome == Outcome::no_road && atlas::read_route("log\n{\"error_code\":442}\n", three).outcome == Outcome::no_way &&
+        atlas::read_route("{\"error_code\":1}", three).outcome == Outcome::failed && atlas::read_route("", three).outcome == Outcome::failed && atlas::read_route("{\"trip\":{\"legs\":[{}]}}", three).outcome == Outcome::failed &&
+        atlas::read_route(valhalla_says(places), std::span{three}.first(2)).outcome == Outcome::failed, "A failure was not understood");
+    require(atlas::read_route(valhalla_says({{52.2, .1}, {52.21, .12}, {52.22, .2}}), three).outcome == Outcome::no_road, "A road far from the stop was taken");
+    const auto whole = valhalla_says(places);
+    for (std::size_t size = 0; size < whole.size(); size += 7) { (void)atlas::read_route(std::string_view{whole}.substr(0, size), three); }
+    require(atlas::time_text(20) == L"1 min" && atlas::time_text(1500) == L"25 min" && atlas::time_text(3600) == L"1 h" && atlas::time_text(3900) == L"1 h 5 min", "A time reads wrong");
+
+    // Another program: its output, its code, and that it can be stopped.
+    wchar_t system[MAX_PATH]{};
+    GetSystemDirectoryW(system, MAX_PATH);
+    const std::filesystem::path shell = std::filesystem::path{system} / L"cmd.exe";
+    std::string pieces;
+    const auto said = atlas::Program{shell, {L"/c", L"echo hello& exit 7"}, system}.run({}, [&](std::string_view piece) { pieces += piece; });
+    require(said.started && said.code == 7 && said.output.starts_with("hello") && pieces == said.output && !atlas::Program{L"C:\\no\\such.exe", {}, system}.run({}).started, "A program did not run, or its output is lost");
+    std::stop_source end;
+    std::jthread later{[&] { Sleep(200); end.request_stop(); }};
+    const auto start = GetTickCount64();
+    const auto stopped = atlas::Program{std::filesystem::path{system} / L"ping.exe", {L"-n", L"60", L"127.0.0.1"}, system, true}.run(end.get_token());
+    require(stopped.started && GetTickCount64() - start < 10000, "A program could not be stopped");
+
+    // Downloading, preparing and asking, with stand-ins for the programs.
+    const auto folder = std::filesystem::temp_directory_path() / (L"composia-atlas-routing-" + std::to_wstring(GetCurrentProcessId()));
+    const auto cleanup = wil::scope_exit([&] { std::error_code error; std::filesystem::remove_all(folder, error); });
+    Fakes fakes;
+    Navigator navigator{folder, fakes.tools(regions)};
+    const auto close = stops({{52.2, .1}, {52.21, .12}});
+    const auto* region = navigator.region(close);
+    require(region && region->id() == "county" && !navigator.ready(*region) && navigator.here().empty() && navigator.megabytes(*region) == 40 && !Navigator{{}, fakes.tools(regions)}.region(close), "A new navigator is not empty");
+    std::vector<Navigator::Progress> seen;
+    const auto prepare = [&] {
+        std::promise<State> done;
+        seen.clear();
+        navigator.prepare(*region, [&](Navigator::Progress p) { seen.push_back(p); if (p.state > State::preparing) { done.set_value(p.state); } });
+        auto result = done.get_future();
+        require(result.wait_for(std::chrono::seconds{20}) == std::future_status::ready, "The preparation never ended");
+        return result.get();
+    };
+    fakes.connected = false;
+    require(prepare() == State::missing && !navigator.ready(*region) && !navigator.has_engine(), "A download without a connection claims to have worked");
+    fakes.connected = true;
+    fakes.works = false;
+    require(prepare() == State::broken && !navigator.ready(*region) && !std::filesystem::exists(folder / L"new"), "A preparation that failed left something");
+    fakes.works = true;
+    require(prepare() == State::done && navigator.ready(*region) && navigator.here().size() == 1 && navigator.here()[0].region == region && navigator.here()[0].bytes > 0 && navigator.region(close) == region, "The roads were not prepared");
+    require(std::ranges::any_of(seen, [](const auto& p) { return p.state == State::downloading && p.done; }) && std::ranges::any_of(seen, [](const auto& p) { return p.state == State::preparing && p.done == 93; }) &&
+        !std::filesystem::exists(folder / L"county" / L"roads.osm.pbf") && atlas::read_file(folder / L"county" / L"valhalla.json").contains("\"./tiles\""), "The preparation does not report, or left its download");
+    // Region b holds the county too, but the one that is here comes first.
+    const auto ask = [&](const std::vector<Stop>& where) {
+        std::promise<Navigator::Answer> got;
+        navigator.find(*region, where, Travel::walk, [&](Navigator::Answer a) { got.set_value(std::move(a)); });
+        return got.get_future().get();
+    };
+    require(ask(close).outcome == Outcome::found && fakes.last.contains("pedestrian"), "The question had no answer");
+    fakes.slow = true;
+    std::atomic<int> answers{};
+    std::promise<int> last;
+    for (int i = 0; i < 5; ++i) { navigator.find(*region, close, Travel::walk, [&, i](Navigator::Answer) { ++answers; if (i == 4) { last.set_value(i); } }); Sleep(5); }
+    fakes.slow = false;
+    require(last.get_future().get() == 4 && answers == 1, "An old question was answered");
+    fakes.slow = true;
+    navigator.find(*region, close, Travel::walk, [&](Navigator::Answer) { ++answers; });
+    navigator.forget();
+    fakes.slow = false;
+    require(ask(close).outcome == Outcome::found && answers == 1, "A forgotten question was answered");
+    // Stopping in the middle, then deleting.
+    fakes.slow = true;
+    std::promise<State> halted;
+    const auto* larger = navigator.region(stops({{55.5, -4.5}}));
+    navigator.prepare(*larger, [&](Navigator::Progress p) { if (p.state == State::preparing && p.done == 93) { navigator.stop(); } if (p.state > State::preparing) { halted.set_value(p.state); } });
+    require(halted.get_future().get() == State::stopped && !navigator.ready(*larger) && navigator.ready(*region), "Stopping did not stop, or took the roads that were here");
+    navigator.remove(*region);
+    require(navigator.here().empty() && !navigator.has_engine(), "The roads or the programs were not deleted");
+    return 0;
+}
+
 // ---- The drawn map
 
 // Writes vector tiles as a map server would, so that no test needs one.
@@ -872,6 +1071,120 @@ int layers(const testing::Options& options) {
     return 0;
 }
 
+// Two clicks and a way between them, from the first download to the next run.
+int routes(const testing::Options& options) {
+    testing::reset_keyboard();
+    stay_local();
+    const auto folder = std::filesystem::temp_directory_path() / (L"composia-atlas-routes-" + std::to_wstring(GetCurrentProcessId()));
+    const auto cleanup = wil::scope_exit([&] { std::error_code error; std::filesystem::remove_all(folder, error); });
+    const auto file = folder / L"atlas.txt";
+    Fakes fakes;
+    const std::vector regions{square("a/county", L"County", 40, 0, 52, 1, 53)};
+    const auto at = [](double lat, double lon) { return atlas::Point{lon + 180, atlas::northing(lat)}; };
+    Application app{options.warp};
+    const auto run = [&](bool online, auto&& body) {
+        atlas::Atlas window{app, online, file, {[](atlas::Tile) { return atlas::Http::Answer{}; }, {}, {}, fakes.tools(regions)}};
+        window.show(SW_SHOWNOACTIVATE);
+        auto& root = window.elements().root();
+        auto& map = dynamic_cast<atlas::Map&>(*root.children().front());
+        const auto paint = [&] { window.invalidate(); UpdateWindow(window.hwnd()); window.rethrow_callback_error(); app.commit(); };
+        const auto turn = [&] { app.post([] { PostQuitMessage(0); }); app.run(); window.rethrow_callback_error(); };
+        const auto until = [&](auto&& done, const char* what) { for (const auto due = GetTickCount64() + 20000; !done();) { require(GetTickCount64() < due, what); turn(); Sleep(1); } };
+        const auto press = [&](std::wstring_view name) {
+            auto* control = find<controls::Button>(root, name);
+            require(control && window.focus_element(*control) && window.elements().key({VK_RETURN, true}), "A command of the trip is missing or disabled");
+            paint();
+        };
+        // On the map, right of the panel.
+        const auto click = [&](atlas::Point p) {
+            const auto b = map.viewport_bounds();
+            const auto s = map.view.screen(p);
+            const auto where = MAKELPARAM(std::lround((b.x + s.x) * window.scale()), std::lround((b.y + s.y) * window.scale()));
+            SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, where);
+            SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, where);
+            paint();
+        };
+        const auto look = [&](atlas::Point p, int level) { map.zoom(level - static_cast<int>(std::lround(map.view.level()))); map.center(p); paint(); };
+        paint();
+        body(window, root, map, paint, until, press, click, look);
+        THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd()));
+        window.rethrow_callback_error();
+    };
+    const auto start = at(52.21, .13), end = at(52.205, .14), third = at(52.2, .135);
+    const auto has = [](Element& root, std::wstring_view name) { return find<controls::Button>(root, name) != nullptr; };
+    run(true, [&](atlas::Atlas& window, Element& root, atlas::Map& map, auto&& paint, auto&& until, auto&& press, auto&& click, auto&& look) {
+        look(at(52.205, .12), 14);
+        press(L"Trip");
+        auto* list = find<controls::List>(root);
+        auto* travel = find<controls::RadioGroup>(root);
+        require(travel && travel->selected() == 0 && travel->select(1), "The trip has no choice of walking");
+        click(start);
+        require(!has(root, L"Get Valhalla and the roads, 40 MB") && fakes.saves == 0, "One stop asks for roads");
+        click(end);
+        // Nothing is fetched until the user says so. The straight line stays.
+        require(map.trip().stops().size() == 2 && !map.has_route() && has(root, L"Get Valhalla and the roads, 40 MB") && fakes.saves == 0 && list->items().count == 2, "Two clicks do not offer the roads, or fetched them");
+        fakes.slow = true;
+        press(L"Get Valhalla and the roads, 40 MB");
+        until([&] { return has(root, L"Stop") && std::filesystem::exists(folder / L"navigation" / L"engine"); }, "The preparation cannot be stopped");
+        press(L"Stop");
+        until([&] { return has(root, L"Get the roads, 40 MB"); }, "The preparation did not stop, or lost the programs");
+        fakes.slow = false;
+        press(L"Get the roads, 40 MB");
+        until([&] { return map.has_route(); }, "There is no way after the roads came");
+        // The stop, its two turns and the next stop.
+        require(!has(root, L"Get the roads, 40 MB") && !has(root, L"Stop") && list->items().count == 4 && list->items().label(2) == L"Turn left onto Mill Road." && map.summary().ends_with(L"13 min"), "The turns are not listed, or the time is missing");
+        require(list->select(2) && map.view.level() > 16.9 && atlas::distance(map.view.center, {start.x, end.y}) < .05 && !find<controls::Button>(root, L"Remove stop")->enabled(), "Choosing a turn did not show it");
+        require(list->select(3) && atlas::distance(map.view.center, end) < .05 && find<controls::Button>(root, L"Remove stop")->enabled(), "Choosing the last stop did not show it");
+        paint();
+
+        // A third stop, a bicycle, and a stop that is dragged away.
+        look(at(52.205, .12), 14);
+        click(third);
+        until([&] { return map.has_route() && list->items().count == 7; }, "A third stop has no way");
+        require(travel->select(2), "The trip has no choice of cycling");
+        until([&] { return map.has_route() && fakes.last.contains("bicycle"); }, "The bicycle got the way of the walker");
+        press(L"Close results");
+        const auto bounds = map.viewport_bounds();
+        const auto pixel = [&](atlas::Point p) { const auto s = map.view.screen(p); return MAKELPARAM(std::lround((bounds.x + s.x) * window.scale()), std::lround((bounds.y + s.y) * window.scale())); };
+        const auto away = at(52.215, .145);
+        SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, pixel(end));
+        SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, pixel(away));
+        paint();
+        const int before = fakes.questions;
+        require(!map.has_route() && atlas::distance(map.trip().stops()[1].at, away) < .05, "A stop keeps its old way while it moves");
+        SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, pixel(away));
+        until([&] { return map.has_route() && fakes.questions == before + 1; }, "Letting go of a stop did not ask for the new way once");
+
+        // Too far to walk.
+        press(L"Trip");
+        map.pop();
+        map.edit([&](atlas::Trip& trip) { trip.add({at(48, 16), L"Vienna"}); });
+        require(!map.has_route() && !has(root, L"Get the roads, 40 MB"), "A walk to Vienna was offered");
+        map.pop();
+        until([&] { return map.has_route(); }, "The way did not come back");
+    });
+    run(false, [&](atlas::Atlas&, Element& root, atlas::Map& map, auto&& paint, auto&& until, auto&& press, auto&&, auto&&) {
+        // The next run, without a connection.
+        until([&] { return map.has_route(); }, "The way did not outlive the program");
+        press(L"Trip");
+        auto* travel = find<controls::RadioGroup>(root);
+        require(travel->selected() == 2 && travel->select(0) && !map.has_route() && find<controls::List>(root)->items().count == 2, "The straight line did not come back");
+        require(travel->select(1), "Walking cannot be chosen again");
+        until([&] { return map.has_route(); }, "The way did not come back");
+        const int saves = fakes.saves;
+        press(L"Offline");
+        auto* list = find<controls::List>(root);
+        require(list->items().count == 1 && list->items().label(0) == L"Roads, County" && list->select(0), "The roads are not listed");
+        press(L"Delete area");
+        paint();
+        require(!list->items().count && !map.has_route() && !std::filesystem::exists(folder / L"navigation" / L"county"), "The roads were not deleted, or their way stayed");
+        press(L"Trip");
+        require(!has(root, L"Get Valhalla and the roads, 40 MB") && fakes.saves == saves, "Atlas offers a download when it was told to stay offline");
+    });
+    app.close();
+    return 0;
+}
+
 // Downloads what is in view, finds a street in it and goes there without a connection.
 int downloads(const testing::Options& options) {
     using atlas::Layer;
@@ -901,7 +1214,7 @@ int downloads(const testing::Options& options) {
         return atlas::Http::Answer{gb.bytes, 200};
     };
     const auto run = [&](bool online, auto&& body) {
-        atlas::Atlas window{app, online, file, {server, {gb.pack, own.pack}, streets}};
+        atlas::Atlas window{app, online, file, {server, {gb.pack, own.pack}, streets, {}}};
         window.show(SW_SHOWNOACTIVATE);
         auto& root = window.elements().root();
         auto& map = dynamic_cast<atlas::Map&>(*root.children().front());
@@ -1183,5 +1496,5 @@ int navigation(const testing::Options& options) {
 
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"trips", trips}, {"names", names}, {"countries", countries}, {"planning", planning}, {"navigation", navigation}, {"layers", layers}, {"tiles", tiles},
-        {"shapes", shapes}, {"drawing", drawing}, {"offline", offline}, {"downloads", downloads}});
+        {"shapes", shapes}, {"drawing", drawing}, {"offline", offline}, {"downloads", downloads}, {"routing", routing}, {"routes", routes}});
 }

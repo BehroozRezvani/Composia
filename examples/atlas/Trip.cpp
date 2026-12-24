@@ -7,6 +7,7 @@
 #include <charconv>
 #include <cmath>
 #include <format>
+#include <numeric>
 #include <fstream>
 #include <locale>
 #include <optional>
@@ -55,6 +56,16 @@ std::optional<double> attribute(IXmlReader& reader, const wchar_t* name) {
 std::string line(std::string_view name, const Stop& stop) {
     return std::format("{} {:.6f} {:.6f} {}\n", name, latitude(stop.at.y), stop.at.x - 180, narrow(stop.name));
 }
+}
+
+bool Route::whole(std::size_t stops) const { return stops > 1 && legs.size() + 1 == stops && std::ranges::none_of(legs, [](const Leg& leg) { return leg.line.empty(); }); }
+double Route::kilometers() const { return std::accumulate(legs.begin(), legs.end(), 0., [](double sum, const Leg& leg) { return sum + leg.kilometers; }); }
+double Route::seconds() const { return std::accumulate(legs.begin(), legs.end(), 0., [](double sum, const Leg& leg) { return sum + leg.seconds; }); }
+
+std::wstring time_text(double seconds) {
+    const auto minutes = std::max(1ll, std::llround(seconds / 60));
+    if (minutes < 60) { return std::format(L"{} min", minutes); }
+    return minutes % 60 ? std::format(L"{} h {} min", minutes / 60, minutes % 60) : std::format(L"{} h", minutes / 60);
 }
 
 std::wstring distance_text(double kilometers) {
@@ -158,6 +169,7 @@ Trip read_gpx(std::string_view text) {
 std::string write_kept(const Kept& kept) {
     std::string out = std::format("layer {}\n", kept.layer == Layer::streets ? "streets" : kept.layer == Layer::drawn ? "drawn" : "simple");
     if (kept.offered) { out += "offered names\n"; }
+    if (kept.travel != Travel::line) { out += kept.travel == Travel::walk ? "travel walk\n" : "travel cycle\n"; }
     if (kept.view) { out += std::format("view {:.6f} {:.6f} {:.4f}\n", latitude(kept.view->center.y), kept.view->center.x - 180, kept.view->zoom); }
     for (const auto& stop : kept.trip.stops()) { out += line("stop", stop); }
     for (const auto& stop : kept.saved) { out += line("saved", stop); }
@@ -180,6 +192,7 @@ Kept read_kept(std::string_view text) {
         };
         const auto name = word();
         if (name == "layer") { const auto layer = word(); kept.layer = layer == "simple" ? Layer::simple : layer == "drawn" ? Layer::drawn : Layer::streets; continue; }
+        if (name == "travel") { const auto way = word(); kept.travel = way == "walk" ? Travel::walk : way == "cycle" ? Travel::cycle : Travel::line; continue; }
         if (name == "offered") { kept.offered = kept.offered || word() == "names"; continue; }
         if (name != "view" && name != "stop" && name != "saved" && name != "recent") { continue; }
         const auto lat = number(word()), lon = number(word());

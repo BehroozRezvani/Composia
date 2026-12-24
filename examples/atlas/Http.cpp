@@ -1,5 +1,6 @@
 #include "Http.hpp"
 #include <algorithm>
+#include <fstream>
 
 namespace atlas {
 
@@ -14,31 +15,64 @@ Http::Http() : session_(InternetOpenW(L"ComposiaAtlas/1.0 (+https://github.com/B
     }
 }
 
-Http::Answer Http::get(const std::wstring& url, std::size_t limit) const { return read(url, limit, INTERNET_FLAG_NO_AUTO_REDIRECT, {}); }
+Http::Answer Http::get(const std::wstring& url, std::size_t limit) const {
+    Answer answer;
+    Head head;
+    const bool whole = read(url, INTERNET_FLAG_NO_AUTO_REDIRECT, head, [&](std::span<const unsigned char> piece) {
+        answer.bytes.insert(answer.bytes.end(), piece.begin(), piece.end());
+        return answer.bytes.size() <= limit;
+    });
+    answer.status = head.status;
+    if (!whole) { answer.bytes.clear(); }
+    return answer;
+}
 
 // WinINet follows from HTTPS only to HTTPS unless a flag says otherwise.
-Http::Answer Http::file(const std::wstring& url, std::size_t limit, const Progress& progress) const { return read(url, limit, INTERNET_FLAG_NO_CACHE_WRITE, progress); }
-
-Http::Answer Http::read(const std::wstring& url, std::size_t limit, DWORD special, const Progress& progress) const {
+Http::Answer Http::file(const std::wstring& url, std::size_t limit, const Progress& progress) const {
     Answer answer;
-    if (!session_ || url.empty()) { return answer; }
+    Head head;
+    const bool whole = read(url, INTERNET_FLAG_NO_CACHE_WRITE, head, [&](std::span<const unsigned char> piece) {
+        answer.bytes.insert(answer.bytes.end(), piece.begin(), piece.end());
+        return answer.bytes.size() <= limit && (!progress || progress(answer.bytes.size()));
+    });
+    answer.status = head.status;
+    if (!whole) { answer.bytes.clear(); }
+    return answer;
+}
+
+bool Http::save(const std::wstring& url, const std::filesystem::path& path, std::uint64_t limit, const Progress& progress) const {
+    std::ofstream file{path, std::ios::binary | std::ios::trunc};
+    std::uint64_t size{};
+    Head head;
+    const bool whole = read(url, INTERNET_FLAG_NO_CACHE_WRITE, head, [&](std::span<const unsigned char> piece) {
+        size += piece.size();
+        return size <= limit && file.write(reinterpret_cast<const char*>(piece.data()), static_cast<std::streamsize>(piece.size())) && (!progress || progress(static_cast<std::size_t>(size)));
+    });
+    file.close();
+    // A connection that breaks can look like the end.
+    if (whole && size && file && (!head.length || head.length == size)) { return true; }
+    std::error_code error;
+    std::filesystem::remove(path, error);
+    return false;
+}
+
+bool Http::read(const std::wstring& url, DWORD special, Head& head, const std::function<bool(std::span<const unsigned char>)>& piece) const {
+    if (!session_ || url.empty()) { return false; }
     // Let the system HTTP cache handle freshness and revalidation. Reading
     // through EOF is required for WinINet to commit a response to the cache.
     const DWORD flags = INTERNET_FLAG_NO_UI | INTERNET_FLAG_NO_COOKIES | INTERNET_FLAG_NO_AUTH | special;
     const wil::unique_hinternet response{InternetOpenUrlW(session_.get(), url.c_str(), nullptr, 0, flags, 0)};
-    if (!response) { return answer; }
-    DWORD size = sizeof(answer.status);
-    if (!HttpQueryInfoW(response.get(), HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &answer.status, &size, nullptr) ||
-        answer.status != HTTP_STATUS_OK) { return answer; }
-    unsigned char chunk[16384];
+    if (!response) { return false; }
+    DWORD size = sizeof(head.status);
+    if (!HttpQueryInfoW(response.get(), HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &head.status, &size, nullptr) || head.status != HTTP_STATUS_OK) { return false; }
+    size = sizeof(head.length);
+    if (!HttpQueryInfoW(response.get(), HTTP_QUERY_CONTENT_LENGTH | HTTP_QUERY_FLAG_NUMBER64, &head.length, &size, nullptr)) { head.length = 0; }
+    unsigned char chunk[65536];
     for (DWORD n{}; InternetReadFile(response.get(), chunk, sizeof(chunk), &n);) {
-        if (!n) { return answer; }
-        if (answer.bytes.size() + n > limit) { break; }
-        answer.bytes.insert(answer.bytes.end(), chunk, chunk + n);
-        if (progress && !progress(answer.bytes.size())) { break; }
+        if (!n) { return true; }
+        if (!piece({chunk, n})) { return false; }
     }
-    answer.bytes.clear();
-    return answer;
+    return false;
 }
 
 std::wstring service_address(const wchar_t* variable, const wchar_t* usual) {

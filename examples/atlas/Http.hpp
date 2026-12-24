@@ -4,7 +4,9 @@
 #include <composia/Native.hpp>
 #include <wininet.h>
 #include <wil/resource.h>
+#include <filesystem>
 #include <functional>
+#include <span>
 #include <string>
 
 namespace atlas {
@@ -23,9 +25,13 @@ public:
     using Progress = std::function<bool(std::size_t bytes)>;   // False stops.
     // A large file, which may lie at another HTTPS address than it seems. Stays out of the cache.
     [[nodiscard]] Answer file(const std::wstring& url, std::size_t limit, const Progress&) const;
+    // One too large for memory, straight to a file. False leaves none behind.
+    [[nodiscard]] bool save(const std::wstring& url, const std::filesystem::path&, std::uint64_t limit, const Progress&) const;
 
 private:
-    [[nodiscard]] Answer read(const std::wstring& url, std::size_t limit, DWORD flags, const Progress&) const;
+    struct Head { DWORD status{}; std::uint64_t length{}; };   // Zero for what the server did not say.
+    // Hands over the pieces until one is refused. True when all of them came.
+    bool read(const std::wstring& url, DWORD flags, Head&, const std::function<bool(std::span<const unsigned char>)>& piece) const;
     wil::unique_hinternet session_;
 };
 
