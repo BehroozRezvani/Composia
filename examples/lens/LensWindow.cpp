@@ -106,8 +106,21 @@ void LensWindow::build() {
         button->set_renderer(button_renderer(&theme_, first));
         return button;
     };
-    launch_ = std::make_shared<Launch>(theme_, supported_, start(L"Choose a window or monitor\u2026", choose_, true),
-        start(L"Follow the pointer", std::make_shared<ui::Command>([this] { follow_pointer(true); }), false));
+    const auto pair = [](std::shared_ptr<Element> first, std::shared_ptr<Element> second) {
+        auto both = std::make_shared<Element>(ElementLayout{.kind = Kind::stack, .gap = 8, .crossAlign = layout::Align::center});
+        both->add(std::move(first));
+        both->add(std::move(second));
+        return both;
+    };
+    constexpr auto center = DWRITE_TEXT_ALIGNMENT_CENTER;
+    launch_ = make_launch(theme_, {
+        pair(caption(L"Composia Lens", {.fontSize = 20, .weight = DWRITE_FONT_WEIGHT_SEMI_BOLD, .alignment = center}, false),
+            caption(supported_ ? L"Magnify, measure and pick colors from a window or the screen.\nNothing is captured until you choose." :
+                L"This Windows session does not support screen capture.", {.fontSize = 12.5f, .alignment = center, .wrap = true})),
+        pair(start(L"Choose a window or monitor\u2026", choose_, true),
+            start(L"Follow the pointer", std::make_shared<ui::Command>([this] { follow_pointer(true); }), false)),
+        caption(L"Drag to pan  \u00B7  Shift-drag to measure  \u00B7  Wheel to zoom\nSpace freezes  \u00B7  A and B store frames  \u00B7  C copies the color",
+            {.fontSize = 11.5f, .alignment = center, .wrap = true})});
     viewport_->add(launch_);
     column->add(viewport_);
     status_ = std::make_shared<StatusBar>(theme_, model_);
@@ -118,6 +131,11 @@ void LensWindow::build() {
     body->add(column);
     body->add(build_inspector());
     root_->add(body);
+}
+
+std::shared_ptr<composia::Text> LensWindow::caption(std::wstring text, composia::Text::Style style, bool muted) {
+    style.vertical = DWRITE_PARAGRAPH_ALIGNMENT_CENTER;
+    return captions_.emplace_back(std::make_shared<composia::Text>(std::move(text)), std::move(style), muted).text;
 }
 
 std::shared_ptr<Element> LensWindow::build_toolbar() {
@@ -160,7 +178,7 @@ std::shared_ptr<Element> LensWindow::build_toolbar() {
     connections_.push_back(zoom_->on_change([this](double value) { if (!refreshing_) { model_.set_zoom(static_cast<float>(value)); refresh_view(); } }));
     bar->add(zoom_);
     zoomIn_ = button(L"+", [this] { model_.zoom_step(1); refresh_view(); }, 32, L"Zoom in (+)");
-    zoomText_ = std::make_shared<Heading>(theme_, zoom_text(model_.zoom()), Text::Style{.size = 12, .weight = DWRITE_FONT_WEIGHT_SEMI_BOLD, .align = DWRITE_TEXT_ALIGNMENT_CENTER}, false);
+    zoomText_ = caption(zoom_text(model_.zoom()), {.fontSize = 12, .weight = DWRITE_FONT_WEIGHT_SEMI_BOLD, .alignment = DWRITE_TEXT_ALIGNMENT_CENTER}, false);
     zoomText_->set_preferred_size({38, 32});
     bar->add(zoomText_);
     return bar;
@@ -183,8 +201,8 @@ std::shared_ptr<Element> LensWindow::build_inspector() {
     }
     side->add(values);
 
-    const Text::Style heading{.size = 11.5f, .weight = DWRITE_FONT_WEIGHT_SEMI_BOLD};
-    auto title = std::make_shared<Heading>(theme_, L"Stored frames", heading, true);
+    const composia::Text::Style heading{.fontSize = 11.5f, .weight = DWRITE_FONT_WEIGHT_SEMI_BOLD};
+    auto title = caption(L"Stored frames", heading);
     title->set_preferred_size({0, 18});
     side->add(title);
     auto slots = std::make_shared<Element>(ElementLayout{.kind = Kind::flex, .axis = layout::Axis::horizontal, .gap = 6});
@@ -213,7 +231,7 @@ std::shared_ptr<Element> LensWindow::build_inspector() {
 
     auto header = std::make_shared<Element>(ElementLayout{.kind = Kind::flex, .axis = layout::Axis::horizontal, .gap = 6, .crossAlign = layout::Align::center});
     header->set_preferred_size({0, 28});
-    historyHeading_ = std::make_shared<Heading>(theme_, L"Colors", heading, true);
+    historyHeading_ = caption(L"Colors", heading);
     historyHeading_->set_preferred_size({0, 24});
     historyHeading_->set_flex_grow(1);
     header->add(historyHeading_);
@@ -245,6 +263,12 @@ void LensWindow::apply_theme() {
     elements().set_background(theme_.window);
     set_dark_title_bar(theme_.dark);
     set_dark_tooltips(theme_.dark);
+    for (const auto& [text, style, muted] : captions_) {
+        auto look = style;
+        look.fontSize *= theme_.textScale;
+        look.foreground = muted ? theme_.muted : theme_.text;
+        text->set_style(std::move(look));
+    }
     viewport_->sync();
     present();
 }

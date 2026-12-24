@@ -15,29 +15,8 @@ namespace lens {
 // A plain area with a line below it or on its left.
 [[nodiscard]] std::shared_ptr<composia::Panel> make_panel(const LensTheme&, composia::ElementLayout, bool lineBelow);
 
-class Heading final : public composia::Element {
-public:
-    Heading(const LensTheme& theme, std::wstring text, Text::Style style, bool muted) : theme_(theme), text_(std::move(text)), style_(style), muted_(muted) {}
-    void set_text(std::wstring);
-private:
-    void paint(composia::ScopedSurfaceDraw&) override;
-    const LensTheme& theme_;
-    std::wstring text_;
-    Text::Style style_;
-    bool muted_;
-    Text label_;
-};
-
-// What the window shows before there is a picture.
-class Launch final : public composia::Element {
-public:
-    Launch(const LensTheme&, bool supported, std::shared_ptr<ui::Button> choose, std::shared_ptr<ui::Button> follow);
-private:
-    void paint(composia::ScopedSurfaceDraw&) override;
-    const LensTheme& theme_;
-    bool supported_;
-    Text title_, detail_, hints_;
-};
+// What the window shows before there is a picture: a card with these parts below its mark.
+[[nodiscard]] std::shared_ptr<composia::Panel> make_launch(const LensTheme&, std::initializer_list<std::shared_ptr<composia::Element>> parts);
 
 class StatusBar final : public composia::Element {
 public:

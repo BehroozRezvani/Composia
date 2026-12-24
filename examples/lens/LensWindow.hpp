@@ -11,6 +11,7 @@
 #include <composia/Lifetime.hpp>
 #include <composia/ScreenCapture.hpp>
 #include <composia/SwapChainSurface.hpp>
+#include <composia/Text.hpp>
 #include <composia/Timer.hpp>
 #include <atomic>
 #include <memory>
@@ -42,6 +43,7 @@ private:
     // Layout.
     void build();
     std::shared_ptr<composia::Element> build_toolbar();
+    std::shared_ptr<composia::Text> caption(std::wstring text, composia::Text::Style, bool muted = true);
     std::shared_ptr<composia::Element> build_inspector();
     void apply_theme();
     void refresh();              // Every control, after a command or a new source.
@@ -112,9 +114,11 @@ private:
     std::shared_ptr<ui::Button> storeA_, storeB_, zoomOut_, zoomIn_, slotA_, slotB_, swap_, save_, clear_;
     std::vector<std::shared_ptr<ui::Button>> copies_;
     std::shared_ptr<ui::Slider> zoom_;
-    std::shared_ptr<Heading> zoomText_, historyHeading_;
+    struct Caption { std::shared_ptr<composia::Text> text; composia::Text::Style style; bool muted; };
+    std::vector<Caption> captions_;              // Every label, and how it looks at the usual text size.
+    std::shared_ptr<composia::Text> zoomText_, historyHeading_;
     std::shared_ptr<Viewport> viewport_;
-    std::shared_ptr<Launch> launch_;
+    std::shared_ptr<composia::Panel> launch_;
     std::shared_ptr<StatusBar> status_;
     std::shared_ptr<SwatchCard> card_;
     std::shared_ptr<ui::List> history_;

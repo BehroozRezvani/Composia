@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <string>
 
 namespace {
@@ -424,6 +425,12 @@ int window(const composia::testing::Options& options) {
         const auto paint = [&] { lens.invalidate(); UpdateWindow(lens.hwnd()); lens.rethrow_callback_error(); app.commit(); };
         paint();
         require(lens.model().history().size() == 2 && lens.model().mode() == ViewMode::empty, "The kept colors did not come back");
+        // The words are elements, which a screen reader can find.
+        const std::function<bool(const Element&, std::wstring_view)> says = [&](const Element& element, std::wstring_view words) {
+            const auto* text = dynamic_cast<const composia::Text*>(&element);
+            return !element.collapsed() && ((text && text->text() == words) || std::ranges::any_of(element.children(), [&](const auto& child) { return says(*child, words); }));
+        };
+        require(says(lens.elements().root(), L"Composia Lens") && says(lens.elements().root(), L"Colors (2)"), "The first card or a heading has no text");
         lens.save_palette(exported);
         require(read_file(exported).starts_with(":root {\n  --color-1: #2D7FF9;"), "The palette was not exported");
         // Nothing is on view, so none of these may start or throw.

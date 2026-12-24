@@ -28,50 +28,31 @@ std::shared_ptr<Panel> make_panel(const LensTheme& theme, ElementLayout layout, 
     }, layout);
 }
 
-void Heading::set_text(std::wstring text) {
-    if (text == text_) { return; }
-    text_ = std::move(text);
-    invalidate();
-}
-void Heading::paint(ScopedSurfaceDraw& draw) {
-    auto style = style_;
-    style.size *= theme_.textScale;
-    label_.draw(draw, text_, {0, 0, bounds().width, bounds().height}, muted_ ? theme_.muted : theme_.text, style);
-}
-
-Launch::Launch(const LensTheme& theme, bool supported, std::shared_ptr<ui::Button> choose, std::shared_ptr<ui::Button> follow)
-    : Element({.kind = ElementLayout::Kind::stack, .gap = 8, .padding = {24, 96, 24, 0}, .crossAlign = layout::Align::center, .mainAlign = layout::Align::center}),
-      theme_(theme), supported_(supported) {
-    add(std::move(choose));
-    add(std::move(follow));
-}
-
-void Launch::paint(ScopedSurfaceDraw& draw) {
-    const auto b = bounds();
-    auto* dc = draw.context().get();
-    const float width = std::min(480.f, b.width - 40), height = std::min(350.f, b.height - 28);
-    const float left = (b.width - width) / 2, top = (b.height - height) / 2, x = b.width / 2, y = top + 42;
-    if (!theme_.highContrast) {
-        auto* dot = draw.solid_brush(theme_.border, .35f);
-        for (float row = 20; row < b.height - 16; row += 24) {
-            for (float column = 20; column < b.width - 16; column += 24) { dc->FillRectangle({column, row, column + 1.5f, row + 1.5f}, dot); }
+std::shared_ptr<Panel> make_launch(const LensTheme& theme, std::initializer_list<std::shared_ptr<Element>> parts) {
+    constexpr auto middle = layout::Align::center;
+    auto card = std::make_shared<Panel>([&theme](ScopedSurfaceDraw& draw, layout::Size b) {
+        auto* dc = draw.context().get();
+        fill_card(draw, rounded(b.width, b.height, 12), theme.surface, theme.border);
+        auto* accent = draw.solid_brush(theme.controls.accent);
+        const float x = b.width / 2, y = 42;
+        dc->DrawEllipse({{x, y}, 16, 16}, accent, 2);
+        for (const float side : {-1.f, 1.f}) {
+            dc->DrawLine({x + side * 9, y}, {x + side * 22, y}, accent, 2);
+            dc->DrawLine({x, y + side * 9}, {x, y + side * 22}, accent, 2);
         }
-    }
-    const D2D1_ROUNDED_RECT card{{left, top, left + width, top + height}, 12, 12};
-    fill_card(draw, card, theme_.surface, theme_.border);
-    auto* accent = draw.solid_brush(theme_.controls.accent);
-    dc->DrawEllipse({{x, y}, 16, 16}, accent, 2);
-    for (const float side : {-1.f, 1.f}) {
-        dc->DrawLine({x + side * 9, y}, {x + side * 22, y}, accent, 2);
-        dc->DrawLine({x, y + side * 9}, {x, y + side * 22}, accent, 2);
-    }
-    dc->FillRectangle({x - 3, y - 3, x + 3, y + 3}, accent);
-    title_.draw(draw, L"Composia Lens", {left + 24, top + 70, left + width - 24, top + 100}, theme_.text, {.size = 20 * theme_.textScale, .weight = semibold, .align = center});
-    detail_.draw(draw, supported_ ? L"Magnify, measure and pick colors from a window or the screen.\nNothing is captured until you choose." :
-        L"This Windows session does not support screen capture.",
-        {left + 28, top + 106, left + width - 28, top + 150}, theme_.muted, {.size = 12.5f * theme_.textScale, .align = center, .wrap = true});
-    hints_.draw(draw, L"Drag to pan  \u00B7  Shift-drag to measure  \u00B7  Wheel to zoom\nSpace freezes  \u00B7  A and B store frames  \u00B7  C copies the color",
-        {left + 20, top + height - 58, left + width - 20, top + height - 12}, theme_.muted, {.size = 11.5f * theme_.textScale, .align = center, .wrap = true});
+        dc->FillRectangle({x - 3, y - 3, x + 3, y + 3}, accent);
+    }, ElementLayout{.kind = ElementLayout::Kind::stack, .gap = 30, .padding = {20, 70, 20, 14}, .crossAlign = middle, .mainAlign = middle});
+    card->set_preferred_size({480, 350});
+    for (const auto& part : parts) { card->add(part); }
+    auto launch = std::make_shared<Panel>([&theme](ScopedSurfaceDraw& draw, layout::Size b) {
+        if (theme.highContrast) { return; }
+        auto* dot = draw.solid_brush(theme.border, .35f);
+        for (float row = 20; row < b.height - 16; row += 24) {
+            for (float column = 20; column < b.width - 16; column += 24) { draw.context()->FillRectangle({column, row, column + 1.5f, row + 1.5f}, dot); }
+        }
+    }, ElementLayout{.kind = ElementLayout::Kind::stack, .padding = {20, 14, 20, 14}, .crossAlign = middle, .mainAlign = middle});
+    launch->add(card);
+    return launch;
 }
 
 void StatusBar::paint(ScopedSurfaceDraw& draw) {
