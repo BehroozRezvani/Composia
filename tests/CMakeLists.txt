@@ -55,13 +55,13 @@ if(COMPOSIA_BUILD_EXAMPLES)
         target_sources(composia-editor-tests PRIVATE ../examples/editor/Commands.cpp ../examples/editor/Dialogs.cpp
             ../examples/editor/Document.cpp ../examples/editor/Editor.cpp ../examples/editor/FileDialog.cpp
             ../examples/editor/Find.cpp ../examples/editor/Menu.cpp ../examples/editor/SettingsPage.cpp
-            ../examples/editor/Print.cpp ../examples/editor/Session.cpp ../examples/editor/Store.cpp
-            ../examples/editor/Text.cpp ../examples/editor/Theme.cpp
+            ../examples/editor/Print.cpp ../examples/editor/Session.cpp ../examples/editor/Spelling.cpp
+            ../examples/editor/Store.cpp ../examples/editor/Text.cpp ../examples/editor/Theme.cpp
             ../examples/editor/TitleBar.cpp ../examples/editor/Workspace.cpp)
         target_include_directories(composia-editor-tests PRIVATE ../examples/editor)
         target_link_libraries(composia-editor-tests PRIVATE shell32 comdlg32)
         composia_add_scenarios(composia-editor-tests editor CORE SCENARIOS documents storage printing)
-        composia_add_scenarios(composia-editor-tests editor WARP SCENARIOS tabs search menus settings session)
+        composia_add_scenarios(composia-editor-tests editor WARP SCENARIOS tabs search menus settings session spelling)
 
         composia_test_target(composia-atlas-tests AtlasTests.cpp Composia::Controls)
         target_sources(composia-atlas-tests PRIVATE ../examples/atlas/Atlas.cpp ../examples/atlas/Map.cpp

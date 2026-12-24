@@ -21,6 +21,9 @@ and a session of its own.
   does. F5 inserts the time and date. Ctrl+E searches the web for the selection.
 - The View menu zooms from 10% to 500% and turns word wrap and the status bar on or off.
   Ctrl with the wheel zooms too.
+- Windows' spell checker underlines mistakes in text and Markdown files. The context menu
+  suggests corrections, ignores a word or adds it to your dictionary. Slips such as "teh"
+  are fixed while you type, and undo brings them back.
 - Ctrl+P prints while editing goes on. **Page setup** sets the paper and margins, and the
   settings hold a header and footer with Notepad's codes, such as `&f` for the file name.
 - Alt opens the menus from the keyboard. The gear opens the settings: the theme, the
@@ -43,6 +46,7 @@ retained `TextBox` for each tab. Only the active one is in the element tree.
 | [SettingsPage.cpp](SettingsPage.cpp) | Radio buttons, switches and dropdowns drawn by the application |
 | [Session.cpp](Session.cpp) | A small text format that survives damage and newer versions |
 | [Store.cpp](Store.cpp) | Small files written on a worker thread, where the latest version wins |
+| [Spelling.cpp](Spelling.cpp) | The spell checker on a worker, asked only about the text on screen |
 | [Print.cpp](Print.cpp) | Pages laid out by Rich Edit and printed from a worker thread |
 | [Document.cpp](Document.cpp) | Encodings, line endings and replacing a file in one step |
 

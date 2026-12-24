@@ -24,6 +24,13 @@ std::wstring grouped(std::size_t number) {
     return digits;
 }
 
+// Notepad checks prose and leaves code alone.
+bool prose(const std::filesystem::path& path) {
+    const auto extension = path.extension().wstring();
+    return extension.empty() || std::ranges::any_of(std::array{L".txt", L".md", L".markdown", L".srt", L".lrc", L".lic"},
+        [&](const wchar_t* known) { return _wcsicmp(known, extension.c_str()) == 0; });
+}
+
 std::filesystem::file_time_type write_time(const std::filesystem::path& path) {
     std::error_code error;
     return std::filesystem::last_write_time(path, error);
@@ -229,6 +236,7 @@ void Editor::apply_settings() {
     if (statusBar_->parent() && !workspace_.settings.statusBar) { root_->remove(*statusBar_); }
     if (!statusBar_->parent() && workspace_.settings.statusBar && !settings_page()) { root_->add(statusBar_); }
     if (page_) { page_->refresh(); }
+    proofread();
     arrange();
     refresh();
     root_->invalidate();
@@ -350,6 +358,7 @@ void Editor::adopt(std::unique_ptr<Page> page, std::size_t index) {
             }
         }
         box.draw_text(draw);
+        if (proof_ && &box == active_->field.get()) { proof_->draw(draw, theme_.contrast ? theme_.tokens.foreground : theme_.dark ? 0xFF7B72 : 0xD13438); }
         box.draw_caret(draw);
     });
     style(added);
@@ -383,6 +392,7 @@ void Editor::watch(Page& page) {
     page.changed = page.field->on_text_changed([this, &page] {
         page.stale = true;
         workspace_.touch();
+        if (proof_ && &page == active_) { proof_->text_changed(); }
         page.tab->set_modified(page.modified());
         page.tab->set_title(page.name());
         if (&page == active_) { update_title(); refresh(); }
@@ -405,6 +415,7 @@ void Editor::activate(Page& page) {
         horizontal_->attach(page.field);
         titleBar_->activate(*page.tab);
         arrange();
+        proofread();
         update_title();
         refresh();
         workspace_.touch();
@@ -437,6 +448,7 @@ void Editor::reload(Page& page, Document document, const std::filesystem::path& 
     page.tab->set_title(page.name());
     page.tab->set_modified(false);
     activate(page);
+    proofread();
     update_title();
     refresh();
 }
@@ -469,6 +481,7 @@ bool Editor::save(Page& page, bool choosePath) {
     page.mark_saved(document.text);
     page.tab->set_title(page.name());
     page.tab->set_modified(false);
+    if (&page == active_) { proofread(); }   // The new name can end or start the checking.
     workspace_.touch();
     workspace_.remember(path);
     update_title();
@@ -526,6 +539,23 @@ bool Editor::may_close() {
         if (answer == Answer::cancel || (answer == Answer::yes && !save(*page, false))) { return false; }
     }
     return true;
+}
+
+// ---- Spelling
+
+void Editor::proofread() {
+    const bool wanted = active_ && workspace_.settings.spelling && prose(active_->path);
+    if (!wanted && !proof_) { return; }
+    if (!proof_) { proof_ = std::make_unique<Proofreader>(application(), workspace_.spelling()); }
+    proof_->set_autocorrect(workspace_.settings.autocorrect);
+    proof_->attach(wanted ? active_->field : nullptr);
+}
+
+void Editor::correct(std::wstring_view word) {
+    // The menu was open meanwhile. Replace the word only if it is still there.
+    if (misspelled_.end <= misspelled_.start || misspelled_.end > static_cast<long>(length_of(document()))) { return; }
+    document().select(misspelled_.start, misspelled_.end);
+    document().replace_selection(word);
 }
 
 // ---- Search
@@ -657,12 +687,23 @@ void Editor::context_menu(const ContextMenuEvent& e) {
     }
     const auto selection = field.selection();
     const bool selected = selection.end > selection.start;
+    std::vector<MenuEntry> entries;
+    if (const auto* mark = proof_ ? proof_->at(selection.start) : nullptr) {
+        misspelled_ = *mark;
+        suggestions_ = workspace_.spelling().suggest(text_range(field, mark->start, mark->end), 5);
+        for (std::size_t i = 0; i < suggestions_.size(); ++i) {
+            entries.push_back({suggestions_[i], static_cast<unsigned>(Command::suggestionFirst) + static_cast<unsigned>(i)});
+        }
+        if (entries.empty()) { entries.push_back({.label = L"No suggestions", .enabled = false}); }
+        entries.insert(entries.end(), {{}, entry(Command::learnWord), entry(Command::ignoreWord), {}});
+    }
+    entries.insert(entries.end(), {entry(Command::undo, field.can_undo()), entry(Command::redo, field.can_redo()), {},
+        entry(Command::cut, selected), entry(Command::copy, selected), entry(Command::paste, IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE),
+        entry(Command::erase, selected), {}, entry(Command::selectAll, length_of(field) != 0), {}, entry(Command::searchWeb, selected)});
     const auto body = body_->viewport_bounds();
     const auto caret = field.caret_bounds();
     const auto at = e.keyboard ? layout::Point{std::clamp(caret.x, 0.f, body.width), std::clamp(caret.y + caret.height, 0.f, body.height)} : e.position;
-    menu_.show(*this, {body.x + at.x, body.y + at.y, 0, 0}, L"Edit", {entry(Command::undo, field.can_undo()), entry(Command::redo, field.can_redo()), {},
-        entry(Command::cut, selected), entry(Command::copy, selected), entry(Command::paste, IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE),
-        entry(Command::erase, selected), {}, entry(Command::selectAll, length_of(field) != 0), {}, entry(Command::searchWeb, selected)}, e.keyboard);
+    menu_.show(*this, {body.x + at.x, body.y + at.y, 0, 0}, L"Edit", std::move(entries), e.keyboard);
 }
 
 TextBox& Editor::focused_field() const noexcept {
@@ -681,6 +722,11 @@ void Editor::run(Command command) {
     guard([&] {
         auto& field = focused_field();
         auto& find = workspace_.settings.find;
+        if (command >= Command::suggestionFirst) {
+            const auto index = static_cast<std::size_t>(command) - static_cast<std::size_t>(Command::suggestionFirst);
+            if (index < suggestions_.size()) { correct(suggestions_[index]); }
+            return;
+        }
         if (command >= Command::recentFirst) {
             const auto index = static_cast<std::size_t>(command) - static_cast<std::size_t>(Command::recentFirst);
             if (index < workspace_.recent().size()) { workspace_.open(*this, std::filesystem::path{workspace_.recent()[index]}); }
@@ -751,8 +797,17 @@ void Editor::run(Command command) {
         case Command::matchCase: find.matchCase = !find.matchCase; find_->set_message({}); break;
         case Command::wholeWord: find.wholeWord = !find.wholeWord; find_->set_message({}); break;
         case Command::wrapAround: find.wrapAround = !find.wrapAround; find_->set_message({}); break;
+        case Command::learnWord:
+        case Command::ignoreWord: {
+            const auto word = text_range(document(), misspelled_.start, misspelled_.end);
+            if (command == Command::learnWord) { workspace_.spelling().learn(word); }
+            else { workspace_.spelling().ignore(word); }
+            if (proof_) { proof_->forget(word); }
+            break;
+        }
         case Command::none:
-        case Command::recentFirst: break;
+        case Command::recentFirst:
+        case Command::suggestionFirst: break;
         }
     });
 }

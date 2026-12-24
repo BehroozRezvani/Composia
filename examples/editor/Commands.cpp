@@ -51,6 +51,8 @@ constexpr Binding bindings[]{
     {Command::matchCase, L"Match &case"},
     {Command::wholeWord, L"Match &whole word"},
     {Command::wrapAround, L"Wrap &around"},
+    {Command::learnWord, L"Add to d&ictionary"},
+    {Command::ignoreWord, L"I&gnore"},
 };
 
 const Binding* find(Command command) noexcept {

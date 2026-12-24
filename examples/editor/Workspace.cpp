@@ -233,6 +233,11 @@ void Workspace::save_settings() {
     if (store_) { store_->write(settingsName, write_settings(settings, recent_)); }
 }
 
+Spelling& Workspace::spelling() {
+    if (!spelling_) { spelling_ = std::make_unique<Spelling>(app_); }
+    return *spelling_;
+}
+
 void Workspace::print(Editor& window) {
     auto& page = window.page();
     PrintJob job{page.name(), page.field->text(), {settings.font, settings.fontSize, settings.bold, settings.italic}, settings.page};

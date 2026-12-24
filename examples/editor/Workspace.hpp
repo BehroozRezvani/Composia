@@ -3,6 +3,7 @@
 #include "Dialogs.hpp"
 #include "Session.hpp"
 #include "Settings.hpp"
+#include "Spelling.hpp"
 #include "Store.hpp"
 #include <composia/Application.hpp>
 #include <composia/Lifetime.hpp>
@@ -48,6 +49,9 @@ public:
     // Applies the settings to every window after a change, and keeps them.
     void apply();
 
+    // Shared by the windows. The first use starts its thread.
+    [[nodiscard]] Spelling& spelling();
+
     // Copies the document to a thread that prints it.
     void print(Editor&);
 
@@ -75,6 +79,7 @@ private:
     std::vector<std::unique_ptr<Editor>> windows_;
     std::vector<std::filesystem::path> recent_;
     std::unique_ptr<Store> store_;
+    std::unique_ptr<Spelling> spelling_;
     Session session_;                 // As last written.
     std::vector<unsigned> stored_;    // The tabs whose unsaved text has a file.
     unsigned lastId_{};

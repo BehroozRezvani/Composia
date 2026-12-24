@@ -1,5 +1,6 @@
 #include "support/TestSupport.hpp"
 #include "Editor.hpp"
+#include <spellcheck.h>
 #include <fstream>
 #include <string>
 
@@ -189,6 +190,13 @@ struct Script {
                 [this](HWND, PrintJob job, std::function<void(std::wstring)>) { printed.push_back(std::move(job)); return std::jthread{}; }};
     }
 };
+
+// Unlike settle(), this delivers timers and paints.
+void run_for(Application& app, std::chrono::milliseconds time) {
+    Timer done{app, [] { PostQuitMessage(0); }};
+    done.start(time);
+    app.run();
+}
 
 // Runs the message loop until what is queued now, and what that queues, has been handled.
 void settle(Application& app) {
@@ -722,8 +730,102 @@ int menus(const testing::Options& options) {
     app.close();
     return 0;
 }
+
+int spelling(const testing::Options& options) {
+    testing::reset_keyboard();
+    Application app{options.warp};
+    {
+        const auto factory = wil::CoCreateInstanceNoThrow<ISpellCheckerFactory>(__uuidof(SpellCheckerFactory));
+        BOOL english{};
+        if (!factory || FAILED(factory->IsSupported(L"en-US", &english)) || !english) { return testing::skipped; }
+        wchar_t user[LOCALE_NAME_MAX_LENGTH]{};
+        GetUserDefaultLocaleName(user, ARRAYSIZE(user));
+        if (std::wstring_view{user}.substr(0, 2) != L"en") { return testing::skipped; }   // The words below are spelled alike in every English dictionary.
+        const Folder folder;
+        Script script;
+        Workspace workspace{app, script.dialogs()};
+        auto& window = workspace.add_window();
+        window.show(SW_SHOWNOACTIVATE);
+        window.focus_element(window.document());
+        auto& field = window.document();
+        const auto hwnd = window.hwnd();
+        // The checker answers from its own thread, after a pause in typing.
+        const auto until = [&](auto&& done, const char* message) {
+            const auto deadline = GetTickCount64() + 8000;
+            while (!done()) {
+                require(GetTickCount64() < deadline, message);
+                run_for(app, std::chrono::milliseconds{20});
+            }
+        };
+        const auto marks = [&] { return window.proof() ? window.proof()->found().size() : std::size_t{}; };
+        field.replace_selection(L"A sentense about the water and its mispeled signs. ");
+        until([&] { return marks() == 2; }, "The misspellings were not marked");
+        const auto first = window.proof()->found()[0];
+        require(first.start == 2 && first.end == 10, "The mark is in the wrong place");
+
+        // Marks move with an edit before them, at once.
+        field.select(0, 0);
+        field.replace_selection(L"Well: ");
+        settle(app);
+        require(marks() == 2 && window.proof()->found()[0].start == 8, "The marks did not move with the text");
+
+        field.select(10, 10);
+        SendMessageW(hwnd, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(hwnd), -1);
+        settle(app);
+        const auto& entries = window.menu().entries();
+        require(window.menu().is_open() && entries.size() > 12 && entries[0].label == L"sentence", "The menu did not suggest the right word");
+        window.menu().choose(0);
+        settle(app);
+        require(field.text().starts_with(L"Well: A sentence about"), "Choosing a suggestion did not correct the word");
+        until([&] { return marks() == 1; }, "The corrected word stayed marked");
+        field.select(window.proof()->found()[0].start, window.proof()->found()[0].start);
+        SendMessageW(hwnd, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(hwnd), -1);
+        settle(app);
+        window.menu().close();
+        window.run(Command::ignoreWord);
+        until([&] { return marks() == 0; }, "An ignored word stayed marked");
+
+        // A slip is fixed after the space, and undo keeps what was typed. Not every dictionary
+        // says which mistakes are safe to fix.
+        field.set_text({});
+        settle(app);
+        type(app, hwnd, L"over teh");
+        until([&] { return marks() == 1; }, "The slip was not found");
+        const bool fixes = !window.proof()->found()[0].correction.empty();
+        type(app, hwnd, L" ");
+        if (fixes) {
+            until([&] { return field.text() == L"over the "; }, "Autocorrect did not fix the word");
+            require(field.selection().start == 9 && field.undo() && field.text() == L"over teh ", "Autocorrect moved the caret or took more than one undo");
+        }
+        settle(app);
+        run_for(app, std::chrono::milliseconds{600});
+        require(field.text() == L"over teh ", "Undoing a correction brought it back");
+
+        // Scrolling brings unchecked text into view.
+        std::wstring many;
+        for (int i = 0; i < 300; ++i) { many += L"A plain line\r"; }
+        field.set_text(many + L"The last wrod");
+        until([&] { return field.bounds().height > 0 && marks() == 0; }, "Plain text was marked");
+        run_for(app, std::chrono::milliseconds{600});
+        require(marks() == 0, "Text out of view was checked");
+        field.select(static_cast<long>(many.size()), static_cast<long>(many.size()));
+        until([&] { return marks() == 1; }, "Scrolling did not check the text it showed");
+
+        // Code is not prose.
+        const auto code = folder.path / L"code.cpp";
+        write_bytes(code, "int mispeled;\n");
+        workspace.open(window, code);
+        run_for(app, std::chrono::milliseconds{600});
+        require(marks() == 0, "Source code was spell checked");
+        for (const auto& page : window.pages()) { page->field->set_text({}); page->mark_saved({}); }
+        DestroyWindow(hwnd);
+        settle(app);
+    }
+    app.close();
+    return 0;
+}
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"documents", documents}, {"storage", storage}, {"printing", printing}, {"settings", settings}, {"session", session}, {"tabs", tabs}, {"search", search}, {"menus", menus}});
+    return testing::run(argc, argv, {{"documents", documents}, {"storage", storage}, {"printing", printing}, {"settings", settings}, {"session", session}, {"tabs", tabs}, {"search", search}, {"menus", menus}, {"spelling", spelling}});
 }

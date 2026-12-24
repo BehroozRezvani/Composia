@@ -178,7 +178,8 @@ an intermediate checkout should assign the wheel fields by name.
 - The native examples are now Clock, Editor, Lens and Atlas. Clock uses UI alone. The
   others also use Controls. The first window fits in the README.
 - The editor example opens documents in tabs in its own title bar, moves tabs between
-  windows, reads every encoding Notepad does and prints with a header and footer.
+  windows, reads every encoding Notepad does and prints with a header and footer. It checks
+  spelling with Windows' dictionaries.
 - The clock example has hands, laps and an alarm beside its timer, and Composition draws the
   parts that move. Running times carry on while it is closed.
 - The lens example follows the pointer across monitors, measures in pixels, saves frames as

@@ -10,6 +10,7 @@ target_sources(composia-editor PRIVATE
     Print.cpp
     Session.cpp
     SettingsPage.cpp
+    Spelling.cpp
     Store.cpp
     Text.cpp
     Theme.cpp

@@ -79,6 +79,7 @@ public:
 
     [[nodiscard]] int zoom() const noexcept { return zoom_; }
     void set_zoom(int percent);
+    [[nodiscard]] const Proofreader* proof() const noexcept { return proof_.get(); }
     [[nodiscard]] Position position() const;
     [[nodiscard]] const Caption& status(std::size_t field) const noexcept { return *status_[field]; }
     [[nodiscard]] TitleBar& title_bar() noexcept { return *titleBar_; }
@@ -104,6 +105,8 @@ private:
     void search_web();
     void select_menu_head(std::size_t);
     void context_menu(const composia::ContextMenuEvent&);
+    void proofread();
+    void correct(std::wstring_view word);
     [[nodiscard]] composia::TextBox& focused_field() const noexcept;
     [[nodiscard]] MenuEntry entry(Command, bool enabled = true, std::optional<bool> checked = {}) const;
     void guard(const std::function<void()>&);
@@ -129,6 +132,9 @@ private:
     std::optional<std::size_t> openMenu_;
     std::vector<std::unique_ptr<Page>> pages_;
     Page* active_{};
+    std::unique_ptr<Proofreader> proof_;   // Made for the first page that is checked.
+    Misspelling misspelled_;               // The word the context menu is about.
+    std::vector<std::wstring> suggestions_;
     int zoom_{100};
     bool closing_{};
     composia::Connection keys_, destroyed_;

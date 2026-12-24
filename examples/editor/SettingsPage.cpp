@@ -131,6 +131,9 @@ SettingsPage::SettingsPage(const Theme& theme, IDWriteFactory7* factory, Setting
     startup_ = radios(L"When the editor starts", {L"Continue", L"Start empty"}, [this](std::size_t i) { settings_.restoreSession = i == 0; });
     content->add(card(L"When the editor starts", L"Continue brings back tabs and unsaved text", startup_));
     content->add(card(L"Recent files", L"List them in the File menu", add_switch(L"Recent files", &Settings::keepRecent)));
+    content->add(heading(L"Spelling"));
+    content->add(card(L"Spell check", L"Underline mistakes in text and Markdown files", add_switch(L"Spell check", &Settings::spelling)));
+    content->add(card(L"Autocorrect", L"Fix slips such as \u201Cteh\u201D while typing. Undo brings them back", add_switch(L"Autocorrect", &Settings::autocorrect)));
     content->add(heading(L"Printing"));
     content->add(card(L"Header", L"&f file, &p page, &d date, &t time, &l &c &r align", field(L"Header", &PageSetup::header)));
     content->add(card(L"Footer", L"The same codes at the foot of each page", field(L"Footer", &PageSetup::footer)));
