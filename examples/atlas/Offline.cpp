@@ -1,8 +1,8 @@
 #include "Offline.hpp"
 #include "Trip.hpp"
-#include <compressapi.h>
 #include <winsqlite/winsqlite3.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <condition_variable>
 #include <numbers>
@@ -36,6 +36,10 @@ public:
         const auto* text = static_cast<const wchar_t*>(sqlite3_column_text16(statement_.get(), column));
         return text ? std::wstring{text, static_cast<std::size_t>(sqlite3_column_bytes16(statement_.get(), column)) / sizeof(wchar_t)} : std::wstring{};
     }
+    [[nodiscard]] std::string_view bytes(int column) const {
+        const auto* text = reinterpret_cast<const char*>(sqlite3_column_text(statement_.get(), column));
+        return text ? std::string_view{text, static_cast<std::size_t>(sqlite3_column_bytes(statement_.get(), column))} : std::string_view{};
+    }
     [[nodiscard]] std::span<const unsigned char> blob(int column) const {
         const auto* bytes = static_cast<const unsigned char*>(sqlite3_column_blob(statement_.get(), column));
         return {bytes, bytes ? static_cast<std::size_t>(sqlite3_column_bytes(statement_.get(), column)) : 0};
@@ -45,6 +49,7 @@ private:
     void bind(int i, std::int64_t v) { sqlite3_bind_int64(statement_.get(), i, v); }
     void bind(int i, int v) { sqlite3_bind_int(statement_.get(), i, v); }
     void bind(int i, const std::wstring& v) { sqlite3_bind_text16(statement_.get(), i, v.data(), static_cast<int>(v.size() * sizeof(wchar_t)), SQLITE_TRANSIENT); }
+    void bind(int i, const std::string& v) { sqlite3_bind_text(statement_.get(), i, v.data(), static_cast<int>(v.size()), SQLITE_TRANSIENT); }
     void bind(int i, const std::vector<unsigned char>& v) { sqlite3_bind_blob(statement_.get(), i, v.data(), static_cast<int>(v.size()), SQLITE_TRANSIENT); }
     std::unique_ptr<sqlite3_stmt, Finish> statement_;
 };
@@ -63,44 +68,6 @@ public:
 private:
     sqlite3* db_;
 };
-
-std::vector<unsigned char> pack(std::span<const unsigned char> bytes) {
-    COMPRESSOR_HANDLE press{};
-    THROW_IF_WIN32_BOOL_FALSE(CreateCompressor(COMPRESS_ALGORITHM_MSZIP, nullptr, &press));
-    const auto close = wil::scope_exit([&] { CloseCompressor(press); });
-    SIZE_T size{};
-    Compress(press, bytes.data(), bytes.size(), nullptr, 0, &size);
-    std::vector<unsigned char> packed(size);
-    THROW_IF_WIN32_BOOL_FALSE(Compress(press, bytes.data(), bytes.size(), packed.data(), packed.size(), &size));
-    packed.resize(size);
-    return packed;
-}
-std::vector<unsigned char> unpack(std::span<const unsigned char> packed) {
-    DECOMPRESSOR_HANDLE press{};
-    if (packed.empty() || !CreateDecompressor(COMPRESS_ALGORITHM_MSZIP, nullptr, &press)) { return {}; }
-    const auto close = wil::scope_exit([&] { CloseDecompressor(press); });
-    SIZE_T size{};
-    Decompress(press, packed.data(), packed.size(), nullptr, 0, &size);
-    if (!size || size > (64u << 20)) { return {}; }
-    std::vector<unsigned char> bytes(size);
-    if (!Decompress(press, packed.data(), packed.size(), bytes.data(), bytes.size(), &size)) { return {}; }
-    bytes.resize(size);
-    return bytes;
-}
-
-// Small letters without accents, so that "strasse" and "Cafe" find what they mean.
-std::wstring fold(std::wstring_view text) {
-    if (text.empty()) { return {}; }
-    std::wstring split(text.size() * 3 + 16, L'\0');
-    const int length = NormalizeString(NormalizationKD, text.data(), static_cast<int>(text.size()), split.data(), static_cast<int>(split.size()));
-    split.resize(length > 0 ? static_cast<std::size_t>(length) : 0);
-    std::erase_if(split, [](wchar_t c) { return (c >= 0x300 && c <= 0x36F) || c == L'\'' || c == 0x2019; });
-    if (split.empty()) { return {}; }
-    std::wstring lower(split.size(), L'\0');
-    LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, split.data(), static_cast<int>(split.size()), lower.data(), static_cast<int>(lower.size()), nullptr, nullptr, 0);
-    for (std::size_t at; (at = lower.find(L'\u00DF')) != lower.npos;) { lower.replace(at, 1, L"ss"); }
-    return lower;
-}
 
 struct Range { int left, top, right, bottom; };
 Range range(const Offline::Bounds& b, int level) {
@@ -333,12 +300,14 @@ std::wstring Offline::around(double x, double y, bool precise) const {
     return city ? part->name + L", " + city->name : part ? part->name : std::wstring{};
 }
 
-std::vector<Offline::Found> Offline::search(std::wstring_view query, double latitude_, double longitude, std::size_t most) const {
+std::vector<Found> Offline::search(std::wstring_view query, Point from, std::size_t most) const {
     std::vector<Found> result;
     const auto wanted = fold(query);
-    if (wanted.size() < 2 && !(wanted.size() == 1 && wanted[0] > 0x2E80)) { return result; }   // One Chinese character is a word.
-    const double x = (longitude + 180) / 360, y = northing(latitude_) / 360;
-    struct Hit { int match, group; double away; std::wstring name; Caption kind; double x, y; };
+    if (!searchable(wanted)) { return result; }
+    // About how many people know each kind, from country to street.
+    constexpr std::array known{5e7, 3e6, 3e5, 2e4, 1.5e3, 1.5e4, 3e3, 1e2, 2e3, 1e6};
+    const double x = from.x / 360, y = from.y / 360;
+    struct Hit { float score; std::wstring name; Caption kind; double x, y; };
     std::vector<Hit> hits;
     const std::scoped_lock lock{reading_};
     if (!reader_) { return result; }
@@ -346,26 +315,24 @@ std::vector<Offline::Found> Offline::search(std::wstring_view query, double lati
         Query rows{reader_.get(), "SELECT key, name, kind, x, y FROM names WHERE instr(key, ?1)"};
         rows.with(wanted);
         while (rows.row()) {
-            const auto key = rows.text(0);
-            int match = 3;
-            for (auto at = key.find(wanted); at != key.npos; at = key.find(wanted, at + 1)) {
-                const bool starts = at == 0 || key[at - 1] == L'\n', ends = at + wanted.size() == key.size() || key[at + wanted.size()] == L'\n';
-                match = std::min(match, starts ? ends ? 0 : 1 : !std::iswalnum(key[at - 1]) ? 2 : 3);
-            }
-            if (match == 3 && wanted[0] < 0x2E80) { continue; }   // In the middle of a word, unless the script has no gaps.
-            const auto kind = static_cast<Caption>(rows.number(2));
-            const int group = kind <= Caption::village ? 0 : kind <= Caption::island ? 1 : kind == Caption::station || kind == Caption::stop ? 2 : kind == Caption::street ? 3 : 4;
-            hits.push_back({match, group, kilometers(x, y, rows.real(3), rows.real(4)), rows.text(1), kind, rows.real(3), rows.real(4)});
+            // A name and its local form are two lines.
+            const auto key = rows.bytes(0);
+            const auto line = key.find('\n');
+            auto fits = match(key.substr(0, line), wanted);
+            if (line != key.npos) { if (const auto local = match(key.substr(line + 1), wanted); local && (!fits || *local < *fits)) { fits = local; } }
+            if (!fits) { continue; }
+            const auto kind = static_cast<std::size_t>(rows.number(2));
+            hits.push_back({rate(*fits, kind < known.size() ? known[kind] : streetPeople, kilometers(x, y, rows.real(3), rows.real(4))), rows.text(1), static_cast<Caption>(kind), rows.real(3), rows.real(4)});
         }
-        std::ranges::sort(hits, [](const Hit& a, const Hit& b) { return std::tie(a.match, a.group, a.away) < std::tie(b.match, b.group, b.away); });
+        std::ranges::sort(hits, std::ranges::greater{}, &Hit::score);
         std::vector<const Hit*> taken;
         for (const auto& hit : hits) {
             if (result.size() >= most) { break; }
             // A long street is in many tiles, in pieces.
-            if (std::ranges::any_of(taken, [&](const Hit* other) { return other->name == hit.name && other->group == hit.group && kilometers(other->x, other->y, hit.x, hit.y) < 2; })) { continue; }
+            if (std::ranges::any_of(taken, [&](const Hit* other) { return other->name == hit.name && kilometers(other->x, other->y, hit.x, hit.y) < 2; })) { continue; }
             taken.push_back(&hit);
             const auto where = around(hit.x, hit.y, true);
-            result.push_back({hit.name, where == hit.name || where.starts_with(hit.name + L",") ? std::wstring{} : where, hit.kind, latitude(hit.y * 360), hit.x * 360 - 180});
+            result.push_back({hit.name, where == hit.name || where.starts_with(hit.name + L",") ? std::wstring{} : where, {hit.x * 360, hit.y * 360}, hit.kind <= Caption::hamlet, hit.score});
         }
     } catch (const std::exception&) { LOG_CAUGHT_EXCEPTION(); }
     return result;

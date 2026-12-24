@@ -185,8 +185,8 @@ an intermediate checkout should assign the wheel fields by name.
 - The lens example follows the pointer across monitors, measures in pixels, saves frames as
   PNG and exports the colors it keeps.
 - Atlas shows OpenStreetMap street tiles down to house numbers and includes a
-  Natural Earth map for offline use. Search the local index or paste coordinates, plan a trip by
-  dragging its stops, save it as GPX and open directions between two stops in a
+  Natural Earth map for offline use. Search every town in the world as you type or paste coordinates,
+  plan a trip by dragging its stops, save it as GPX and open directions between two stops in a
   browser. Bookmarks and the trip are kept between runs. Atlas also draws a map of its own from
   OpenFreeMap's vector tiles, dark in the dark theme. Download the area in view to use that map
   and find its streets without a connection.

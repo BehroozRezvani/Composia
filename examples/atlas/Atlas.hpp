@@ -2,6 +2,7 @@
 
 #include "Trip.hpp"
 #include "Drawn.hpp"
+#include "Gazetteer.hpp"
 #include "Offline.hpp"
 #include "Tiles.hpp"
 #include <composia/Controls.hpp>
@@ -106,6 +107,8 @@ private:
     enum class Panel { closed, places, saved, recent, cities, countries, trip, offline };
     void display(Panel panel);
     void filter(std::optional<std::size_t> keep = {});
+    void look_up(const std::wstring& query);
+    std::size_t adopt(std::size_t found);
     void go();
     static constexpr float railWidth = 68, sheetLeft = 80;
     float sheet_width() const;
@@ -126,7 +129,7 @@ private:
     void delete_area();
     void areas_changed();
     void note(std::wstring);
-    [[nodiscard]] Place& spot(std::size_t id) { auto& places = map_->world.places; return id < places.size() ? places[id] : found_[id - places.size()]; }
+    [[nodiscard]] Place& spot(std::size_t id) { return id < firstFound ? map_->world.places[id] : found_[id - firstFound]; }
     void keep();
     void restore();
     void message(const std::wstring&);
@@ -152,7 +155,10 @@ private:
     std::vector<Offline::Area> areas_;
     Offline::Progress progress_{Offline::State::stopped, 0, 0, 0};
     std::wstring notice_;                // Under the title of the offline panel.
-    std::vector<Place> found_;           // In the downloaded areas. Their ids follow the built-in places.
+    Gazetteer gazetteer_;
+    std::vector<std::string> plain_;     // The built-in places, folded for the search.
+    static constexpr std::size_t firstFound = 1 << 30;
+    std::vector<Place> found_;           // By the last search. Their ids start there.
     std::vector<std::size_t> recent_;
     std::optional<std::wstring> lastQuery_;
     std::vector<std::size_t> matches_;

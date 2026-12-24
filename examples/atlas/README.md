@@ -18,14 +18,15 @@ the embedded Natural Earth map and the areas you downloaded.
 - **Offline** downloads the part of the map in view, for the times without a
   connection. Cambridge takes about 6 MB. Select an area to go there, and
   delete it with Delete or the button below the list.
-- Press Ctrl+F or click **Search Atlas**. Type a city or country name, or
-  paste decimal coordinates such as `51.5074, -0.1278`. Enter selects the
-  first match. Use the arrows to browse. **Cities** and **Countries** open
-  the local indexes. In a downloaded area, search also finds streets,
-  stations, parks, lakes and parts of town. Escape or a click on the map
-  closes the results.
+- Press Ctrl+F or click **Search Atlas**. Type the start of any word in
+  the name of a country or of a town with 500 people or more, or paste
+  decimal coordinates such as `51.5074, -0.1278`. Accents do not matter.
+  Large and near places come first. In a downloaded area, search also finds
+  streets, stations, parks, lakes and parts of town. Enter selects the first
+  match. Use the arrows to browse. **Cities** and **Countries** list the
+  largest ones. Escape or a click on the map closes the results.
 - **Bookmark** adds a result to **Saved**. Press it again to remove it.
-  **Recent** lists the last twelve places you chose from the local index. The
+  **Recent** lists the last twelve places you chose from a search or list. The
   target button above the zoom controls returns to the selected place, or to
   the world view when nothing is selected.
 - Click the map to add a stop, or use **Add stop** or Enter on the map to
@@ -107,9 +108,22 @@ The [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)
 and boundaries reflect this edition. Coordinates are rounded to 16 bits on
 each axis. Distances and borders are approximate.
 
+The towns come from [GeoNames](https://www.geonames.org/), under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): 237,941 places of
+500 people or more, with their state or region. They take 2.4 MB in
+`towns.bin`. Each distinct name is there once, sorted and without the
+letters it shares with the one before, and positions take only the bits they
+need. A worker opens the file in about 150 ms when you first use the search.
+From then on every letter searches all of it in a few milliseconds.
+
 The checked-in `earth.bin` builds with the Windows resource compiler. To
 reproduce it, run `node examples/atlas/pack.mjs` from the repository root
 with Node 22 or later. This downloads three
 [GeoJSON files from v5.1.2](https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson)
 and verifies their SHA-256 hashes. Pass a directory of those files as the
 first argument to regenerate offline.
+
+To update the towns, build `composia-atlas-pack`, unpack
+[`cities500.zip`](https://download.geonames.org/export/dump/) and download
+`admin1CodesASCII.txt` from the same place. Then run
+`composia-atlas-pack towns cities500.txt admin1CodesASCII.txt examples/atlas/towns.bin`.

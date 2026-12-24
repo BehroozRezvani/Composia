@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Http.hpp"
+#include "Names.hpp"
 #include "Shapes.hpp"
 #include <atomic>
 #include <filesystem>
@@ -50,14 +51,8 @@ public:
     void download(const Bounds&, Get, std::string language, std::function<void(Progress)> report);
     void stop() noexcept { worker_.request_stop(); }
 
-    struct Found {
-        std::wstring name, where;   // "Beak Street" and "Soho, London".
-        Caption kind{};
-        double latitude{}, longitude{};
-    };
-    // Places, stations, streets, parks and lakes by any part of their name that starts a word, the
-    // best match first and then the nearest.
-    [[nodiscard]] std::vector<Found> search(std::wstring_view query, double latitude, double longitude, std::size_t most = 50) const;
+    // Places, stations, streets, parks and lakes, the best first.
+    [[nodiscard]] std::vector<Found> search(std::wstring_view query, Point from, std::size_t most = 40) const;
 
 private:
     struct Close { void operator()(sqlite3*) const noexcept; };

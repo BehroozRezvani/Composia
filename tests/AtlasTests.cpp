@@ -178,6 +178,61 @@ int tiles(const testing::Options& options) {
     return 0;
 }
 
+// ---- Names
+
+int names(const testing::Options&) {
+    using atlas::Names, atlas::Point;
+    const auto at = [](double lat, double lon) { return Point{lon + 180, atlas::northing(lat)}; };
+    require(atlas::fold(L"Caf\u00E9 Stra\u00DFe\nO'Hare \u0130") == "cafe strasse\nohare i" && atlas::fold(L"Stra\u00DFe") == "strasse" && atlas::fold(L"") == "" && atlas::fold(L"\u6771\u4EAC") == "\xE6\x9D\xB1\xE4\xBA\xAC", "Names are not folded alike");
+    require(atlas::match("high street", "high street") == 0 && atlas::match("high street", "hi") == 1 && atlas::match("high street", "str") == 2 && !atlas::match("high street", "igh") &&
+        !atlas::match("high street", "") && atlas::match("\xE6\x9D\xB1\xE4\xBA\xAC", "\xE4\xBA\xAC") == 2, "A query matches the wrong part of a name");
+    require(atlas::searchable("st") && !atlas::searchable("s") && atlas::searchable("\xE4\xBA\xAC") && !atlas::searchable("\xD0\xB0"), "The shortest query is wrong");
+
+    std::vector<Names::Entry> entries{{L"Cambridge", 52.2, .1167, 145000, "GB England"}, {L"Cambridge", 42.3751, -71.1056, 118000, "US Massachusetts"}, {L"Camden", 51.55, -.1667, 270000, "GB England"},
+        {L"Tr\u00E9guier", 48.785, -3.2333, 2500, "FR Bretagne"}, {L"Upper Cam", -40, 179.9, 0, "NZ"}, {L"Wrong\nName", 1, 2, 3, ""}, {L"", 1, 2, 3, ""}};
+    for (int i = 0; i < 2000; ++i) { entries.push_back({L"Village " + std::to_wstring(i % 700), -80. + i * .08, i * .17 - 170, i % 50 * 100., "XK"}); }
+    const auto bytes = Names::write(entries, 1000);
+    const auto read = Names::read(bytes);
+    require(read && read->size() == 2005 && bytes.size() < 25000, "The names did not come back, or are not small");
+    const auto find = [&](std::wstring_view query, Point from, std::size_t most = 10) {
+        std::vector<Names::Entry> found;
+        for (const auto& hit : read->search(atlas::fold(query), from, most)) { found.push_back((*read)[hit.entry]); }
+        return found;
+    };
+    const auto near_london = find(L"cam", at(51.5, 0)), near_boston = find(L"cambridge", at(42, -71));
+    require(near_london.size() == 4 && near_london[0].region == "GB England" && near_london[3].name == L"Upper Cam" && std::abs(near_london[3].longitude - 179.9) < .001 && std::abs(near_london[3].latitude + 40) < .001 &&
+        near_boston.size() == 2 && near_boston[0].region == "US Massachusetts" && std::abs(near_boston[0].people / 118000 - 1) < .1, "The nearest and largest places are not first, or changed");
+    require(find(L"treg", at(0, 0)).at(0).name == L"Tr\u00E9guier" && find(L"village 69", at(0, 0), 7).size() == 7 && find(L"zzz", at(0, 0)).empty() && find(L"", at(0, 0)).empty(), "A search found too much or too little");
+    require((*read)[*read->around(at(52.21, .12))].name == L"Cambridge" && (*read)[*read->around(at(51.53, -.15))].name == L"Camden" && !read->around(at(20, -30)), "A point belongs to the wrong town");
+    require(Names::read(Names::write({}, 1000))->size() == 0 && !Names::read(Names::write({{L"Beak Street", 51.5126, -.1368, 0, {}}}, 5000))->around(at(51.5126, -.1368)), "An empty list, or one without towns, does not work");
+
+    // Damage gives nothing, or at least nothing outside the data.
+    for (std::size_t size = 0; size < bytes.size(); size += size < 300 ? 1 : 97) { require(!Names::read(std::span{bytes}.first(size)), "Half a file was read"); }
+    for (std::size_t i = 0; i < bytes.size(); i += i < 300 ? 1 : 97) {
+        for (const unsigned char value : {0, 255}) {
+            auto damaged = bytes;
+            damaged[i] = value;
+            if (const auto kept = Names::read(damaged)) {
+                for (const auto& hit : kept->search("village", at(0, 0), 20)) { (void)(*kept)[hit.entry]; }
+                (void)kept->around(at(50, 0));
+            }
+        }
+    }
+
+    // The world that Atlas ships.
+    atlas::Gazetteer world;
+    require(world.search(L"cambridge", at(51.5, 0)).empty(), "A closed gazetteer answered");
+    wil::unique_event ready;
+    ready.create();
+    world.open([&] { ready.SetEvent(); });
+    require(ready.wait(20000), "The world's towns never opened");
+    const auto cambridge = world.search(L"cambridge", at(51.5, 0)), tiny = world.search(L"llanfairpwll", at(51.5, 0));
+    require(cambridge.size() > 5 && cambridge[0].name == L"Cambridge" && cambridge[0].town && cambridge[0].where.starts_with(L"England, ") && atlas::distance(cambridge[0].at, at(52.2, .1167)) < 2 &&
+        tiny.size() == 1, "A town of the world is missing");
+    require(std::ranges::is_sorted(cambridge, std::ranges::greater{}, &atlas::Found::score), "The best match is not first");
+    return 0;
+}
+
 // ---- The drawn map
 
 // Writes vector tiles as a map server would, so that no test needs one.
@@ -395,7 +450,7 @@ int offline(const testing::Options&) {
     const auto file = folder / L"offline.db";
     {
         Offline store{file};
-        require(store.areas().empty() && store.shapes(town).empty() && store.search(L"lane", 0, 0).empty() && !std::filesystem::exists(file), "A new store is not empty, or made its file too soon");
+        require(store.areas().empty() && store.shapes(town).empty() && store.search(L"lane", {}).empty() && !std::filesystem::exists(file), "A new store is not empty, or made its file too soon");
         const auto first = fetch(store, middle, server);
         const auto areas = store.areas();
         require(first.state == State::whole && first.done == wanted.size() && first.total == wanted.size() && first.bytes && calls == static_cast<int>(wanted.size()) &&
@@ -411,13 +466,13 @@ int offline(const testing::Options&) {
     {
         // The next run, and names as people type them.
         Offline store{file};
-        const auto lat = atlas::latitude((town.y + .5) / (1 << town.z) * 360), lon = (town.x + .5) / (1 << town.z) * 360 - 180;
-        const auto find = [&](std::wstring_view query) { return store.search(query, lat, lon); };
+        const atlas::Point here{(town.x + .5) / (1 << town.z) * 360, (town.y + .5) / (1 << town.z) * 360};
+        const auto find = [&](std::wstring_view query) { return store.search(query, here); };
         const auto lanes = find(L"LANE");
-        require(lanes.size() == 15 && lanes[0].name == L"Lane 8186 5447" && lanes[0].kind == atlas::Caption::street && lanes[0].where == L"Testford", "The nearest lane is not first");
+        require(lanes.size() == 15 && lanes[0].name == L"Lane 8186 5447" && !lanes[0].town && lanes[0].where == L"Testford", "The nearest lane is not first");
         require(find(L"strasse").size() == 2 && find(L"strasse")[0].name == L"Long Stra\u00DFe", "One long street is listed once for every tile");
-        require(find(L"testford").size() == 1 && find(L"testford")[0].where.empty() && std::abs(find(L"testford")[0].longitude - lon) < .02, "The town was not found where it is");
-        require(find(L"8186 5447").size() == 1 && find(L"186").empty() && find(L"l").empty() && find(L"12").empty() && store.search(L"lane", lat, lon, 4).size() == 4,
+        require(find(L"testford").size() == 1 && find(L"testford")[0].where.empty() && find(L"testford")[0].town && std::abs(find(L"testford")[0].at.x - here.x) < .02, "The town was not found where it is");
+        require(find(L"8186 5447").size() == 1 && find(L"186").empty() && find(L"l").empty() && find(L"12").empty() && store.search(L"lane", here, 4).size() == 4,
             "The middle of a word, one letter or a house number was found, or too much");
 
         // Deleting one keeps what the other needs.
@@ -459,7 +514,7 @@ int offline(const testing::Options&) {
     require(fetch(blocked, middle, server).state == State::unsaved && blocked.areas().empty(), "A download without a file claims to have worked");
     require(atlas::write_file(folder / L"damaged.db", std::string(5000, 'x')), "Could not write a damaged file");
     Offline damaged{folder / L"damaged.db"};
-    require(damaged.areas().empty() && damaged.search(L"lane", 0, 0).empty() && fetch(damaged, middle, server).state == State::unsaved, "A damaged file was taken for an area");
+    require(damaged.areas().empty() && damaged.search(L"lane", {}).empty() && fetch(damaged, middle, server).state == State::unsaved, "A damaged file was taken for an area");
     return 0;
 }
 
@@ -591,6 +646,16 @@ int planning(const testing::Options& options) {
         press(L"Browse places");
         require(find<controls::List>(root)->select(42), "A place cannot be selected");
         press(L"Bookmark");
+
+        // A small town, by the start of its name. Atlas opens the world's towns when someone searches.
+        auto& field = *find<TextBox>(root);
+        window.focus_element(field);
+        field.set_text(L"saffron wal");
+        auto* found = find<controls::List>(root);
+        const auto due = GetTickCount64() + 20000;
+        while (!found->items().count || !found->items().label(0).starts_with(L"Saffron Walden, England")) { require(GetTickCount64() < due, "A town of the world was not found"); settle(); Sleep(2); }
+        require(found->select(0) && atlas::distance(map.view.center, {180.2418, atlas::northing(52.0230)}) < 3, "Choosing a town did not go there");
+        settle();
         THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd()));
         window.rethrow_callback_error();
     }
@@ -598,6 +663,13 @@ int planning(const testing::Options& options) {
         atlas::Atlas window{app, false, file};
         auto& map = dynamic_cast<atlas::Map&>(*window.elements().root().children().front());
         require(map.trip().stops().size() == 3 && map.trip().stops()[1].name == L"Vienna" && map.world.places[42].saved, "The trip or a bookmark did not outlive the program");
+        window.show(SW_SHOWNOACTIVATE);
+        window.invalidate();
+        UpdateWindow(window.hwnd());
+        auto& root = window.elements().root();
+        auto* recent = find<controls::Button>(root, L"Recent");
+        require(recent && window.focus_element(*recent) && window.elements().key({VK_RETURN, true}) && find<controls::List>(root)->items().label(0).starts_with(L"Saffron Walden, England"),
+            "A town that was visited is not among the recent places");
     }
     app.close();
     return 0;
@@ -904,6 +976,6 @@ int navigation(const testing::Options& options) {
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"trips", trips}, {"planning", planning}, {"navigation", navigation}, {"layers", layers}, {"tiles", tiles},
+    return testing::run(argc, argv, {{"trips", trips}, {"names", names}, {"planning", planning}, {"navigation", navigation}, {"layers", layers}, {"tiles", tiles},
         {"shapes", shapes}, {"drawing", drawing}, {"offline", offline}, {"downloads", downloads}});
 }
