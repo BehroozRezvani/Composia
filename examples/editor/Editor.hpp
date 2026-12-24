@@ -86,7 +86,7 @@ public:
     [[nodiscard]] const MarkdownView* formatted_view() const noexcept { return view_ && !view_->collapsed() ? view_.get() : nullptr; }
     [[nodiscard]] const Proofreader* proof() const noexcept { return proof_.get(); }
     [[nodiscard]] Position position() const;
-    [[nodiscard]] const Caption& status(std::size_t field) const noexcept { return *status_[field]; }
+    [[nodiscard]] std::wstring_view status(std::size_t field) const noexcept { return status_[field].text->text(); }
     [[nodiscard]] TitleBar& title_bar() noexcept { return *titleBar_; }
     void apply_settings();
 
@@ -137,7 +137,7 @@ private:
     std::shared_ptr<Scrollbar> vertical_, horizontal_;
     std::shared_ptr<FindBar> find_;
     std::shared_ptr<GoToBar> goTo_;
-    std::array<std::shared_ptr<Caption>, 6> status_;
+    std::array<Caption, 6> status_;
     Menu menu_{theme_};               // Below the menu row, and at the pointer.
     std::optional<std::size_t> openMenu_;
     std::vector<std::unique_ptr<Page>> pages_;

@@ -3,6 +3,7 @@
 #include <composia/Appearance.hpp>
 #include <composia/Control.hpp>
 #include <composia/ScopedSurfaceDraw.hpp>
+#include <composia/Text.hpp>
 #include <composia/TextBox.hpp>
 #include <composia/TextLayout.hpp>
 #include <functional>
@@ -90,25 +91,16 @@ private:
     unsigned edges_;
 };
 
-// Static text that sizes itself. UI Automation reads it as Text.
-class Caption final : public composia::Element {
-public:
-    Caption(const Theme&, IDWriteFactory7*, std::wstring text, float size = 14, bool muted = false,
-            DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_NORMAL, std::wstring automationId = {});
-    void set_text(std::wstring);
-    void remeasure() { describe(); } // After the theme's text scale changes.
-    [[nodiscard]] const std::wstring& text() const noexcept { return text_; }
-private:
-    void describe();
-    void paint(composia::ScopedSurfaceDraw&) override;
-    const Theme& theme_;
-    IDWriteFactory7* factory_;
-    std::wstring text_, automationId_;
-    float size_;
-    bool muted_;
-    DWRITE_FONT_WEIGHT weight_;
-    Label label_;
+// A label in the window's colors and text size.
+struct Caption {
+    std::shared_ptr<composia::Text> text;
+    float size;
+    bool muted;
+    void restyle(const Theme&) const;        // Again after the theme changes.
+    void say(std::wstring) const;            // Nothing takes no room.
 };
+[[nodiscard]] Caption make_caption(const Theme&, std::wstring text, float size = 14, bool muted = false,
+    DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_NORMAL, std::wstring automationId = {});
 
 // Gives a canvas child its size and place in DIPs.
 void place(composia::Element&, composia::layout::Rect);

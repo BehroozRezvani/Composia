@@ -210,8 +210,8 @@ void Editor::build() {
             space->set_flex_grow(1);
             statusBar_->add(space);
         }
-        status_[i] = std::make_shared<Caption>(theme_, factory, L"", 12.f, true, DWRITE_FONT_WEIGHT_NORMAL, std::wstring{L"status-"} + ids[i]);
-        statusBar_->add(status_[i]);
+        status_[i] = make_caption(theme_, L"", 12, true, DWRITE_FONT_WEIGHT_NORMAL, std::wstring{L"status-"} + ids[i]);
+        statusBar_->add(status_[i].text);
     }
 
     root_->add(titleBar_);
@@ -283,7 +283,7 @@ void Editor::apply_settings() {
     if (active_) { present(); }
     find_->restyle();
     goTo_->restyle();
-    for (const auto& field : status_) { field->remeasure(); }
+    for (const auto& field : status_) { field.restyle(theme_); }
     for (const auto& head : heads_) {
         head->set_preferred_size({text_width(application().graphics().text_factory().get(), head->name(), 14 * theme_.scale) + 22, 30});
     }
@@ -990,13 +990,13 @@ void Editor::refresh() {
     const auto at = position();
     const auto selection = document().selection();
     const auto length = length_of(document());
-    status_[caret]->set_text(std::format(L"Ln {}, Col {}", grouped(static_cast<std::size_t>(at.line)), grouped(static_cast<std::size_t>(at.column))));
+    status_[caret].say(std::format(L"Ln {}, Col {}", grouped(static_cast<std::size_t>(at.line)), grouped(static_cast<std::size_t>(at.column))));
     const auto total = grouped(length) + (length == 1 ? L" character" : L" characters");
-    status_[characters]->set_text(selection.end > selection.start ? grouped(static_cast<std::size_t>(selection.end - selection.start)) + L" of " + total : total);
-    status_[kind]->set_text(is_markdown(active_->path.native()) || active_->formatted ? L"Markdown" : L"Plain text");
-    status_[zoomLevel]->set_text(std::format(L"{}%", zoom_));
-    status_[ending]->set_text(std::wstring{label(active_->ending)});
-    status_[encoding]->set_text(std::wstring{label(active_->encoding)});
+    status_[characters].say(selection.end > selection.start ? grouped(static_cast<std::size_t>(selection.end - selection.start)) + L" of " + total : total);
+    status_[kind].say(is_markdown(active_->path.native()) || active_->formatted ? L"Markdown" : L"Plain text");
+    status_[zoomLevel].say(std::format(L"{}%", zoom_));
+    status_[ending].say(std::wstring{label(active_->ending)});
+    status_[encoding].say(std::wstring{label(active_->encoding)});
 }
 
 void Editor::update_title() {

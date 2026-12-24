@@ -169,28 +169,25 @@ void Panel::paint(ScopedSurfaceDraw& draw) {
     if (edges_ & bottom) { dc->FillRectangle({0, b.height - 1, b.width, b.height}, draw.solid_brush(theme_.line)); }
 }
 
-Caption::Caption(const Theme& theme, IDWriteFactory7* factory, std::wstring text, float size, bool muted,
-                 DWRITE_FONT_WEIGHT weight, std::wstring automationId)
-    : theme_(theme), factory_(factory), text_(std::move(text)), automationId_(std::move(automationId)), size_(size),
-      muted_(muted), weight_(weight) { describe(); }
-
-void Caption::set_text(std::wstring text) {
-    if (text == text_) { return; }
-    text_ = std::move(text);
-    describe();
-    invalidate();
+Caption make_caption(const Theme& theme, std::wstring text, float size, bool muted, DWRITE_FONT_WEIGHT weight, std::wstring automationId) {
+    Caption caption{std::make_shared<composia::Text>(text, composia::Text::Style{.weight = weight, .vertical = DWRITE_PARAGRAPH_ALIGNMENT_CENTER}), size, muted};
+    caption.text->set_accessibility({.name = text, .automationId = std::move(automationId), .controlType = UIA_TextControlTypeId});
+    caption.text->set_collapsed(text.empty());
+    caption.restyle(theme);
+    return caption;
 }
 
-void Caption::describe() {
-    const float size = size_ * theme_.scale;
-    set_preferred_size({text_width(factory_, text_, size, weight_) + (text_.empty() ? 0 : 1), std::ceil(size * 1.6f)});
-    if (text_.empty()) { clear_accessibility(); }
-    else { set_accessibility({.name = text_, .automationId = automationId_, .controlType = UIA_TextControlTypeId}); }
+void Caption::restyle(const Theme& theme) const {
+    auto style = text->style();
+    style.fontSize = size * theme.scale;
+    style.foreground = muted ? theme.muted : theme.tokens.foreground;
+    text->set_preferred_size({0, std::ceil(style.fontSize * 1.6f)});
+    text->set_style(std::move(style));
 }
 
-void Caption::paint(ScopedSurfaceDraw& draw) {
-    label_.draw(draw, text_, {0, 0, bounds().width, bounds().height}, muted_ ? theme_.muted : theme_.tokens.foreground,
-        {.size = size_ * theme_.scale, .weight = weight_});
+void Caption::say(std::wstring words) const {
+    text->set_collapsed(words.empty());
+    text->set_text(std::move(words));
 }
 
 void place(Element& element, layout::Rect r) {

@@ -251,7 +251,7 @@ int tabs(const testing::Options& options) {
         // Files.
         workspace.open(window, first);
         require(window.pages().size() == 1 && window.document().text() == L"Café 東京\rSecond line\r", "A file did not take the empty tab");
-        require(window.status(4).text() == L"Unix (LF)" && window.status(5).text() == L"UTF-8 with BOM", "The status bar missed the file's format");
+        require(window.status(4) == L"Unix (LF)" && window.status(5) == L"UTF-8 with BOM", "The status bar missed the file's format");
         workspace.open(window, second);
         workspace.open(window, first);
         require(window.pages().size() == 2 && window.page().path == first, "Opening an open file did not show its tab");
@@ -478,11 +478,11 @@ int search(const testing::Options& options) {
         require(!window.go_to_bar() && window.position().line == 2 && field.focused(), "Go to did not move the caret");
         field.select(401, 404);
         settle(app);
-        require(window.status(0).text() == L"Ln 2, Col 4" && window.status(1).text() == L"3 of 413 characters", "The status bar miscounted a selection");
+        require(window.status(0) == L"Ln 2, Col 4" && window.status(1) == L"3 of 413 characters", "The status bar miscounted a selection");
 
         // Zoom and wrap keep the document in place.
         window.set_zoom(5000);
-        require(window.zoom() == 500 && window.status(3).text() == L"500%", "Zoom passed its limit");
+        require(window.zoom() == 500 && window.status(3) == L"500%", "Zoom passed its limit");
         window.set_zoom(1);
         require(window.zoom() == 10, "Zoom fell below its limit");
         press(app, hwnd, '0', control);
@@ -935,7 +935,7 @@ int markdown(const testing::Options& options) {
         settle(app);
         window.run(Command::formattedView);
         settle(app);
-        require(window.formatted_view() && window.formatted_view()->blocks() == 4 && !field.enabled() && window.status(2).text() == L"Markdown",
+        require(window.formatted_view() && window.formatted_view()->blocks() == 4 && !field.enabled() && window.status(2) == L"Markdown",
             "The formatted view did not show the document");
         window.invalidate();
         UpdateWindow(hwnd);

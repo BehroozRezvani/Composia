@@ -103,7 +103,7 @@ SettingsPage::SettingsPage(const Theme& theme, IDWriteFactory7* factory, Setting
     back->set_renderer(button_renderer(&theme_, {.icon = glyph::back, .size = 14}));
     back->set_tooltip(L"Back to the document (Esc)");
     header->add(back);
-    header->add(captions_.emplace_back(std::make_shared<Caption>(theme_, factory_, L"Settings", 20.f, false, DWRITE_FONT_WEIGHT_SEMI_BOLD)));
+    header->add(caption(L"Settings", 20, false, DWRITE_FONT_WEIGHT_SEMI_BOLD));
     add(header);
 
     auto content = std::make_shared<Element>(ElementLayout{.kind = Kind::stack, .gap = 6, .padding = {20, 4, 28, 24}});
@@ -161,12 +161,16 @@ void SettingsPage::commit(const std::function<void()>& change) {
     actions_.changed();
 }
 
-std::shared_ptr<Caption> SettingsPage::heading(std::wstring text) {
-    auto caption = std::make_shared<Caption>(theme_, factory_, std::move(text), 14.f, false, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    auto a = *caption->accessibility();
+std::shared_ptr<composia::Text> SettingsPage::caption(std::wstring text, float size, bool muted, DWRITE_FONT_WEIGHT weight) {
+    return captions_.emplace_back(make_caption(theme_, std::move(text), size, muted, weight)).text;
+}
+
+std::shared_ptr<Element> SettingsPage::heading(std::wstring text) {
+    auto result = caption(std::move(text), 14, false, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    auto a = *result->accessibility();
     a.controlType = UIA_HeaderControlTypeId;
-    caption->set_accessibility(std::move(a));
-    return captions_.emplace_back(std::move(caption));
+    result->set_accessibility(std::move(a));
+    return result;
 }
 
 std::shared_ptr<Element> SettingsPage::card(std::wstring title, std::wstring detail, std::shared_ptr<Element> control) {
@@ -174,8 +178,8 @@ std::shared_ptr<Element> SettingsPage::card(std::wstring title, std::wstring det
         .padding = {16, 12, 16, 12}, .crossAlign = layout::Align::center}, Panel::card);
     auto words = std::make_shared<Element>(ElementLayout{.kind = Kind::stack, .gap = 1});
     words->set_flex_grow(1);
-    words->add(captions_.emplace_back(std::make_shared<Caption>(theme_, factory_, std::move(title))));
-    if (!detail.empty()) { words->add(captions_.emplace_back(std::make_shared<Caption>(theme_, factory_, std::move(detail), 12.f, true))); }
+    words->add(caption(std::move(title)));
+    if (!detail.empty()) { words->add(caption(std::move(detail), 12, true)); }
     panel->add(words);
     panel->add(std::move(control));
     return panel;
@@ -261,7 +265,7 @@ void SettingsPage::refresh() {
         box->set_preferred_size({230, 32});
         if (!box->focused() && box->text() != settings_.page.*member) { box->set_text(settings_.page.*member); }
     }
-    for (const auto& caption : captions_) { caption->remeasure(); }
+    for (const auto& text : captions_) { text.restyle(theme_); }
     sample_->refresh();
 }
 

@@ -35,8 +35,8 @@ public:
     [[nodiscard]] composia::TextBox& replacement() noexcept { return *replacement_; }
     [[nodiscard]] bool replacing() const noexcept { return replacing_; }
     void set_replacing(bool);
-    void set_message(std::wstring text) { message_->set_text(std::move(text)); }
-    [[nodiscard]] const std::wstring& message() const noexcept { return message_->text(); }
+    void set_message(std::wstring text) { message_.say(std::move(text)); }
+    [[nodiscard]] std::wstring_view message() const noexcept { return message_.text->text(); }
     void restyle();
     [[nodiscard]] float height() const noexcept;
 
@@ -45,7 +45,7 @@ private:
     std::shared_ptr<composia::TextBox> query_, replacement_;
     std::shared_ptr<composia::Element> second_;
     std::shared_ptr<ui::Button> expand_, options_;
-    std::shared_ptr<Caption> message_;
+    Caption message_;
     composia::Connection queryChanged_, replacementChanged_;
     bool replacing_{};
 };
@@ -55,12 +55,12 @@ class GoToBar final : public Panel {
 public:
     GoToBar(const Theme&, IDWriteFactory7*, std::function<void()> go, std::function<void()> close);
     [[nodiscard]] composia::TextBox& line() noexcept { return *line_; }
-    void set_message(std::wstring text) { message_->set_text(std::move(text)); }
-    [[nodiscard]] const std::wstring& message() const noexcept { return message_->text(); }
+    void set_message(std::wstring text) { message_.say(std::move(text)); }
+    [[nodiscard]] std::wstring_view message() const noexcept { return message_.text->text(); }
     void restyle();
 private:
     std::shared_ptr<composia::TextBox> line_;
-    std::shared_ptr<Caption> label_, message_;
+    Caption label_, message_;
     composia::Connection changed_;
 };
 

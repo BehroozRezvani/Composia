@@ -89,7 +89,7 @@ std::size_t replace_matches(TextBox& box, const std::wstring& query, std::wstrin
 FindBar::FindBar(const Theme& theme, IDWriteFactory7* factory, Actions actions)
     : Panel(theme, {.kind = Kind::stack, .gap = gap, .padding = layout::Insets::all(inset)}, card),
       query_(make_field(theme, L"Find", L"Find")), replacement_(make_field(theme, L"Replace with", L"Replace with")),
-      message_(std::make_shared<Caption>(theme, factory, L"", 12.f, true, DWRITE_FONT_WEIGHT_NORMAL, L"find-message")) {
+      message_(make_caption(theme, L"", 12, true, DWRITE_FONT_WEIGHT_NORMAL, L"find-message")) {
     set_accessibility({.name = L"Find and replace", .automationId = L"find-bar", .controlType = UIA_GroupControlTypeId});
     const auto shared = std::make_shared<Actions>(std::move(actions));
     expand_ = tool(theme, L"Show replace", glyph::down, L"Show or hide replace", [this, shared] { shared->expand(!replacing_); }, 10);
@@ -98,7 +98,7 @@ FindBar::FindBar(const Theme& theme, IDWriteFactory7* factory, Actions actions)
     auto first = make_row();
     first->add(expand_);
     first->add(query_);
-    first->add(message_);
+    first->add(message_.text);
     first->add(tool(theme, L"Find next", glyph::down, L"Find next (F3)", [shared] { shared->find(true); }));
     first->add(tool(theme, L"Find previous", glyph::up, L"Find previous (Shift+F3)", [shared] { shared->find(false); }));
     options_ = tool(theme, L"Find options", glyph::more, L"Match case, whole word and wrap around",
@@ -135,21 +135,20 @@ void FindBar::restyle() {
         style_field(*field, theme_);
         field->set_preferred_size({80, 32});
     }
-    message_->remeasure();
+    message_.restyle(theme_);
 }
 
 GoToBar::GoToBar(const Theme& theme, IDWriteFactory7* factory, std::function<void()> go, std::function<void()> close)
     : Panel(theme, {.kind = Kind::flex, .axis = layout::Axis::horizontal, .gap = 8, .padding = {12, 8, 8, 8}, .crossAlign = layout::Align::center}, card),
       line_(make_field(theme, L"Line number", L"Line number")),
-      label_(std::make_shared<Caption>(theme, factory, L"Go to line")),
-      message_(std::make_shared<Caption>(theme, factory, L"", 12.f, true, DWRITE_FONT_WEIGHT_NORMAL, L"go-to-message")) {
+      label_(make_caption(theme, L"Go to line")), message_(make_caption(theme, L"", 12, true, DWRITE_FONT_WEIGHT_NORMAL, L"go-to-message")) {
     set_accessibility({.name = L"Go to line", .automationId = L"go-to-bar", .controlType = UIA_GroupControlTypeId});
     line_->set_flex_grow(1);
     line_->set_preferred_size({80, 32});
     line_->send(EM_SETLIMITTEXT, 9);
-    add(label_);
+    add(label_.text);
     add(line_);
-    add(message_);
+    add(message_.text);
     add(text_button(theme, factory, L"Go to", std::move(go)));
     add(tool(theme, L"Close go to line", glyph::close, L"Close (Esc)", std::move(close), 10));
     changed_ = line_->on_text_changed([this] { set_message({}); });
@@ -158,8 +157,8 @@ GoToBar::GoToBar(const Theme& theme, IDWriteFactory7* factory, std::function<voi
 void GoToBar::restyle() {
     style_field(*line_, theme_);
     line_->set_preferred_size({80, 32});
-    label_->remeasure();
-    message_->remeasure();
+    label_.restyle(theme_);
+    message_.restyle(theme_);
 }
 
 Scrollbar::Range Scrollbar::range() const {
