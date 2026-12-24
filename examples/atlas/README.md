@@ -44,8 +44,8 @@ By default, Atlas requests tiles for the visible area from the
 OSM Foundation's [standard tile service](https://operations.osmfoundation.org/policies/tiles/).
 The service receives your IP address and which tiles you view. Windows
 manages the HTTP cache. Searches as you type and distance calculations
-run locally. The button at the lower left switches to the **Simple** embedded map,
-which asks nothing of any server, and back to **Streets**.
+run locally. The button at the lower left switches to the **Simple**
+embedded map, which asks nothing of any server, and back to **Streets**.
 
 The map uses Web Mercator to about 85° north and south. A `VirtualSurface`
 retains the viewport and a margin drawn locally. Natural Earth fills in while
@@ -53,8 +53,9 @@ street tiles load or when they are unavailable. Atlas supports tile zoom
 levels 0 through 19, and stops only at whole levels, where the names on the
 tiles are as sharp as they were drawn. Composition limits a surface to 2^24
 pixels, so from level 13 the surface is a window that moves over the world.
-Two workers fetch and decode PNGs off the UI thread.
-Dragging a stop repaints only the tiles that it and its two lines cross.
+Two workers fetch and decode PNGs off the UI thread. The last 128 tiles that
+left the view stay decoded, and an enlarged piece of one stands in until a
+closer tile arrives. Dragging a stop repaints only the tiles that it and its two lines cross.
 
 To change providers, set `COMPOSIA_ATLAS_TILE_URL` to an HTTPS template
 with `{z}`, `{x}` and `{y}` for 256 × 256 PNG tiles. For a local server,

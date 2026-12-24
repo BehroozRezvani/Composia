@@ -120,6 +120,26 @@ int tiles(const testing::Options& options) {
         map.zoom(-3);
         require(std::abs(map.view.level() - std::round(map.view.level())) < 1e-6, "The map stopped between two levels");
     }
+    // Going back to a view asks the server for nothing, and the tiles kept for that are bounded.
+    map.source.reset();
+    gate->calls = 0;
+    map.source = std::make_unique<atlas::Tiles>(window.hwnd(), [gate](atlas::Tile) { ++gate->calls; return blue(); });
+    const auto load = [&](int row) {
+        std::vector<atlas::Tile> view;
+        for (int x = 0; x < 50; ++x) { view.push_back({10, x, row}); }
+        map.source->request(view);
+        const auto due = GetTickCount64() + 10000;
+        while (!std::ranges::all_of(view, [&](atlas::Tile key) { return map.source->pixels(key) != nullptr; })) {
+            require(GetTickCount64() < due, "Tiles never loaded");
+            Sleep(1);
+        }
+    };
+    for (const int row : {0, 1, 0}) { load(row); }
+    require(gate->calls == 100, "Going back loaded the same tiles again");
+    for (const int row : {2, 3, 4}) { load(row); }
+    const auto held = [&](int row) { int n{}; for (int x = 0; x < 50; ++x) { n += map.source->pixels({10, x, row}) != nullptr; } return n; };
+    require(held(4) == 50 && held(3) == 50 && held(2) == 50 && held(0) == 28 && held(1) == 0, "The tiles kept out of view are not the last ones, or not bounded");
+
     // Close with both workers blocked. The third request must never start.
     map.source.reset();
     gate->calls = 0;

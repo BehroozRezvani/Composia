@@ -407,15 +407,37 @@ void Map::tile(ScopedSurfaceDraw& draw, const RECT& tile) {
     const auto near_tile = [&](Point p) { return Point{p.x * mapWidth / 360 - 256. * key.x, p.y * mapWidth / 360 - 256. * key.y}; };
     const auto dot = [](Point p) { return D2D1_POINT_2F{static_cast<float>(p.x), static_cast<float>(p.y)}; };
     const auto pixel = [&](Point p) { return dot(near_tile(p)); };
-    const auto data = source && streets ? source->pixels(key) : nullptr;
+    const auto image = [&](Tile wanted) { return source && streets ? source->pixels(wanted) : nullptr; };
+    // Until a tile arrives, the piece of a coarser one stands in for it, or the four closer ones.
+    struct Part { std::shared_ptr<const Tiles::Bytes> image; D2D1_RECT_F to, from; };
+    std::vector<Part> parts;
+    constexpr D2D1_RECT_F full{0, 0, w, h};
+    if (auto own = image(key)) { parts.push_back({std::move(own), full, full}); }
+    for (int up = 1; parts.empty() && up <= std::min(key.z, 6); ++up) {
+        auto coarse = image({key.z - up, key.x >> up, key.y >> up});
+        if (!coarse) { continue; }
+        const float size = w / static_cast<float>(1 << up);
+        const float x = size * static_cast<float>(key.x & ((1 << up) - 1)), y = size * static_cast<float>(key.y & ((1 << up) - 1));
+        parts.push_back({std::move(coarse), full, {x, y, x + size, y + size}});
+    }
+    if (parts.empty() && key.z < View::deepest) {
+        for (int i = 0; i < 4; ++i) {
+            const float x = static_cast<float>(i % 2) * w / 2, y = static_cast<float>(i / 2) * h / 2;
+            if (auto closer = image({key.z + 1, 2 * key.x + i % 2, 2 * key.y + i / 2})) { parts.push_back({std::move(closer), {x, y, x + w / 2, y + h / 2}, full}); }
+        }
+        if (parts.size() < 4) { parts.clear(); }
+    }
+    const bool data = !parts.empty();
     // The street map is light in either theme.
     const auto accent = look.highContrast ? c.hotlight : look.dark && !data ? 0xFFAD80u : 0xCA432Bu;
     if (data) {
-        wil::com_ptr<ID2D1Bitmap1> bitmap;
         const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-        THROW_IF_FAILED(dc->CreateBitmap({256, 256}, data->data(), 1024, &props, bitmap.put()));
-        dc->DrawBitmap(bitmap.get(), {0, 0, w, h});
+        for (const auto& [picture, to, from] : parts) {
+            wil::com_ptr<ID2D1Bitmap1> bitmap;
+            THROW_IF_FAILED(dc->CreateBitmap({256, 256}, picture->data(), 1024, &props, bitmap.put()));
+            dc->DrawBitmap(bitmap.get(), to, 1, D2D1_INTERPOLATION_MODE_LINEAR, from);
+        }
     } else if (level_ <= 14) {
         world.draw(*dc.get(), {-256.f * static_cast<float>(key.x), -256.f * static_cast<float>(key.y)}, static_cast<float>(mapWidth / 360),
                    {w, h}, draw.solid_brush(land), draw.solid_brush(water), draw.solid_brush(border));

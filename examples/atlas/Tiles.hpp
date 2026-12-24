@@ -13,11 +13,14 @@ struct Tile {
     auto operator<=>(const Tile&) const = default;
 };
 
-// Only the current viewport is queued. Workers post ready to the owner after
+// Only the current viewport is queued. The last tiles that left it stay decoded, so the map can
+// go back at once and show an enlarged piece of one until a closer tile arrives.
+// Workers post ready to the owner after
 // publishing pixels, never calling into the window or its graphics device.
 class Tiles {
 public:
     static constexpr UINT ready = WM_APP + 42;
+    static constexpr std::size_t kept = 128;    // Tiles out of view, a quarter of a megabyte each.
     using Bytes = std::vector<unsigned char>;
     using Source = std::function<Bytes(Tile)>;  // 256 x 256 PNG, called on up to two workers.
     explicit Tiles(HWND owner, Source source = {});

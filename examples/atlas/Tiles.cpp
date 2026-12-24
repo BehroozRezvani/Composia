@@ -4,6 +4,7 @@
 #include <wil/com.h>
 #include <array>
 #include <condition_variable>
+#include <functional>
 #include <thread>
 #include <algorithm>
 #include <chrono>
@@ -105,6 +106,7 @@ struct Tiles::State {
     struct Entry {
         Image image;
         bool visible{}, loading{}, tried{};
+        std::uint64_t seen{};   // The last request that wanted it.
     };
     HWND owner{};
     Source source;
@@ -114,6 +116,7 @@ struct Tiles::State {
     std::condition_variable work;
     std::array<std::jthread, 2> workers;
     Clock::time_point retry{};
+    std::uint64_t requests{};
 
     void load(std::stop_token stop) {
         if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) { return; }
@@ -193,9 +196,17 @@ std::vector<Tile> Tiles::request(std::vector<Tile> visible) {
         auto& entry = s.entries[key];
         if (!entry.visible && !entry.tried && s.retry == Clock::time_point{}) { s.pending.push_back(key); }
         entry.visible = true;
+        entry.seen = s.requests;
     }
-    // Never erase a worker's entry while it is outside the lock.
-    std::erase_if(s.entries, [](const auto& pair) { return !pair.second.visible && !pair.second.loading; });
+    ++s.requests;
+    // Never erase a worker's entry while it is outside the lock. Of the others, keep the latest pictures.
+    std::erase_if(s.entries, [](const auto& pair) { return !pair.second.visible && !pair.second.loading && !pair.second.image; });
+    std::vector<std::pair<std::uint64_t, Tile>> away;
+    for (const auto& [key, entry] : s.entries) { if (!entry.visible && !entry.loading) { away.emplace_back(entry.seen, key); } }
+    if (away.size() > kept) {
+        std::ranges::nth_element(away, away.begin() + kept, std::greater{});
+        for (auto old = away.begin() + kept; old != away.end(); ++old) { s.entries.erase(old->second); }
+    }
     std::ranges::reverse(s.pending);
     for (std::size_t i = 0; i < std::min(s.workers.size(), s.pending.size()); ++i) {
         if (!s.workers[i].joinable()) { s.workers[i] = std::jthread{[&s](std::stop_token stop) { s.load(stop); }}; }
