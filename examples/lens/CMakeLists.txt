@@ -4,4 +4,7 @@ target_sources(composia-lens PRIVATE
     LensModel.cpp
     LensRenderer.cpp
     LensWindow.cpp
+    Panels.cpp
+    Theme.cpp
+    Viewport.cpp
 )

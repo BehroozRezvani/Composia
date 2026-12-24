@@ -73,10 +73,11 @@ if(COMPOSIA_BUILD_EXAMPLES)
 
         composia_test_target(composia-lens-tests LensTests.cpp Composia::Controls)
         target_sources(composia-lens-tests PRIVATE ../examples/lens/Color.cpp ../examples/lens/LensModel.cpp
-            ../examples/lens/LensRenderer.cpp ../examples/lens/LensWindow.cpp)
+            ../examples/lens/LensRenderer.cpp ../examples/lens/LensWindow.cpp
+            ../examples/lens/Panels.cpp ../examples/lens/Theme.cpp ../examples/lens/Viewport.cpp)
         target_include_directories(composia-lens-tests PRIVATE ../examples/lens)
         target_link_libraries(composia-lens-tests PRIVATE d3d11 d3dcompiler)
-        composia_add_scenarios(composia-lens-tests lens WARP SCENARIOS inspect capture)
+        composia_add_scenarios(composia-lens-tests lens WARP SCENARIOS inspect window capture)
     endif()
 endif()
 

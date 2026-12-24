@@ -3,6 +3,7 @@
 #include <windows.graphics.capture.interop.h>
 #include "LensModel.hpp"
 #include "LensRenderer.hpp"
+#include "Panels.hpp"
 
 #include <d3d11.h>
 #include <array>
@@ -275,6 +276,11 @@ void test_gpu_renderer_and_single_pixel_readback(bool warp) {
     require(splitRight && *splitRight == RgbColor{0, 200, 255, 255}, "Split compare right side (Slot B) mismatch");
 }
 
+void test_contrast_grades() {
+    require(contrast_grade(contrast_ratio({0, 0, 0}, {255, 255, 255})) == L"AAA" && contrast_grade(4.5) == L"AA" && contrast_grade(3.2) == L"AA large" &&
+        contrast_grade(1) == L"fails AA", "A contrast grade is wrong");
+}
+
 // Only capture this test's own source window.
 int capture_window(const composia::testing::Options& options) {
     using namespace composia;
@@ -352,15 +358,42 @@ int capture_window(const composia::testing::Options& options) {
     return 0;
 }
 
+// The window without a source: its commands wait.
+int window(const composia::testing::Options& options) {
+    using namespace composia;
+    testing::reset_keyboard();
+    Application app{options.warp};
+    {
+        LensWindow lens{app};
+        lens.show(SW_SHOWNOACTIVATE);
+        const auto paint = [&] { lens.invalidate(); UpdateWindow(lens.hwnd()); lens.rethrow_callback_error(); app.commit(); };
+        paint();
+        // Nothing is on view, so none of these may start or throw.
+        for (const wchar_t key : std::wstring_view{L"FAVXSCG\x1B"}) { PostMessageW(lens.hwnd(), WM_KEYDOWN, key, 1); }
+        app.post([] { PostQuitMessage(0); });
+        app.run();
+        require(lens.model().mode() == ViewMode::empty && !lens.model().can_compare() && !lens.model().show_grid(), "A command ran without a picture, or the grid did not turn off");
+        app.graphics().recreate();
+        paint();
+        SetWindowPos(lens.hwnd(), nullptr, 0, 0, MulDiv(1300, lens.dpi(), 96), MulDiv(640, lens.dpi(), 96), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        paint();
+        THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(lens.hwnd()));
+        lens.rethrow_callback_error();
+    }
+    app.close();
+    return 0;
+}
+
 int inspect(const composia::testing::Options& options) {
     test_color_conversions();
     test_lens_model_navigation_and_zoom();
     test_lens_model_freeze_compare_and_history();
     test_gpu_renderer_and_single_pixel_readback(options.warp);
+    test_contrast_grades();
     return 0;
 }
 }
 
 int main(int argc, char** argv) {
-    return composia::testing::run(argc, argv, {{"inspect", inspect}, {"capture", capture_window}});
+    return composia::testing::run(argc, argv, {{"inspect", inspect}, {"window", window}, {"capture", capture_window}});
 }

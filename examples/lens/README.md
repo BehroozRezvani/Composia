@@ -1,27 +1,35 @@
 # Composia Lens
 
-Inspect a window or monitor pixel by pixel. From the repository root, run
-`.\out\build\release\examples\lens\composia-lens.exe`. Choose a source with
-Ctrl+O in the Windows capture picker. Lens captures nothing on launch.
+Magnify and pick colors from a window or monitor. From the repository root,
+run `.\out\build\release\examples\lens\composia-lens.exe`. Lens captures nothing until you
+choose.
 
 ![Lens ready to select a capture source](lens.png)
 
-- Drag to pan, click a pixel to inspect it and turn the wheel to zoom.
-  The arrows move one pixel, or ten with Shift. G toggles the grid.
-- Press F to freeze in slot A, then F again to resume. A and B save snapshots.
-  V compares them. Drag the divider or use the bracket keys to move it.
-  X swaps the two slots.
-- C copies HEX, Ctrl+Shift+C copies RGB and Ctrl+Alt+C copies HSL. S saves
-  a swatch. Activate a history row to copy its HEX value. The last 64 colors
-  stay in memory for this session.
+- **Choose** opens the Windows capture picker for one window or monitor (Ctrl+O).
+- Drag to pan, click a pixel to inspect it and turn the wheel to zoom. The arrows move one
+  pixel, or ten with Shift. G toggles the grid.
+- F, or Space on the picture, freezes it in slot A and resumes. A and B store frames. V
+  compares them side by side, with the contrast between the two pixels and its WCAG grade.
+  Drag the divider or use the bracket keys to move it. X swaps the slots.
+- C copies HEX, Ctrl+Shift+C copies RGB and Ctrl+Alt+C copies HSL. S keeps a color. The
+  last 64 stay until Lens closes.
 
-[LensWindow.cpp](LensWindow.cpp) connects `ScreenCapture` to a
-`SwapChainSurface` in a hosted visual. [LensRenderer.cpp](LensRenderer.cpp)
-keeps the frames and both snapshots on the GPU. Its shader magnifies texels
-and draws the grid. Only a single BGRA pixel per sample crosses back to the
-CPU. The values represent the captured RGB channels, without alpha blending.
+## How it is built
 
-A graphics device replacement discards the snapshots and resumes live
-capture if the source is still available. Pass `--warp` to run with software
-rendering. [LensTests.cpp](../../tests/LensTests.cpp) checks color conversion,
-navigation, pixel readback, comparison and capture of the test's own window.
+| Source | What it shows |
+| --- | --- |
+| [LensWindow.cpp](LensWindow.cpp) | `ScreenCapture`, the system picker, device loss and commands |
+| [Viewport.cpp](Viewport.cpp) | A `SwapChainSurface` in a `HostedVisual` |
+| [LensRenderer.cpp](LensRenderer.cpp) | A Direct3D shader that magnifies texels and draws the grid |
+| [Panels.cpp](Panels.cpp) | Renderers for the controls and the list of colors |
+| [LensModel.cpp](LensModel.cpp) | Zoom, slots and history without any graphics |
+
+Frames and both slots stay on the GPU. A capture event wakes the window for each new frame,
+and a still or frozen picture leaves it asleep. Sampling reads back one
+pixel.
+
+The values are the captured RGB channels, without alpha. Replacing the graphics device
+discards the stored frames and resumes live capture if the source is still there. Pass
+`--warp` for software rendering. [LensTests.cpp](../../tests/LensTests.cpp) checks color
+conversion, navigation, pixel readback and a capture of the test's own window.
