@@ -1,7 +1,6 @@
 #include "Document.hpp"
 #include <composia/Native.hpp>
 #include <algorithm>
-#include <cwctype>
 #include <stdexcept>
 
 namespace editor {
@@ -167,29 +166,6 @@ void write_document(const std::filesystem::path& path, const Document& doc) {
     const auto bytes = encode(doc.text, doc.encoding, doc.ending);
     if (bytes.size() > documentLimit) { throw std::runtime_error("The file would exceed 16 MiB, the most the editor can open again."); }
     write_file(path, bytes);
-}
-
-DocumentStats count_stats(std::wstring_view text) noexcept {
-    DocumentStats stats;
-    stats.characters = text.size();
-    bool inWord{};
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        const wchar_t ch = text[i];
-        if (ch == L'\r') {
-            ++stats.lines;
-            inWord = false;
-            if (i + 1 < text.size() && text[i + 1] == L'\n') { ++i; }
-        } else if (ch == L'\n') {
-            ++stats.lines;
-            inWord = false;
-        } else if (std::iswspace(static_cast<std::wint_t>(ch)) != 0) {
-            inWord = false;
-        } else if (!inWord) {
-            ++stats.words;
-            inWord = true;
-        }
-    }
-    return stats;
 }
 
 std::wstring_view label(Encoding encoding) noexcept {

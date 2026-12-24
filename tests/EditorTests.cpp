@@ -1,14 +1,12 @@
 #include "support/TestSupport.hpp"
-#include "../examples/editor/Commands.h"
-#include "../examples/editor/Editor.hpp"
-#include <composia/ElementAccessibility.hpp>
+#include "Editor.hpp"
 #include <fstream>
 #include <string>
 
-using composia::testing::require;
-using composia::testing::throws;
-namespace testing = composia::testing;
+using namespace composia;
 using namespace editor;
+using testing::require;
+using testing::throws;
 
 namespace {
 std::string file_bytes(const std::filesystem::path& path) {
@@ -79,271 +77,404 @@ int documents(const testing::Options&) {
     return 0;
 }
 
-std::filesystem::path unique_temp_file() {
-    GUID id{};
-    THROW_IF_FAILED(CoCreateGuid(&id));
-    wchar_t name[40]{};
-    StringFromGUID2(id, name, 40);
-    return std::filesystem::temp_directory_path() / (std::wstring(name) + L".txt");
-}
+// Dialogs that answer from a script and remember what they were asked.
+struct Script {
+    std::vector<Answer> answers;
+    std::vector<std::wstring> asked, reported;
+    std::vector<SaveChoice> saves;
+    OpenChoice opens;
+    Dialogs dialogs() {
+        return {[this](HWND, const Question& question) {
+                    asked.push_back(question.title);
+                    require(!answers.empty(), "An unexpected question was asked");
+                    const auto answer = answers.front();
+                    answers.erase(answers.begin());
+                    return answer;
+                },
+                [this](HWND, const std::wstring& message) { reported.push_back(message); },
+                [this](HWND, const std::filesystem::path&) { return opens; },
+                [this](HWND, const std::filesystem::path&, std::wstring_view, Encoding) {
+                    require(!saves.empty(), "An unexpected Save as dialog opened");
+                    const auto choice = saves.front();
+                    saves.erase(saves.begin());
+                    return choice;
+                }};
+    }
+};
 
-void pump_messages() {
-    MSG message{};
-    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
-        DispatchMessageW(&message);
+// Runs the message loop until what is queued now, and what that queues, has been handled.
+void settle(Application& app) {
+    for (int i = 0; i < 3; ++i) {
+        require(app.post([] { PostQuitMessage(0); }), "Could not queue a stop");
+        app.run();
     }
 }
 
-// SetMenu and GetMenuItemCount also succeed when a composition-only HWND has
-// nowhere to paint its native menu. Check the actual label pixels in the frame.
-bool menu_labels_visible(HWND hwnd) {
-    RECT frame{};
-    THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(hwnd, &frame));
-    const wil::unique_hdc_window screen{GetDC(nullptr)};
-    const wil::unique_hdc memory{CreateCompatibleDC(screen.get())};
-    const wil::unique_hbitmap bitmap{CreateCompatibleBitmap(screen.get(), frame.right - frame.left, frame.bottom - frame.top)};
-    require(memory && bitmap, "Could not allocate the editor frame capture");
-    const auto selected = wil::SelectObject(memory.get(), bitmap.get());
-    THROW_IF_WIN32_BOOL_FALSE(PrintWindow(hwnd, memory.get(), PW_RENDERFULLCONTENT));
-    HMENU menu = GetMenu(hwnd);
-    const int itemCount = GetMenuItemCount(menu);
-    require(itemCount >= 3, "Expected File, Edit and View menus");
-    for (UINT item = 0; item < static_cast<UINT>(itemCount); ++item) {
-        RECT bounds{};
-        THROW_IF_WIN32_BOOL_FALSE(GetMenuItemRect(hwnd, menu, item, &bounds));
-        OffsetRect(&bounds, -frame.left, -frame.top);
-        InflateRect(&bounds, -2, -2);
-        const auto background = GetPixel(memory.get(), bounds.left, bounds.top);
-        require(background != CLR_INVALID, "Menu item is outside the editor frame");
-        unsigned ink{};
-        for (LONG y = bounds.top; y < bounds.bottom; ++y) {
-            for (LONG x = bounds.left; x < bounds.right; ++x) {
-                const auto pixel = GetPixel(memory.get(), x, y);
-                if (pixel != CLR_INVALID && pixel != background) { ++ink; }
+enum Keys : unsigned { none = 0, control = 1, shift = 2, alt = 4 };
+// Key previews run only for messages that come through Application::run.
+void press(Application& app, HWND window, unsigned key, unsigned modifiers = none) {
+    BYTE keys[256]{};
+    if (modifiers & control) { keys[VK_CONTROL] = keys[VK_LCONTROL] = 0x80; }
+    if (modifiers & shift) { keys[VK_SHIFT] = keys[VK_LSHIFT] = 0x80; }
+    if (modifiers & alt) { keys[VK_MENU] = keys[VK_LMENU] = 0x80; }
+    THROW_IF_WIN32_BOOL_FALSE(SetKeyboardState(keys));
+    PostMessageW(window, modifiers & alt ? WM_SYSKEYDOWN : WM_KEYDOWN, key, 1);
+    settle(app);
+    testing::reset_keyboard();
+}
+void type(Application& app, HWND window, std::wstring_view text) {
+    for (const wchar_t c : text) { PostMessageW(window, WM_CHAR, c, 1); }
+    settle(app);
+}
+
+std::wstring title(HWND window) {
+    wchar_t text[256]{};
+    GetWindowTextW(window, text, 256);
+    return text;
+}
+
+int tabs(const testing::Options& options) {
+    testing::reset_keyboard();
+    Application app{options.warp};
+    {
+        const Folder folder;
+        const auto first = folder.path / L"first.txt", second = folder.path / L"second.txt", third = folder.path / L"third.txt";
+        const std::string original = "\xEF\xBB\xBF" "Caf\xC3\xA9 \xE6\x9D\xB1\xE4\xBA\xAC\nSecond line\n";
+        write_bytes(first, original);
+        write_bytes(second, "Two\r\n");
+        Script script;
+        Workspace workspace{app, script.dialogs()};
+        auto& window = workspace.add_window();
+        window.show(SW_SHOWNOACTIVATE);
+        window.focus_element(window.document());
+        settle(app);
+        const auto hwnd = window.hwnd();
+        require(window.pages().size() == 1 && title(hwnd) == L"Untitled - Composia Editor", "A window did not start with one empty tab");
+
+        // Files.
+        workspace.open(window, first);
+        require(window.pages().size() == 1 && window.document().text() == L"Café 東京\rSecond line\r", "A file did not take the empty tab");
+        require(window.status(4).text() == L"Unix (LF)" && window.status(5).text() == L"UTF-8 with BOM", "The status bar missed the file's format");
+        workspace.open(window, second);
+        workspace.open(window, first);
+        require(window.pages().size() == 2 && window.page().path == first, "Opening an open file did not show its tab");
+        require(workspace.recent().size() == 2 && workspace.recent().front() == second, "The recent files are out of order");
+        require(window.document().focused(), "Switching tabs lost the keyboard");
+
+        // The unsaved mark follows the text, back to the saved state too.
+        type(app, hwnd, L"!");
+        require(window.page().modified() && window.page().tab->modified() && title(hwnd).starts_with(L"*first.txt"), "Typing did not mark the tab");
+        press(app, hwnd, 'Z', control);
+        window.document().undo();
+        settle(app);
+        require(!window.page().modified() && !window.page().tab->modified() && title(hwnd) == L"first.txt - Composia Editor",
+            "Undoing back to the saved text left the tab marked");
+        type(app, hwnd, L"!");
+        press(app, hwnd, 'S', control);
+        require(file_bytes(first) == original.substr(0, 3) + "!" + original.substr(3) && !window.page().modified(),
+            "Saving did not keep the mark, the Unicode text or the line endings");
+
+        // Another program's change is not overwritten without asking.
+        type(app, hwnd, L"?");
+        write_bytes(first, "changed elsewhere");
+        std::filesystem::last_write_time(first, std::filesystem::file_time_type::clock::now() + std::chrono::seconds{5});
+        script.answers = {Answer::cancel};
+        window.run(Command::save);
+        require(script.asked.size() == 1 && file_bytes(first) == "changed elsewhere", "Saving replaced another program's change");
+        script.answers = {Answer::yes};
+        window.run(Command::save);
+        require(file_bytes(first).ends_with("Second line\n"), "Save anyway did not save");
+
+        // Save as, with an encoding that cannot hold the text.
+        script.saves = {{third, Encoding::ansi}};
+        if (GetACP() == 1252) { script.answers = {Answer::yes}; }
+        window.run(Command::saveAs);
+        require(window.page().path == third && title(hwnd).starts_with(L"third.txt"), "Save as did not move to the new file");
+        if (GetACP() == 1252) { require(window.page().encoding == Encoding::utf8 && read_document(third).text == window.document().text(), "Save as lost characters"); }
+
+        // Closing asks, and Cancel keeps everything.
+        script.asked.clear();
+        press(app, hwnd, 'N', control);
+        require(window.pages().size() == 3 && window.document().text().empty(), "Ctrl+N did not add a tab");
+        type(app, hwnd, L"Shopping list");
+        require(window.page().tab->title() == L"Shopping list", "An unsaved tab was not named after its text");
+        script.answers = {Answer::cancel};
+        press(app, hwnd, 'W', control);
+        require(window.pages().size() == 3 && script.asked.size() == 1, "Cancel did not keep the tab");
+        script.answers = {Answer::no};
+        press(app, hwnd, 'W', control);
+        require(window.pages().size() == 2, "Don't save did not close the tab");
+        press(app, hwnd, 'T', control | shift);
+        require(window.pages().size() == 3 && window.document().text() == L"Shopping list" && window.page().modified(),
+            "Reopening a closed tab lost its unsaved text");
+
+        // Keyboard order: third, Shopping list, second.
+        require(window.pages()[0]->path == third && &window.page() == window.pages()[1].get(), "A new tab did not follow the active one");
+        press(app, hwnd, VK_TAB, control);
+        require(&window.page() == window.pages()[2].get(), "Ctrl+Tab did not reach the next tab");
+        press(app, hwnd, VK_TAB, control);
+        require(&window.page() == window.pages()[0].get(), "Ctrl+Tab did not wrap");
+        press(app, hwnd, VK_TAB, control | shift);
+        require(&window.page() == window.pages()[2].get(), "Ctrl+Shift+Tab did not go back");
+        press(app, hwnd, '2', control);
+        require(&window.page() == window.pages()[1].get() && window.document().text() == L"Shopping list", "Ctrl+2 did not show the second tab");
+
+        // Drag the second tab to the front, in the pixels Windows sends.
+        window.elements().update_layout();
+        const auto point = [&](float x, float y) { return MAKELPARAM(std::lround(x * window.scale()), std::lround(y * window.scale())); };
+        const auto centre = [&](std::size_t i) { const auto b = window.pages()[i]->tab->viewport_bounds(); return layout::Point{b.x + b.width / 2, b.y + b.height / 2}; };
+        auto from = centre(1);
+        const auto to = centre(0);
+        SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, point(from.x, from.y));
+        SendMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON, point(from.x - 20, from.y));
+        SendMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON, point(to.x - 10, to.y));
+        SendMessageW(hwnd, WM_LBUTTONUP, 0, point(to.x - 10, to.y));
+        window.rethrow_callback_error();
+        require(window.pages()[0]->tab->title() == L"Shopping list" && window.title_bar().tabs()[0] == window.pages()[0]->tab &&
+            window.pages()[1]->path == third, "Dragging a tab did not reorder the pages with it");
+        // Capture lost in the middle of a drag puts the tab back.
+        from = centre(0);
+        SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, point(from.x, from.y));
+        SendMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON, point(from.x + 600, from.y));
+        SendMessageW(hwnd, WM_CANCELMODE, 0, 0);
+        window.rethrow_callback_error();
+        require(window.title_bar().tabs()[0] == window.pages()[0]->tab && window.pages()[0]->tab->title() == L"Shopping list",
+            "A cancelled drag left the tabs out of order");
+
+        // The free part of the bar belongs to Windows, the tabs and buttons do not.
+        RECT box{};
+        GetWindowRect(hwnd, &box);
+        const auto hit = [&](float x, float y) {
+            POINT at{std::lround(x * window.scale()), std::lround(y * window.scale())};
+            ClientToScreen(hwnd, &at);
+            return SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(at.x, at.y));
+        };
+        const auto width = window.client_bounds().width;
+        require(hit(centre(0).x, 20) == HTCLIENT && hit(width - 160, 20) == HTCAPTION && hit(width - 70, 20) == HTMAXBUTTON &&
+            hit(width / 2, 200) == HTCLIENT, "The title bar gave the wrong parts to Windows");
+
+        // A page takes its undo history to another window and back.
+        auto& moving = window.page();
+        auto& other = workspace.add_window(true);
+        other.adopt(window.take(moving), 0);
+        other.show(SW_SHOWNOACTIVATE);
+        settle(app);
+        require(other.pages().size() == 1 && window.pages().size() == 2 && other.document().text() == L"Shopping list" &&
+            other.document().undo() && other.document().text().empty(), "A tab lost its document or history between windows");
+        other.document().redo();
+        settle(app);
+        window.adopt(other.take(moving), 1);
+        settle(app);
+        require(workspace.windows().size() == 1 && window.pages().size() == 3 && &window.page() == &moving, "Giving up its last tab did not close a window");
+        window.take(moving)->field->mark_saved();
+
+        window.run(Command::closeOthers);
+        require(window.pages().size() == 1, "Close other tabs left some open");
+        script.reported.clear();
+        write_bytes(second, std::string_view{"a\0b", 3});
+        script.opens = {{second}, {}};
+        window.run(Command::open);
+        require(script.reported.size() == 1 && window.pages().size() == 1, "A file that is not text was not refused with a message");
+        window.document().replace_selection(L"unsaved");
+        script.answers = {Answer::cancel};
+        window.run(Command::exit);
+        require(window.hwnd() != nullptr, "Cancel did not stop Exit");
+        script.answers = {Answer::no};
+        window.run(Command::exit);
+        settle(app);
+        require(std::ranges::none_of(workspace.windows(), [](const auto& w) { return w->hwnd() != nullptr; }), "Exit left a window behind");
+    }
+    app.close();
+    return 0;
+}
+
+int search(const testing::Options& options) {
+    testing::reset_keyboard();
+    Application app{options.warp};
+    {
+        Script script;
+        Workspace workspace{app, script.dialogs()};
+        auto& window = workspace.add_window();
+        window.show(SW_SHOWNOACTIVATE);
+        window.focus_element(window.document());
+        auto& field = window.document();
+        const auto hwnd = window.hwnd();
+        const auto at = [&](long start, long end) { return field.selection().start == start && field.selection().end == end; };
+        field.set_text(L"Alpha alpha alphabet Alpha");
+        field.select(6, 11);
+        settle(app);
+        press(app, hwnd, 'F', control);
+        require(window.find_bar() && !window.find_bar()->replacing() && window.find_bar()->query().focused() &&
+            window.find_bar()->query().text() == L"alpha", "Ctrl+F did not open with the selection");
+        press(app, hwnd, VK_RETURN);
+        require(at(12, 17) && window.find_bar()->query().focused(), "Enter did not find the next match or lost the field");
+        press(app, hwnd, VK_F3);
+        require(at(21, 26), "F3 did not find the last match");
+        press(app, hwnd, VK_F3);
+        require(at(0, 5) && window.find_bar()->message() == L"From the top", "The search did not wrap");
+        press(app, hwnd, VK_F3, shift);
+        require(at(21, 26), "Shift+F3 did not wrap back");
+        workspace.settings.find.wrapAround = false;
+        require(!window.find(true) && at(21, 26) && window.find_bar()->message() == L"No results", "The search wrapped with wrap around off");
+        workspace.settings.find = {true, true, true};
+        field.select(0, 0);
+        require(window.find(true) && at(6, 11) && window.find(true) && at(6, 11), "Match case or whole word was ignored");
+
+        press(app, hwnd, 'H', control);
+        require(window.find_bar()->replacing(), "Ctrl+H did not show the replacement");
+        window.find_bar()->replacement().set_text(L"beta");
+        require(window.replace() && field.text() == L"Alpha beta alphabet Alpha", "Replace changed the wrong text");
+        workspace.settings.find = {};
+        window.find_bar()->query().set_text(L"alpha");
+        window.find_bar()->replacement().set_text(L"alphalpha");
+        require(window.replace_all() == 3 && field.text() == L"alphalpha beta alphalphabet alphalpha", "Replace all missed a match or matched its own text");
+        require(field.undo() && field.text() == L"Alpha beta alphabet Alpha", "Replace all took more than one undo");
+        press(app, hwnd, VK_ESCAPE);
+        require(!window.find_bar() && field.focused(), "Escape did not return to the document");
+
+        // A match that would sit under the card scrolls clear of it.
+        std::wstring many;
+        for (int i = 0; i < 200; ++i) { many += L"filler\r"; }
+        field.set_text(many + L"target\r" + many);
+        field.select(0, 0);
+        press(app, hwnd, 'F', control);
+        window.find_bar()->query().set_text(L"target");
+        POINT scrolled{0, 100000};
+        field.send(EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&scrolled));
+        field.select(static_cast<long>(length_of(field)), static_cast<long>(length_of(field)));
+        settle(app);
+        require(window.find(false), "The match was not found");
+        settle(app);
+        POINTL top{};
+        field.send(EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&top), field.selection().start);
+        require(static_cast<float>(top.y) >= window.find_bar()->height() && static_cast<float>(top.y) < field.bounds().height,
+            "The find bar covered the match");
+        press(app, hwnd, VK_ESCAPE);
+
+        // Lines are counted as Notepad does, not as they happen to wrap.
+        const std::wstring longLine(400, L'x');
+        field.set_text(longLine + L"\rSecond\rThird");
+        settle(app);
+        require(field.send(EM_GETLINECOUNT) > 3, "The long line did not wrap in the window");
+        require(window.go_to(3) && window.position().line == 3 && window.position().column == 1, "Go to counted wrapped lines");
+        require(!window.go_to(4) && !window.go_to(0) && window.position().line == 3, "Go to accepted a line that is not there");
+        press(app, hwnd, 'G', control);
+        require(window.go_to_bar() && window.go_to_bar()->line().text() == L"3", "Ctrl+G did not start from the current line");
+        window.go_to_bar()->line().set_text(L"9");
+        press(app, hwnd, VK_RETURN);
+        require(window.go_to_bar() && window.go_to_bar()->message() == L"No such line", "An impossible line closed the bar");
+        window.go_to_bar()->line().set_text(L"2");
+        press(app, hwnd, VK_RETURN);
+        require(!window.go_to_bar() && window.position().line == 2 && field.focused(), "Go to did not move the caret");
+        field.select(401, 404);
+        settle(app);
+        require(window.status(0).text() == L"Ln 2, Col 4" && window.status(1).text() == L"3 of 413 characters", "The status bar miscounted a selection");
+
+        // Zoom and wrap keep the document in place.
+        window.set_zoom(5000);
+        require(window.zoom() == 500 && window.status(3).text() == L"500%", "Zoom passed its limit");
+        window.set_zoom(1);
+        require(window.zoom() == 10, "Zoom fell below its limit");
+        press(app, hwnd, '0', control);
+        require(window.zoom() == 100, "Ctrl+0 did not restore the zoom");
+        window.elements().update_layout();
+        require(field.bounds().height > 200 && field.bounds().width == window.client_bounds().width, "Zooming resized the document area");
+        window.run(Command::wordWrap);
+        settle(app);
+        require(!field.options().wordWrap && field.send(EM_GETLINECOUNT) == 3, "Word wrap did not turn off");
+        window.run(Command::statusBar);
+        settle(app);
+        require(!workspace.settings.statusBar && field.bounds().height > 500, "The document did not take the status bar's space");
+        field.set_text({});
+        press(app, hwnd, VK_F5);
+        require(field.text().size() > 8 && field.text().find(L' ') != field.text().npos, "F5 did not insert the time and date");
+        field.mark_saved();
+        DestroyWindow(hwnd);
+        settle(app);
+    }
+    app.close();
+    return 0;
+}
+
+int menus(const testing::Options& options) {
+    testing::reset_keyboard();
+    Application app{options.warp};
+    {
+        Script script;
+        Workspace workspace{app, script.dialogs()};
+        auto& window = workspace.add_window();
+        window.show(SW_SHOWNOACTIVATE);
+        window.focus_element(window.document());
+        settle(app);
+        const auto hwnd = window.hwnd();
+        const auto popup = [&](std::wstring_view name) { return FindWindowExW(nullptr, nullptr, nullptr, std::wstring{name}.c_str()); };
+        const auto find = [&](const std::vector<MenuEntry>& entries, Command command) -> const MenuEntry& {
+            const auto found = std::ranges::find(entries, static_cast<unsigned>(command), &MenuEntry::id);
+            require(found != entries.end(), "A command is missing from its menu");
+            return *found;
+        };
+        require(!find(window.menu_entries(1), Command::undo).enabled && !find(window.menu_entries(1), Command::cut).enabled &&
+            find(window.menu_entries(0), Command::save).keys == L"Ctrl+S", "The menus do not reflect an empty document");
+        // No two commands of a menu may share an access key.
+        for (std::size_t menu = 0; menu < 3; ++menu) {
+            std::wstring seen;
+            for (const auto& item : window.menu_entries(menu)) {
+                const auto key = access_key(item.label);
+                require(item.label.empty() || (key && seen.find(key) == seen.npos), "Two menu commands share an access key");
+                seen += key;
             }
         }
-        if (ink < 8) { return false; }
+
+        SendMessageW(hwnd, WM_SYSCOMMAND, SC_KEYMENU, L'f');
+        settle(app);
+        require(window.menu().is_open() && popup(L"File"), "Alt+F did not open the File menu");
+        press(app, popup(L"File"), VK_RIGHT);
+        require(window.menu().is_open() && popup(L"Edit"), "Right did not move to the Edit menu");
+        press(app, popup(L"Edit"), VK_RIGHT);
+        const auto view = popup(L"View");
+        require(view != nullptr, "Right did not reach the View menu");
+        press(app, view, VK_RIGHT);
+        require(window.menu().submenu() && popup(L"Zoom"), "Right did not open the Zoom submenu");
+        press(app, popup(L"Zoom"), VK_LEFT);
+        require(!window.menu().submenu() && window.menu().is_open(), "Left did not close only the submenu");
+        press(app, view, VK_RIGHT);
+        press(app, popup(L"Zoom"), VK_RETURN);
+        require(window.zoom() == 110 && !window.menu().is_open(), "Choosing in a submenu did not run the command and close the menus");
+        require(window.document().focused(), "Closing the menu did not return the keyboard to the document");
+
+        SendMessageW(hwnd, WM_SYSCOMMAND, SC_KEYMENU, L'v');
+        settle(app);
+        press(app, popup(L"View"), 'W');
+        require(!workspace.settings.wordWrap, "An access key did not run its command");
+        window.document().replace_selection(L"text");
+        window.document().select(0, -1);
+        settle(app);
+        const auto edit = window.menu_entries(1);
+        require(find(edit, Command::undo).enabled && find(edit, Command::cut).enabled && find(edit, Command::searchWeb).enabled,
+            "The Edit menu missed a selection");
+        SendMessageW(hwnd, WM_SYSCOMMAND, SC_KEYMENU, 0);
+        settle(app);
+        require(!window.document().focused(), "Alt did not reach the menu row");
+        press(app, hwnd, VK_ESCAPE);
+        require(window.document().focused(), "Escape did not leave the menu row");
+        SendMessageW(hwnd, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(hwnd), -1);
+        settle(app);
+        require(window.menu().is_open() && window.menu().entries().size() == 11, "The keyboard did not open the document's menu");
+        window.menu().close();
+        app.graphics().recreate();
+        window.invalidate();
+        UpdateWindow(hwnd);
+        window.rethrow_callback_error();
+        window.document().mark_saved();
+        window.document().set_text({});
+        DestroyWindow(hwnd);
+        settle(app);
     }
-    return true;
-}
-
-void check_first_menu_frame(composia::Application& app, HWND hwnd) {
-    // The non-client frame is composed asynchronously after ShowWindow. Pump
-    // queued paints while waiting, as the standalone editor's message loop does.
-    const auto deadline = GetTickCount64() + 3000;
-    do {
-        pump_messages();
-        app.commit();
-        if (menu_labels_visible(hwnd)) { return; }
-        MsgWaitForMultipleObjectsEx(0, nullptr, 16, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-    } while (GetTickCount64() < deadline);
-    require(false, "The editor menu label did not paint");
-}
-
-void check_document_helpers() {
-    const auto empty = editor::count_stats(L"");
-    require(empty.lines == 1 && empty.words == 0 && empty.characters == 0, "Empty document stats failed");
-
-    const auto multi = editor::count_stats(L"Hello world\r\nSecond\tline\nThird\rFourth");
-    require(multi.lines == 4 && multi.words == 6 && multi.characters == 37, "Multiline stats failed");
-
-    const auto unicode = editor::count_stats(L"Caf\u00E9 \u6771\u4EAC\r  spaced   words  ");
-    require(unicode.lines == 2 && unicode.words == 4, "Unicode word counting failed");
-}
-
-void check_find_and_replace(editor::Editor& window) {
-    auto& field = window.document();
-    field.set_text(L"Alpha alpha alphabet Alpha");
-    field.select(6, 11);
-
-    window.show_find(false);
-    require(window.find_visible() && !window.replace_visible(), "Find bar did not open");
-    require(window.find_input().text() == L"alpha", "Find bar did not prefill from selection");
-    require(window.find_input().focused(), "Find input did not take focus");
-
-    // Case-insensitive forward search and wrap-around.
-    window.set_match_case(false);
-    window.set_whole_word(false);
-    require(window.find_next(true) && field.selection().start == 12 && field.selection().end == 17, "Find next missed substring match");
-    require(window.find_next(true) && field.selection().start == 21 && field.selection().end == 26, "Find next missed final match");
-    require(window.find_next(true) && field.selection().start == 0 && field.selection().end == 5, "Find next failed to wrap to top");
-
-    // Backward search and wrap-around.
-    require(window.find_next(false) && field.selection().start == 21 && field.selection().end == 26, "Find previous failed to wrap to bottom");
-    require(window.find_next(false) && field.selection().start == 12 && field.selection().end == 17, "Find previous missed middle match");
-    require(window.find_next(false) && field.selection().start == 6 && field.selection().end == 11, "Find previous missed lowercase match");
-
-    // Case-sensitive + whole-word search.
-    window.set_match_case(true);
-    window.set_whole_word(true);
-    field.select(0, 0);
-    require(window.find_next(true) && field.selection().start == 6 && field.selection().end == 11, "Case-sensitive whole-word match failed");
-    require(window.find_next(true) && field.selection().start == 6 && field.selection().end == 11, "Whole-word search matched partial word");
-
-    // Replace current match.
-    window.show_find(true);
-    require(window.replace_visible(), "Replace row did not open");
-    window.replace_input().set_text(L"beta");
-    require(window.replace_current(), "Replace current failed");
-    require(field.text() == L"Alpha beta alphabet Alpha", "Replace current produced unexpected text");
-
-    // Replace all + single-step undo.
-    window.set_match_case(false);
-    window.set_whole_word(false);
-    window.find_input().set_text(L"alpha");
-    window.replace_input().set_text(L"omega");
-    require(window.replace_all() == std::size_t{3}, "Replace all count mismatch");
-    require(field.text() == L"omega beta omegabet omega", "Replace all produced unexpected text");
-    require(field.undo() && field.text() == L"Alpha beta alphabet Alpha", "Replace all was not a single undo step");
-
-    // Closing find bar restores focus to document.
-    window.hide_find();
-    require(!window.find_visible() && !window.replace_visible(), "Find bar did not close");
-    require(field.focused(), "Closing find bar did not return focus to document");
-    field.mark_saved();
-}
-
-void check_caret_zoom_and_recent(editor::Editor& window) {
-    auto& field = window.document();
-    field.set_text(L"First line\rSecond line\rThird");
-    window.focus_element(field);
-    field.select(11, 11);
-    SendMessageW(window.hwnd(), WM_KEYDOWN, VK_RIGHT, 1);
-    SendMessageW(window.hwnd(), WM_KEYUP, VK_RIGHT, 0xc0000001);
-    SendMessageW(window.hwnd(), WM_KEYDOWN, VK_RIGHT, 1);
-    SendMessageW(window.hwnd(), WM_KEYUP, VK_RIGHT, 0xc0000001);
-    const auto caret = window.caret_location();
-    require(caret.line == 2 && caret.column == 3 && caret.selected == 0, "Caret line/column did not track arrow navigation");
-
-    field.select(11, 17);
-    SendMessageW(window.hwnd(), WM_KEYUP, VK_SHIFT, 0xc0000001);
-    require(window.caret_location().selected == 6, "Selection length did not update");
-
-    window.refresh_word_count();
-    require(window.word_count() == std::size_t{5} && window.line_count() >= std::size_t{3} &&
-        window.character_count() == field.text().size(),
-        "Document statistics did not match content");
-
-    // Zoom commands and clamping, verifying layout remains intact at extreme zoom.
-    require(window.zoom_percent() == 100, "Initial zoom must be 100%");
-    SendMessageW(window.hwnd(), WM_COMMAND, VIEW_ZOOM_IN, 0);
-    require(window.zoom_percent() == 110 && field.options().fontSize > 16.0f, "Zoom in did not scale font size");
-    SendMessageW(window.hwnd(), WM_COMMAND, VIEW_ZOOM_OUT, 0);
-    require(window.zoom_percent() == 100, "Zoom out did not restore 100%");
-    window.set_zoom(500);
-    require(window.zoom_percent() == 250, "Zoom upper clamp failed");
-    window.elements().update_layout();
-    require(field.bounds().width > 0.0f && field.bounds().height > 100.0f && field.bounds().y > 0.0f,
-        "Document layout collapsed at maximum zoom");
-    window.set_zoom(10);
-    require(window.zoom_percent() == 50, "Zoom lower clamp failed");
-    SendMessageW(window.hwnd(), WM_COMMAND, VIEW_ZOOM_RESET, 0);
-    require(window.zoom_percent() == 100, "Reset zoom failed");
-    field.mark_saved();
-
-    // Recent files MRU ordering, deduplication, menu reopening, and clear.
-    const auto first = unique_temp_file();
-    const auto second = unique_temp_file();
-    const auto cleanup = wil::scope_exit([&] {
-        DeleteFileW(first.c_str());
-        DeleteFileW(second.c_str());
-    });
-    std::ofstream(first, std::ios::binary) << "One";
-    std::ofstream(second, std::ios::binary) << "Two";
-
-    SendMessageW(window.hwnd(), WM_COMMAND, FILE_RECENT_CLEAR, 0);
-    require(window.recent_files().empty(), "Clear recent did not empty list");
-    window.open(first);
-    window.open(second);
-    window.open(first);
-    require(window.recent_files().size() == 2 && window.recent_files()[0] == first.lexically_normal() &&
-        window.recent_files()[1] == second.lexically_normal(), "Recent files MRU deduplication failed");
-
-    SendMessageW(window.hwnd(), WM_COMMAND, FILE_RECENT_FIRST + 1, 0);
-    require(field.text() == L"Two" && window.recent_files()[0] == second.lexically_normal(),
-        "Opening from recent menu did not load or promote file");
-    SendMessageW(window.hwnd(), WM_COMMAND, FILE_RECENT_CLEAR, 0);
-    require(window.recent_files().empty(), "Clear recent failed after opens");
+    app.close();
+    return 0;
 }
 }
 
 int main(int argc, char** argv) {
-    return composia::testing::run(argc, argv, {{"documents", documents}, {"document", [](const auto& options) {
-        composia::testing::reset_keyboard();
-        check_document_helpers();
-
-        const auto path = unique_temp_file();
-        const auto cleanup = wil::scope_exit([&] { DeleteFileW(path.c_str()); });
-        const std::string original = "\xef\xbb\xbf" "Café 東京\nSecond line\n";
-        std::ofstream(path, std::ios::binary) << original;
-        composia::Application app{options.warp};
-        {
-            editor::Editor window{app};
-            window.open(path);
-            window.show(SW_SHOWNOACTIVATE);
-            UpdateWindow(window.hwnd());
-            require(GetMenuItemCount(GetMenu(window.hwnd())) == 3, "File, Edit and View menus must be attached");
-            check_first_menu_frame(app, window.hwnd());
-
-            auto& field = window.document();
-            require(field.text() == L"Café 東京\rSecond line\r", "UTF-8 import or newline handling failed");
-            require(window.word_count() == std::size_t{4}, "Initial word count failed");
-
-            // UI Automation exposure of the retained editor tree.
-            SendMessageW(window.hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
-            require(!!composia::automation_peer(field), "Document editor must expose a UIA peer");
-
-            window.focus_element(field);
-            SendMessageW(window.hwnd(), WM_CHAR, L'!', 1);
-            pump_messages();
-            wchar_t title[128]{};
-            GetWindowTextW(window.hwnd(), title, 128);
-            require(title[0] == L'*', "Typing must mark the document modified");
-
-            SendMessageW(window.hwnd(), WM_COMMAND, FILE_SAVE, 0);
-            std::ifstream saved(path, std::ios::binary);
-            std::string bytes{std::istreambuf_iterator<char>{saved}, {}};
-            require(bytes == original.substr(0, 3) + "!" + original.substr(3), "Save must retain BOM, Unicode and LF");
-            saved.close();
-            GetWindowTextW(window.hwnd(), title, 128);
-            require(title[0] != L'*', "Successful save must clear the modified flag");
-
-            SendMessageW(window.hwnd(), WM_COMMAND, FILE_NEW, 0);
-            require(field.text().empty() && window.character_count() == std::size_t{0} &&
-                window.word_count() == std::size_t{0},
-                "New must clear the document and stats");
-
-            const auto recentBeforeInvalid = window.recent_files().size();
-            {
-                std::ofstream nulFile(path, std::ios::binary);
-                nulFile.write("a\0b", 3);
-            }
-            require(composia::testing::throws<std::runtime_error>([&] { window.open(path); }), "Embedded NUL accepted");
-            require(field.text().empty() && window.recent_files().size() == recentBeforeInvalid,
-                "A failed open changed the document or recent list");
-            std::ofstream(path, std::ios::binary) << "Caf\xe9";
-            window.open(path);
-            require(field.text().starts_with(L"Caf") && field.text().size() == 4, "A file that is not UTF-8 did not open as ANSI");
-
-            check_find_and_replace(window);
-            check_caret_zoom_and_recent(window);
-
-            std::ofstream(path, std::ios::binary) << "Draft";
-            window.open(path);
-            PostMessageW(window.hwnd(), WM_CHAR, L'A', 1);
-            PostMessageW(window.hwnd(), WM_COMMAND, FILE_SAVE, 0);
-            PostQuitMessage(0);
-            require(app.run() == 0 && editor::read_document(path).text == L"ADraft",
-                "A character routed through the application loop did not reach the saved file");
-            field.replace_selection(L" new words");
-            pump_messages();
-            const auto words = window.word_count();
-            THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd()));
-            window.refresh_word_count();
-            require(window.word_count() == words, "A pending word count updated a closed window");
-            window.rethrow_callback_error();
-        }
-        app.close();
-        return 0;
-    }}});
+    return testing::run(argc, argv, {{"documents", documents}, {"tabs", tabs}, {"search", search}, {"menus", menus}});
 }

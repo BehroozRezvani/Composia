@@ -34,13 +34,6 @@ struct Document {
 void write_file(const std::filesystem::path&, std::string_view bytes);
 void write_document(const std::filesystem::path&, const Document&);
 
-struct DocumentStats {
-    std::size_t lines{1};
-    std::size_t words{};
-    std::size_t characters{};
-};
-[[nodiscard]] DocumentStats count_stats(std::wstring_view text) noexcept;
-
 [[nodiscard]] std::wstring_view label(Encoding) noexcept;
 [[nodiscard]] std::wstring_view label(LineEnding) noexcept;
 }

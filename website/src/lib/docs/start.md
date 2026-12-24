@@ -197,8 +197,8 @@ Layout coordinates use DIPs, with 96 DIPs to an inch. Window surfaces use physic
 
 Four native applications show how to combine the public APIs in a working program.
 
-Build the [Release preset](/docs/installation/) with examples enabled. Clock and Editor
-use UI alone. Lens and Atlas also need the optional controls target. Run the commands
+Build the [Release preset](/docs/installation/) with examples enabled. Clock uses
+UI alone. The others also need the optional controls target. Run the commands
 below from the repository root.
 
 ## Composia Clock

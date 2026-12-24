@@ -26,7 +26,7 @@ try {
     foreach ($lib in 'composia', 'composiad', 'composia-controls', 'composia-controlsd') {
         if (!(Test-Path "$sdk/lib/$lib.lib")) { throw "Missing $lib.lib" }
     }
-    Copy-Item "$ReleaseBuild/examples/composia-editor.exe", "$root/LICENSE" $editor
+    Copy-Item "$ReleaseBuild/examples/editor/composia-editor.exe", "$root/LICENSE" $editor
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
     $hashes = foreach ($kind in 'sdk', 'editor') {
         $name = "composia-$version-windows-x64-$kind.zip"

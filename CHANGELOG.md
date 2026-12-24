@@ -175,8 +175,10 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Changed
 
-- The native examples are now Clock, Editor, Lens and Atlas. Clock and Editor use UI
-  alone. Lens and Atlas also use Controls. The first window fits in the README.
+- The native examples are now Clock, Editor, Lens and Atlas. Clock uses UI alone. The
+  others also use Controls. The first window fits in the README.
+- The editor example opens documents in tabs in its own title bar, moves tabs between
+  windows and reads every encoding Notepad does.
 - Atlas shows OpenStreetMap street tiles and includes a Natural Earth map for
   offline use. Search the local index or paste coordinates, measure distances
   and open directions between two stops in a browser.

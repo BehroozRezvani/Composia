@@ -54,7 +54,7 @@ std::filesystem::path path_of(IShellItem& item) {
 
 OpenChoice choose_open(HWND owner, const std::filesystem::path& beside) {
     const auto dialog = wil::CoCreateInstance<IFileOpenDialog>(CLSID_FileOpenDialog);
-    THROW_IF_FAILED(dialog->SetOptions(FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST));
+    THROW_IF_FAILED(dialog->SetOptions(FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT));
     THROW_IF_FAILED(dialog->SetFileTypes(ARRAYSIZE(filters), filters));
     start_in(*dialog, beside);
     add_encodings(*dialog, automatic, true);

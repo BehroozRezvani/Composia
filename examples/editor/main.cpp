@@ -1,5 +1,4 @@
 #include "Editor.hpp"
-#include <composia/Application.hpp>
 #include <shellapi.h>
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show) {
@@ -7,21 +6,22 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show) {
         composia::Application app;
         int code{};
         {
-            editor::Editor window{app};
-            int argc{};
-            wil::unique_hlocal_ptr<wchar_t*> args{CommandLineToArgvW(GetCommandLineW(), &argc)};
-            THROW_LAST_ERROR_IF(!args);
-            if (argc == 2) { window.open(args.get()[1]); }
+            editor::Workspace workspace{app};
+            auto& window = workspace.add_window();
+            int count{};
+            const wil::unique_hlocal_ptr<PWSTR[]> arguments{CommandLineToArgvW(GetCommandLineW(), &count)};
+            THROW_LAST_ERROR_IF(!arguments);
+            for (int i = 1; i < count; ++i) {
+                try { workspace.open(window, arguments.get()[i]); }
+                catch (...) { workspace.dialogs.report(nullptr, editor::error_text()); }
+            }
             window.show(show);
             code = app.run();
         }
         app.close();
         return code;
-    } catch (const std::exception& ex) {
-        MessageBoxA(nullptr, ex.what(), "Composia Editor", MB_OK | MB_ICONERROR);
-        return 1;
-    } catch (const winrt::hresult_error&) {
-        MessageBoxW(nullptr, L"Composia Editor could not continue.", L"Composia Editor", MB_OK | MB_ICONERROR);
+    } catch (...) {
+        MessageBoxW(nullptr, editor::error_text().c_str(), L"Composia Editor", MB_OK | MB_ICONERROR);
         return 1;
     }
 }

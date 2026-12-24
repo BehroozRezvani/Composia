@@ -1,131 +1,123 @@
 #pragma once
 
-#include "Document.hpp"
+#include "Commands.hpp"
+#include "Menu.hpp"
+#include "TitleBar.hpp"
+#include "Workspace.hpp"
 #include <composia/ElementWindow.hpp>
 #include <composia/TextBox.hpp>
-#include <composia/Timer.hpp>
-#include <cstddef>
-#include <filesystem>
-#include <memory>
+#include <array>
 #include <optional>
-#include <string>
-#include <vector>
 
 namespace editor {
-namespace detail {
-struct Palette;
-class ChromePanel;
-class ActionButton;
-class StatusText;
-}
+
+// An open document. The text box keeps its undo history, selection and scroll position while
+// another tab shows, and takes them along to another window.
+struct Page {
+    std::shared_ptr<composia::TextBox> field;
+    std::shared_ptr<Tab> tab;
+    std::filesystem::path path;       // Empty for a document never saved.
+    Encoding encoding{Encoding::utf8};
+    LineEnding ending{LineEnding::crlf};
+    std::filesystem::file_time_type written{};  // When the file last matched the document.
+    std::size_t savedLength{}, savedHash{};      // The text then, to notice an undo back to it.
+    composia::Connection changed, moved;
+
+    [[nodiscard]] bool modified() const;
+    void mark_saved(std::wstring_view text);
+    // The file's name, or the start of the text of a document never saved.
+    [[nodiscard]] std::wstring name() const;
+};
 
 class Editor final : public composia::ElementWindow {
 public:
-    struct CaretLocation {
-        long line{1};
-        long column{1};
-        long selected{};
+    // Counted in paragraphs, as Notepad does, whether or not they wrap.
+    struct Position {
+        long line{1}, column{1};
     };
 
-    explicit Editor(composia::Application&);
+    explicit Editor(Workspace&);
     ~Editor() override;
-    void open(const std::filesystem::path&, std::optional<Encoding> encoding = {});
 
-    [[nodiscard]] composia::TextBox& document() noexcept { return *field_; }
-    [[nodiscard]] composia::TextBox& find_input() noexcept { return *findInput_; }
-    [[nodiscard]] composia::TextBox& replace_input() noexcept { return *replaceInput_; }
-    [[nodiscard]] bool find_visible() const noexcept { return findVisible_; }
-    [[nodiscard]] bool replace_visible() const noexcept { return replaceVisible_; }
-    [[nodiscard]] bool match_case() const noexcept { return matchCase_; }
-    [[nodiscard]] bool whole_word() const noexcept { return wholeWord_; }
-    [[nodiscard]] int zoom_percent() const noexcept { return zoomPercent_; }
-    [[nodiscard]] CaretLocation caret_location() const noexcept { return caret_; }
-    [[nodiscard]] std::size_t line_count() const noexcept { return lineCount_; }
-    [[nodiscard]] std::size_t character_count() const noexcept { return charCount_; }
-    [[nodiscard]] std::optional<std::size_t> word_count() const noexcept { return wordCount_; }
-    [[nodiscard]] const std::vector<std::filesystem::path>& recent_files() const noexcept { return recentFiles_; }
+    [[nodiscard]] std::span<const std::unique_ptr<Page>> pages() const noexcept { return pages_; }
+    [[nodiscard]] Page& page() const noexcept { return *active_; }
+    [[nodiscard]] composia::TextBox& document() const noexcept { return *active_->field; }
+    Page& add_page(Document = {}, std::filesystem::path = {});
+    void activate(Page&);
+    // Moves a page between windows. Taking the last one closes the window.
+    [[nodiscard]] std::unique_ptr<Page> take(Page&);
+    void adopt(std::unique_ptr<Page>, std::size_t index);
 
-    void set_zoom(int percent);
-    void show_find(bool withReplace);
-    void hide_find();
-    void set_match_case(bool enabled);
-    void set_whole_word(bool enabled);
-    bool find_next(bool forward = true);
-    bool replace_current();
+    void load(const std::filesystem::path&, std::optional<Encoding> = {});
+    bool save(Page&, bool choosePath);
+    bool close(Page&);
+    // True once no page has unsaved work the user wants to keep.
+    [[nodiscard]] bool may_close();
+
+    void run(Command);
+    [[nodiscard]] std::vector<MenuEntry> menu_entries(std::size_t menu) const;
+    [[nodiscard]] Menu& menu() noexcept { return menu_; }
+    void open_menu(std::size_t which, bool keyboard);
+
+    void show_find(bool replace);
+    [[nodiscard]] FindBar* find_bar() const noexcept { return find_->parent() ? find_.get() : nullptr; }
+    [[nodiscard]] GoToBar* go_to_bar() const noexcept { return goTo_->parent() ? goTo_.get() : nullptr; }
+    bool find(bool forward);
+    bool replace();
     std::size_t replace_all();
-    void refresh_word_count();
+    bool go_to(long line);
+
+    [[nodiscard]] int zoom() const noexcept { return zoom_; }
+    void set_zoom(int percent);
+    [[nodiscard]] Position position() const;
+    [[nodiscard]] const Caption& status(std::size_t field) const noexcept { return *status_[field]; }
+    [[nodiscard]] TitleBar& title_bar() noexcept { return *titleBar_; }
+    void apply_settings();
 
 private:
-    Editor(composia::Application&, std::shared_ptr<composia::Element> root);
-    void on_appearance_changed() override;
-    void on_resize() override;
-    void on_paint() override;
-    std::optional<LRESULT> on_message(UINT, WPARAM, LPARAM) override;
-    bool on_key_shortcut(const composia::KeyEvent&);
-    bool save(bool choosePath);
-    bool may_discard();
-    void replace(const std::filesystem::path&, Document);
+    class Body;
+    class MenuHead;
+    enum StatusField : std::size_t { caret, characters, kind, zoomLevel, ending, encoding };
+
+    Editor(Workspace&, std::shared_ptr<ui::StyleScope> root);
+    void build();
+    void arrange();
+    void style(Page&);
+    void watch(Page&);
+    void refresh();
     void update_title();
-    void apply_appearance();
-    void update_editor_style();
-    void update_menu_state(HMENU);
-    void record_recent_file(const std::filesystem::path&);
-    void rebuild_recent_menu();
-    void refresh_caret_and_actions();
-    void update_stats_status();
-    void update_meta_status();
-    void set_find_status(std::wstring text);
-    void sync_find_toggles();
-    void run_command(unsigned id);
-    void command(unsigned id);
-    [[nodiscard]] composia::TextBox& active_text_box() noexcept;
+    void hide_bars();
+    void close_others(Page& keep, bool onlyRight);
+    void reopen();
+    void insert_time();
+    void search_web();
+    void select_menu_head(std::size_t);
+    void context_menu(const composia::ContextMenuEvent&);
+    [[nodiscard]] composia::TextBox& focused_field() const noexcept;
+    [[nodiscard]] MenuEntry entry(Command, bool enabled = true, std::optional<bool> checked = {}) const;
+    void guard(const std::function<void()>&);
+    bool on_shortcut(const composia::KeyEvent&);
+    void on_resize() override;
+    void on_appearance_changed() override;
+    std::optional<LRESULT> on_message(UINT, WPARAM, LPARAM) override;
 
-    std::shared_ptr<detail::Palette> palette_;
-    std::shared_ptr<composia::Element> root_;
-    std::shared_ptr<detail::ChromePanel> toolbar_;
-    std::shared_ptr<detail::ChromePanel> findBar_;
-    std::shared_ptr<composia::Element> findRow_;
-    std::shared_ptr<composia::Element> replaceRow_;
-    std::shared_ptr<detail::ChromePanel> statusBar_;
-    std::shared_ptr<composia::TextBox> field_;
-    std::shared_ptr<composia::TextBox> findInput_;
-    std::shared_ptr<composia::TextBox> replaceInput_;
-    std::shared_ptr<detail::ActionButton> undoButton_;
-    std::shared_ptr<detail::ActionButton> redoButton_;
-    std::shared_ptr<detail::ActionButton> findButton_;
-    std::shared_ptr<detail::ActionButton> replaceButton_;
-    std::shared_ptr<detail::ActionButton> zoomOutButton_;
-    std::shared_ptr<detail::ActionButton> zoomResetButton_;
-    std::shared_ptr<detail::ActionButton> zoomInButton_;
-    std::shared_ptr<detail::ActionButton> matchCaseButton_;
-    std::shared_ptr<detail::ActionButton> wholeWordButton_;
-    std::shared_ptr<detail::StatusText> findStatus_;
-    std::shared_ptr<detail::StatusText> caretLabel_;
-    std::shared_ptr<detail::StatusText> statsLabel_;
-    std::shared_ptr<detail::StatusText> metaLabel_;
-
-    HMENU recentMenu_{};
-    std::filesystem::path path_;
-    std::vector<std::filesystem::path> recentFiles_;
-    Encoding encoding_{Encoding::utf8};
-    LineEnding ending_{LineEnding::crlf};
-    bool dirty_{};
-    bool arranged_{};
-    bool findVisible_{};
-    bool replaceVisible_{};
-    bool matchCase_{};
-    bool wholeWord_{};
-    int zoomPercent_{100};
-    CaretLocation caret_{};
-    std::size_t lineCount_{1};
-    std::size_t charCount_{};
-    std::optional<std::size_t> wordCount_{0};
-
-    composia::Timer statsTimer_;
-    composia::Connection change_;
-    composia::Connection findChange_;
-    composia::Connection replaceChange_;
-    composia::Connection keyPreview_;
-    composia::Connection destroy_;
+    Workspace& workspace_;
+    Theme theme_;
+    std::shared_ptr<ui::StyleScope> root_;
+    std::shared_ptr<TitleBar> titleBar_;
+    std::shared_ptr<Panel> menuRow_, statusBar_;
+    std::array<std::shared_ptr<MenuHead>, 3> heads_;
+    std::shared_ptr<Body> body_;
+    std::shared_ptr<Scrollbar> vertical_, horizontal_;
+    std::shared_ptr<FindBar> find_;
+    std::shared_ptr<GoToBar> goTo_;
+    std::array<std::shared_ptr<Caption>, 6> status_;
+    Menu menu_{theme_};               // Below the menu row, and at the pointer.
+    std::optional<std::size_t> openMenu_;
+    std::vector<std::unique_ptr<Page>> pages_;
+    Page* active_{};
+    int zoom_{100};
+    bool closing_{};
+    composia::Connection keys_, destroyed_;
 };
 }

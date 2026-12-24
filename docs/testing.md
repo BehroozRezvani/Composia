@@ -73,7 +73,7 @@ To debug a single scenario, run its executable directly, for example
 | Editing and accessibility | `text-box-*` covers editing, IME, clipboard and text ranges. `element-accessibility-*` and `controls-selection-providers` inspect the UI Automation tree. |
 | Controls and large lists | `controls-*` covers selection, tree positions, variable heights, popup interaction and bounded realization across a million rows. |
 | Graphics | `application-*`, `virtual-*`, `foundation-swapchain*`, `texture-surface` and `capture-*` cover recovery, tile reuse, presentation and capture. |
-| Examples | `clock-timing`, `editor-document`, `lens-*` and `atlas-*` exercise the applications. Atlas uses in-memory test tiles. |
+| Examples | `clock-timing`, `editor-*`, `lens-*` and `atlas-*` exercise the applications. Atlas uses in-memory test tiles. |
 
 See [test registration](../tests/CMakeLists.txt) for build conditions, labels and
 timeouts. Each public header is included twice in an otherwise empty source file

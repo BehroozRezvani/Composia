@@ -1,23 +1,40 @@
 # Composia Editor
 
-Open a text file or start a new one. From the repository root, run
-`.\out\build\release\examples\composia-editor.exe`. Pass a file path on the
-command line to open it directly.
+A text editor with the tabs, menus and shortcuts of Windows 11's Notepad. From the
+repository root, run `.\out\build\release\examples\editor\composia-editor.exe`. Pass
+file paths on the command line, or drop files on the window, to open them in tabs.
 
 ![Composia Editor with a document open](editor.png)
 
-Use the native File menu to open, save or revisit files from this session.
-Ctrl+F opens Find and Ctrl+H adds the replacement field. F3 and Shift+F3
-wrap at the end and start of the document. Esc returns to the text. Replace
-All is one undoable edit. Ctrl+wheel zooms the text and Ctrl+0 resets it.
+- Ctrl+N adds a tab and Ctrl+Shift+N a window. Drag a tab along the strip to reorder it,
+  out of the window to give it one of its own, or onto another window's strip to move it
+  there. The document keeps its undo history. Ctrl+Tab and Ctrl+1 to Ctrl+9 switch tabs,
+  a middle click or Ctrl+W closes one and Ctrl+Shift+T brings it back.
+- A dot marks unsaved changes until you save or undo them all. Closing asks first, and
+  saving asks before it replaces a file that another program changed.
+- Ctrl+F searches and Ctrl+H replaces, with match case, whole word and wrap around.
+  Replace all is one undo step. Ctrl+G goes to a line, counted by paragraph as Notepad
+  does. F5 inserts the time and date. Ctrl+E searches the web for the selection.
+- The View menu zooms from 10% to 500% and turns word wrap and the status bar on or off.
+  Ctrl with the wheel zooms too.
+- Alt opens the menus from the keyboard. Light, dark and contrast themes follow Windows.
 
-[Editor.cpp](Editor.cpp) uses `Composia::UI` and a retained `TextBox` for the
-document. It sends searches to Rich Edit. The status bar counts words after
-typing pauses and omits that count above 262,144 UTF-16 code units.
+## How it is built
 
-[Document.cpp](Document.cpp) handles files up to 16 MiB in UTF-8, UTF-16 and the
-system's ANSI code page. It detects the encoding, keeps it with the byte order
-mark, and normalizes mixed line endings to the first convention found. Open and
-Save As offer a choice of encoding. Saving to ANSI asks first if it would lose
-characters. Files with embedded NULs are refused. New files use UTF-8 and CRLF.
-Saving flushes a temporary file in the same directory before replacing the original.
+The window draws its own title bar over Mica and hands the empty part of it back to
+Windows, which keeps moving, snapping and maximizing the window. The text is one
+retained `TextBox` for each tab. Only the active one is in the element tree.
+
+| Source | What it shows |
+| --- | --- |
+| [Editor.cpp](Editor.cpp) | The window: layout, commands and status |
+| [TitleBar.cpp](TitleBar.cpp) | Tabs that reorder by dragging, and caption buttons with Snap Layouts |
+| [Menu.cpp](Menu.cpp) | Submenus from `PopupWindow` and a `List` with menu roles |
+| [Find.cpp](Find.cpp) | Rich Edit's search, and scrollbars drawn from its ranges |
+| [Workspace.cpp](Workspace.cpp) | Several windows, moving tabs between them and closing them safely |
+| [Document.cpp](Document.cpp) | Encodings, line endings and replacing a file in one step |
+
+Files can be up to 16 MiB in UTF-8, UTF-16 or the system's ANSI code page. The editor
+detects the encoding and keeps it with the byte order mark. Mixed line endings follow the
+first one found. Files with embedded NULs are refused. New files use UTF-8 and CRLF.
+[EditorTests.cpp](../../tests/EditorTests.cpp) drives all of this with scripted dialogs.
