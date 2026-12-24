@@ -44,7 +44,8 @@ By default, Atlas requests tiles for the visible area from the
 OSM Foundation's [standard tile service](https://operations.osmfoundation.org/policies/tiles/).
 The service receives your IP address and which tiles you view. Windows
 manages the HTTP cache. Searches as you type and distance calculations
-run locally. Use **Layers** at the lower left to switch to the embedded map and back.
+run locally. The button at the lower left switches to the **Simple** embedded map,
+which asks nothing of any server, and back to **Streets**.
 
 The map uses Web Mercator to about 85° north and south. A `VirtualSurface`
 retains the viewport and a margin drawn locally. Natural Earth fills in while

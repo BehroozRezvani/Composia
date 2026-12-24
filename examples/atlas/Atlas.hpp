@@ -13,6 +13,7 @@ namespace atlas {
 class Map final : public composia::Element {
 public:
     explicit Map(composia::Application&);
+    static constexpr double simpleZoom = 128;   // The built-in map has nothing more to show closer in.
     World world;
     View view;
     std::function<void()> changed;
@@ -97,6 +98,7 @@ private:
     void remove_stop();
     void map_menu(const composia::ContextMenuEvent&, Point);
     void choose_tools();
+    void name_layer();
     void keep();
     void restore();
     void message(const std::wstring&);

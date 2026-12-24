@@ -70,7 +70,7 @@ if(COMPOSIA_BUILD_EXAMPLES)
         target_link_libraries(composia-atlas-tests PRIVATE shell32 shlwapi wininet windowscodecs xmllite)
         target_include_directories(composia-atlas-tests PRIVATE ../examples/atlas)
         composia_add_scenarios(composia-atlas-tests atlas CORE SCENARIOS trips)
-        composia_add_scenarios(composia-atlas-tests atlas WARP SCENARIOS navigation planning tiles)
+        composia_add_scenarios(composia-atlas-tests atlas WARP SCENARIOS navigation planning layers tiles)
 
         composia_test_target(composia-lens-tests LensTests.cpp Composia::Controls)
         target_sources(composia-lens-tests PRIVATE ../examples/lens/Color.cpp ../examples/lens/LensModel.cpp

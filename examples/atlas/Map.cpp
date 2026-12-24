@@ -58,7 +58,7 @@ void Map::fit() {
 }
 
 void Map::zoom(float factor) {
-    view.magnify({view.size.width / 2, view.size.height / 2}, streets ? factor : std::min(factor, static_cast<float>(128 / view.zoom)));
+    view.magnify({view.size.width / 2, view.size.height / 2}, streets ? factor : std::min(factor, static_cast<float>(simpleZoom / view.zoom)));
     update();
 }
 
@@ -180,6 +180,7 @@ bool Map::on_context_menu(const ContextMenuEvent& e) {
 
 std::wstring Map::summary() const {
     if (trip_.stops().size() == 1) { return L"1 stop"; }
+    if (trip_.empty() && source && !streets && view.zoom >= simpleZoom * .99) { return L"Choose Streets to look closer"; }
     if (!trip_.empty()) { return std::format(L"{} stops   ·   {}", trip_.stops().size(), distance_text(length_)); }
     return std::format(L"{:.5f}° {}   {:.5f}° {}", std::abs(latitude(view.center.y)), view.center.y <= 180 ? L"N" : L"S",
                        std::abs(view.center.x - 180), view.center.x >= 180 ? L"E" : L"W");
@@ -189,7 +190,7 @@ bool Map::on_pointer(const PointerEvent& e) {
     using Kind = PointerEvent::Kind;
     if (e.kind == Kind::wheel) {
         const auto factor = std::exp2(e.wheelDelta / 2);
-        view.magnify({e.position.x, e.position.y}, streets ? factor : std::min(factor, static_cast<float>(128 / view.zoom)));
+        view.magnify({e.position.x, e.position.y}, streets ? factor : std::min(factor, static_cast<float>(simpleZoom / view.zoom)));
         update();
         return true;
     }

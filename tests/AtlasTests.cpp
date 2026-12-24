@@ -140,6 +140,7 @@ int trips(const testing::Options&) {
     const auto damaged = atlas::read_kept("view 1\nstop 200 0 x\nstop 1 2\nnew-thing 4\n\nsaved a b c\nview 5 5 0\nrecent 3 4 Named place\r\n");
     require(damaged.trip.stops().size() == 1 && damaged.saved.empty() && !damaged.view && damaged.recent.size() == 1 &&
             damaged.recent[0].name == L"Named place" && damaged.streets, "A damaged file was not read as far as it goes");
+    require(atlas::read_kept("streets 0\n").streets, "A layer turned off by a button that did not say so stayed off");
     return 0;
 }
 
@@ -230,6 +231,42 @@ int planning(const testing::Options& options) {
         atlas::Atlas window{app, false, file};
         auto& map = dynamic_cast<atlas::Map&>(*window.elements().root().children().front());
         require(map.trip().stops().size() == 3 && map.trip().stops()[1].name == L"Vienna" && map.world.places[42].saved, "The trip or a bookmark did not outlive the program");
+    }
+    app.close();
+    return 0;
+}
+
+// Online, with a tile server that is never there.
+int layers(const testing::Options& options) {
+    testing::reset_keyboard();
+    THROW_IF_WIN32_BOOL_FALSE(SetEnvironmentVariableW(L"COMPOSIA_ATLAS_TILE_URL", L"http://127.0.0.1:9/{z}/{x}/{y}.png"));
+    const auto file = std::filesystem::temp_directory_path() / (L"composia-atlas-layers-" + std::to_wstring(GetCurrentProcessId())) / L"atlas.txt";
+    const auto cleanup = wil::scope_exit([&] { std::error_code error; std::filesystem::remove_all(file.parent_path(), error); });
+    Application app{options.warp};
+    for (const bool first : {true, false}) {
+        atlas::Atlas window{app, true, file};
+        window.show(SW_SHOWNOACTIVATE);
+        auto& root = window.elements().root();
+        auto& map = dynamic_cast<atlas::Map&>(*root.children().front());
+        auto& layer = *find<controls::Toggle>(root, L"Street layer");
+        const auto paint = [&] { window.invalidate(); UpdateWindow(window.hwnd()); window.rethrow_callback_error(); app.commit(); };
+        paint();
+        require(map.streets == first && layer.checked() == first && layer.enabled(), "Atlas did not start on the layer it was left on");
+        const auto press = [&] {
+            require(window.focus_element(layer) && window.elements().key({VK_SPACE, true}) && window.elements().key({VK_SPACE, false}), "The layer button did not take a key");
+            paint();
+        };
+        if (first) {
+            map.zoom(1024);
+            press();
+            require(!map.streets && map.view.zoom <= atlas::Map::simpleZoom * 1.01 && map.summary() == L"Choose Streets to look closer" &&
+                layer.tooltip() == L"Show streets from OpenStreetMap", "The simple map did not say where to find more");
+        } else {
+            press();
+            require(map.streets && layer.tooltip() == L"Show the simple built-in map" && map.summary() != L"Choose Streets to look closer", "The streets did not come back");
+        }
+        THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd()));
+        window.rethrow_callback_error();
     }
     app.close();
     return 0;
@@ -369,5 +406,5 @@ int navigation(const testing::Options& options) {
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"trips", trips}, {"planning", planning}, {"navigation", navigation}, {"tiles", tiles}});
+    return testing::run(argc, argv, {{"trips", trips}, {"planning", planning}, {"navigation", navigation}, {"layers", layers}, {"tiles", tiles}});
 }

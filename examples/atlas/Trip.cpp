@@ -169,7 +169,7 @@ Trip read_gpx(std::string_view text) {
 }
 
 std::string write_kept(const Kept& kept) {
-    std::string out = std::format("streets {}\n", kept.streets ? 1 : 0);
+    std::string out = std::format("layer {}\n", kept.streets ? "streets" : "simple");
     if (kept.view) { out += std::format("view {:.6f} {:.6f} {:.4f}\n", latitude(kept.view->center.y), kept.view->center.x - 180, kept.view->zoom); }
     for (const auto& stop : kept.trip.stops()) { out += line("stop", stop); }
     for (const auto& stop : kept.saved) { out += line("saved", stop); }
@@ -191,7 +191,7 @@ Kept read_kept(std::string_view text) {
             return first;
         };
         const auto name = word();
-        if (name == "streets") { kept.streets = word() != "0"; continue; }
+        if (name == "layer") { kept.streets = word() != "simple"; continue; }
         if (name != "view" && name != "stop" && name != "saved" && name != "recent") { continue; }
         const auto lat = number(word()), lon = number(word());
         const auto where = point(lat, lon);

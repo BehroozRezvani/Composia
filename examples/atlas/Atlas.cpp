@@ -123,6 +123,7 @@ void search_box(ScopedSurfaceDraw& d, TextBox& box, const StyleTokens& t) {
     if (box.focus_visible()) { d.context()->DrawLine({4, b.height - 1}, {b.width - 4, b.height - 1}, d.solid_brush(t.focus), 2); }
 }
 
+// The button that changes the map. It shows and names the other one, which pressing it brings.
 class Overview {
 public:
     void paint(ScopedSurfaceDraw& d, Map& map, const ui::State& s, const StyleTokens& t, Application& app) {
@@ -146,15 +147,30 @@ public:
         }
         auto* dc = d.context().get();
         card(d, {0, 0, 84, 80}, 10, t);
-        dc->DrawBitmap(bitmap_.get(), {8, 7, 76, 50}, 1, D2D1_INTERPOLATION_MODE_LINEAR, D2D1::RectF(0, 12, 72, 57));
-        const auto ink = s.disabled ? t.disabled : t.foreground;
-        text(d, L"\uE81E", 13, ink, 8, 51, 18, 21, true, true);
-        text(d, s.disabled ? L"Offline" : L"Layers", 12, ink, 26, 51, 48, 21, true);
-        if (s.focusVisible || s.checked || s.pressed || (s.hovered && !s.disabled)) {
-            dc->DrawRoundedRectangle({{5, 4, 79, 74}, 9, 9}, d.solid_brush(s.checked ? t.accent : t.focus), s.pressed ? 4.f : 2.f);
+        if (s.checked || s.disabled) { dc->DrawBitmap(bitmap_.get(), {8, 7, 76, 50}, 1, D2D1_INTERPOLATION_MODE_LINEAR, D2D1::RectF(0, 12, 72, 57)); }
+        else { streets(d, look.highContrast, t); }
+        text(d, s.disabled ? L"Offline" : s.checked ? L"Simple" : L"Streets", 12, s.disabled ? t.disabled : t.foreground, 8, 51, 68, 21, true);
+        if (s.focusVisible || s.pressed || (s.hovered && !s.disabled)) {
+            dc->DrawRoundedRectangle({{5, 4, 79, 74}, 9, 9}, d.solid_brush(t.focus), s.pressed ? 4.f : 2.f);
         }
     }
 private:
+    // A few blocks in the colors of the street map.
+    static void streets(ScopedSurfaceDraw& d, bool contrast, const StyleTokens& t) {
+        auto* dc = d.context().get();
+        dc->PushAxisAlignedClip({8, 7, 76, 50}, D2D1_ANTIALIAS_MODE_ALIASED);
+        const auto unclip = wil::scope_exit([&] { dc->PopAxisAlignedClip(); });
+        dc->FillRectangle({8, 7, 76, 50}, d.solid_brush(contrast ? t.background : 0xE9E5DC));
+        if (!contrast) {
+            dc->FillRectangle({46, 7, 76, 24}, d.solid_brush(0xBFE0B0));
+            dc->DrawLine({8, 46}, {34, 53}, d.solid_brush(0xA9D3DE), 12);
+        }
+        auto* minor = d.solid_brush(contrast ? t.foreground : 0xFFFFFF);
+        for (const float x : {20.f, 58.f}) { dc->DrawLine({x, 5}, {x + 6, 52}, minor, 2); }
+        for (const float y : {16.f, 40.f}) { dc->DrawLine({6, y + 3}, {78, y - 3}, minor, 2); }
+        dc->DrawLine({6, 34}, {78, 22}, d.solid_brush(contrast ? t.foreground : 0xF2A04C), 4);
+        dc->DrawLine({36, 5}, {44, 52}, d.solid_brush(contrast ? t.foreground : 0xF7D358), 3);
+    }
     wil::com_ptr<ID2D1Bitmap> bitmap_;
     unsigned land_{}, water_{};
     std::uint64_t generation_{};
@@ -266,7 +282,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
 
     layers_->set_enabled(online);
     layers_->set_cursor(Cursor::hand);
-    layers_->set_tooltip(online ? L"Switch between street and offline maps" : L"Atlas started offline");
+    name_layer();
     layers_->set_renderer([this, overview = Overview{}](ScopedSurfaceDraw& d, const ui::Control&, ui::State s,
                                                        const StyleTokens& t) mutable {
         overview.paint(d, *map_, s, t, application());
@@ -333,8 +349,10 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
     };
     connections_.push_back(layers_->on_change([this](bool value) {
         map_->streets = value;
-        if (!value && map_->view.zoom > 128) { map_->zoom(static_cast<float>(128 / map_->view.zoom)); }
+        if (!value && map_->view.zoom > Map::simpleZoom) { map_->zoom(static_cast<float>(Map::simpleZoom / map_->view.zoom)); }
         map_->refresh();
+        name_layer();
+        pause_.start(std::chrono::seconds{1});
     }));
     map_->tripChanged = [this] {
         if (panel_ == Panel::trip) { list_stops(results_->selected()); }
@@ -473,6 +491,11 @@ void Atlas::display(Panel value) {
     choose_tools();
     if (value == Panel::trip) { list_stops({}); }
     else { filter(); }
+}
+
+// The tooltip and the picture name the map that a press brings.
+void Atlas::name_layer() {
+    layers_->set_tooltip(!map_->source ? L"Atlas started offline" : map_->streets ? L"Show the simple built-in map" : L"Show streets from OpenStreetMap");
 }
 
 // ---- The trip
