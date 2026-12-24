@@ -1,4 +1,4 @@
-composia_example(composia-editor main.cpp Composia::Controls shell32)
+composia_example(composia-editor main.cpp Composia::Controls shell32 comdlg32)
 target_sources(composia-editor PRIVATE
     Commands.cpp
     Dialogs.cpp
@@ -7,6 +7,7 @@ target_sources(composia-editor PRIVATE
     FileDialog.cpp
     Find.cpp
     Menu.cpp
+    Print.cpp
     Session.cpp
     SettingsPage.cpp
     Store.cpp

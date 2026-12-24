@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Find.hpp"
+#include "Print.hpp"
 #include "Theme.hpp"
 #include <string>
 
@@ -16,6 +17,7 @@ struct Settings {
     bool restoreSession{true};      // Tabs and unsaved text come back at the next start.
     bool keepRecent{true};
     FindOptions find;
+    PageSetup page;
     bool operator==(const Settings&) const = default;
 };
 }

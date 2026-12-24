@@ -233,6 +233,19 @@ void Workspace::save_settings() {
     if (store_) { store_->write(settingsName, write_settings(settings, recent_)); }
 }
 
+void Workspace::print(Editor& window) {
+    auto& page = window.page();
+    PrintJob job{page.name(), page.field->text(), {settings.font, settings.fontSize, settings.bold, settings.italic}, settings.page};
+    auto finished = lifetime_.guard([this](const std::wstring& error) {
+        const auto* top = windows_.empty() ? nullptr : windows_.front().get();
+        dialogs.report(top ? top->hwnd() : nullptr, L"The document could not be printed. " + error);
+    });
+    auto thread = dialogs.print(window.hwnd(), std::move(job), [this, finished](std::wstring error) mutable {
+        if (!error.empty()) { app_.post([finished = std::move(finished), error = std::move(error)]() mutable { finished(error); }); }
+    });
+    if (thread.joinable()) { printing_.push_back(std::move(thread)); }
+}
+
 void Workspace::forget_recent() {
     recent_.clear();
     save_settings();

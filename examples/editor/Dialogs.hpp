@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FileDialog.hpp"
+#include "Print.hpp"
 #include <functional>
 #include <string>
 
@@ -18,6 +19,8 @@ struct Dialogs {
     std::function<void(HWND, const std::wstring&)> report;
     std::function<OpenChoice(HWND, const std::filesystem::path&)> open;
     std::function<SaveChoice(HWND, const std::filesystem::path&, std::wstring_view, Encoding)> save;
+    std::function<bool(HWND, PageSetup&)> pageSetup;
+    std::function<std::jthread(HWND, PrintJob, std::function<void(std::wstring)>)> print;
     [[nodiscard]] static Dialogs system();
 };
 // The message of the exception being handled, for report.

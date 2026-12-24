@@ -29,6 +29,8 @@ Dialogs Dialogs::system() {
     dialogs.save = [](HWND owner, const std::filesystem::path& current, std::wstring_view name, Encoding encoding) {
         return choose_save(owner, current, name, encoding);
     };
+    dialogs.pageSetup = choose_page_setup;
+    dialogs.print = editor::print;
     return dialogs;
 }
 

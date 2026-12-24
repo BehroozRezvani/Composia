@@ -110,11 +110,64 @@ int storage(const testing::Options&) {
     return 0;
 }
 
+int printing(const testing::Options&) {
+    const SYSTEMTIME time{2026, 12, 4, 24, 6, 14, 0, 0};
+    auto text = running_text(L"&f&lleft&rPage &p && more &x", L"notes.txt", 7, time);
+    require(text.center == L"notes.txt" && text.left == L"left" && text.right == L"Page 7 & more &x", "The header codes were read wrongly");
+    text = running_text(L"&d&r&t", {}, 1, time);
+    require(text.center.find(L"24") != text.center.npos && text.right.find(L"14") != text.right.npos, "The date or time is missing");
+
+    // A sheet of paper in memory, at 100 dots to the inch, read back as pixels.
+    const wil::unique_hdc device{CreateCompatibleDC(nullptr)};
+    const int dotsX = GetDeviceCaps(device.get(), LOGPIXELSX), dotsY = GetDeviceCaps(device.get(), LOGPIXELSY);
+    const int width = dotsX * 17 / 2, height = dotsY * 11;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    std::uint32_t* pixels{};
+    const wil::unique_hbitmap bitmap{CreateDIBSection(device.get(), &info, DIB_RGB_COLORS, reinterpret_cast<void**>(&pixels), nullptr, 0)};
+    require(bitmap && pixels, "Could not make a sheet");
+    const auto selected = wil::SelectObject(device.get(), bitmap.get());
+    const auto ink = [&](int top, int bottom, int left, int right) {
+        GdiFlush();
+        int count{};
+        for (int y = top; y < bottom; ++y) { for (int x = left; x < right; ++x) { count += (pixels[y * width + x] & 0xFFFFFF) < 0x808080; } }
+        return count;
+    };
+    const auto blank = [&] { PatBlt(device.get(), 0, 0, width, height, WHITENESS); };
+
+    PrintJob job{L"list.txt", {}, {L"Consolas", 11}, {}};
+    for (int i = 1; i <= 150; ++i) { job.text += L"Line " + std::to_wstring(i) + L"\r"; }
+    const Sheet sheet;
+    Paginator pages{device.get(), job, sheet};
+    require(pages.pages() >= 3 && pages.pages() <= 4, "150 lines did not take three or four pages");
+    const int inchX = dotsX, inchY = dotsY;
+    blank();
+    pages.draw(1);
+    require(ink(inchY, height - inchY, inchX / 2, width - inchX / 2) > 500, "The first page has no text");
+    require(ink(inchY / 4, inchY - 4, inchX, width - inchX) > 20 && ink(height - inchY + 4, height - inchY / 4, inchX, width - inchX) > 20,
+        "The header or footer is missing");
+    require(ink(0, height, 0, inchX / 2) == 0 && ink(0, height, width - inchX / 2, width) == 0, "Text ran into the margins");
+    blank();
+    pages.draw(pages.pages());
+    require(ink(inchY, inchY * 2, inchX / 2, width - inchX / 2) > 20 && ink(height - 3 * inchY, height - 2 * inchY, inchX / 2, width - inchX / 2) == 0,
+        "The last page is empty or full");
+
+    require(Paginator(device.get(), {L"empty", {}, {}, {}}, sheet).pages() == 1, "An empty document did not take one page");
+    job.setup.margins = {4100, 1000, 4100, 1000};
+    require(throws<std::runtime_error>([&] { Paginator(device.get(), job, sheet); }), "Margins wider than the paper were accepted");
+    return 0;
+}
+
 // Dialogs that answer from a script and remember what they were asked.
 struct Script {
     std::vector<Answer> answers;
     std::vector<std::wstring> asked, reported;
     std::vector<SaveChoice> saves;
+    std::vector<PrintJob> printed;
     OpenChoice opens;
     Dialogs dialogs() {
         return {[this](HWND, const Question& question) {
@@ -131,7 +184,9 @@ struct Script {
                     const auto choice = saves.front();
                     saves.erase(saves.begin());
                     return choice;
-                }};
+                },
+                [](HWND, PageSetup& setup) { setup.landscape = true; return true; },
+                [this](HWND, PrintJob job, std::function<void(std::wstring)>) { printed.push_back(std::move(job)); return std::jthread{}; }};
     }
 };
 
@@ -670,5 +725,5 @@ int menus(const testing::Options& options) {
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"documents", documents}, {"storage", storage}, {"settings", settings}, {"session", session}, {"tabs", tabs}, {"search", search}, {"menus", menus}});
+    return testing::run(argc, argv, {{"documents", documents}, {"storage", storage}, {"printing", printing}, {"settings", settings}, {"session", session}, {"tabs", tabs}, {"search", search}, {"menus", menus}});
 }

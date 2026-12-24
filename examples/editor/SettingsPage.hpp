@@ -29,6 +29,7 @@ private:
     std::shared_ptr<ui::Dropdown> dropdown(std::wstring name, std::vector<std::wstring> choices, std::function<void(std::size_t)> chosen, float width);
     std::shared_ptr<ui::Toggle> add_switch(std::wstring name, bool Settings::* member);
     std::shared_ptr<ui::RadioGroup> radios(std::wstring name, std::vector<std::wstring> labels, std::function<void(std::size_t)> chosen);
+    std::shared_ptr<composia::TextBox> field(std::wstring name, std::wstring PageSetup::* member);
     std::shared_ptr<Caption> heading(std::wstring text);
     void paint(composia::ScopedSurfaceDraw&) override;
     void commit(const std::function<void()>& change);
@@ -43,6 +44,7 @@ private:
     std::shared_ptr<ui::RadioGroup> themes_, opening_, startup_;
     std::shared_ptr<ui::Dropdown> font_, style_, size_;
     std::shared_ptr<Sample> sample_;
+    std::vector<std::pair<std::wstring PageSetup::*, std::shared_ptr<composia::TextBox>>> fields_;
     std::shared_ptr<ui::ScrollView> scroll_;
     std::vector<composia::Connection> connections_;
     bool refreshing_{};

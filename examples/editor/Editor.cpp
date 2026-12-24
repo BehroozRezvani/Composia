@@ -620,7 +620,8 @@ std::vector<MenuEntry> Editor::menu_entries(std::size_t menu) const {
         recent.children.push_back(entry(Command::clearRecent));
         if (!recent.enabled) { recent.children.clear(); }
         return {entry(Command::newTab), entry(Command::newWindow), entry(Command::open), std::move(recent), entry(Command::save),
-            entry(Command::saveAs), entry(Command::saveAll), {}, entry(Command::closeTab), entry(Command::closeWindow), entry(Command::exit)};
+            entry(Command::saveAs), entry(Command::saveAll), {}, entry(Command::pageSetup), entry(Command::print), {},
+            entry(Command::closeTab), entry(Command::closeWindow), entry(Command::exit)};
     }
     if (menu == 1) {
         const bool query = length_of(find_->query()) != 0, text = length_of(document()) != 0;
@@ -698,6 +699,8 @@ void Editor::run(Command command) {
         case Command::saveAll:
             for (std::size_t i = 0; i < pages_.size(); ++i) { if (pages_[i]->modified() && !save(*pages_[i], false)) { break; } }
             break;
+        case Command::pageSetup: if (workspace_.dialogs.pageSetup(hwnd(), workspace_.settings.page)) { workspace_.apply(); } break;
+        case Command::print: workspace_.print(*this); break;
         case Command::closeTab: close(page()); break;
         case Command::closeWindow: PostMessageW(hwnd(), WM_CLOSE, 0, 0); break;
         case Command::exit: workspace_.exit(); break;

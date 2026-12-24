@@ -64,6 +64,9 @@ std::string write_settings(const Settings& settings, const std::vector<std::file
     out << "theme " << static_cast<int>(settings.theme) << "\nfont " << lines::narrow(settings.font) << "\nfont-size " << settings.fontSize << '\n';
     for (const auto& [name, member] : switches) { out << name << ' ' << (settings.*member ? 1 : 0) << '\n'; }
     for (const auto& [name, member] : findSwitches) { out << name << ' ' << (settings.find.*member ? 1 : 0) << '\n'; }
+    const auto& page = settings.page;
+    out << "margins " << page.margins.left << ' ' << page.margins.top << ' ' << page.margins.right << ' ' << page.margins.bottom << "\nlandscape "
+        << (page.landscape ? 1 : 0) << "\nheader " << lines::narrow(page.header) << "\nfooter " << lines::narrow(page.footer) << '\n';
     for (const auto& path : recent) { out << "recent " << lines::narrow(path.wstring()) << '\n'; }
     return out.str();
 }
@@ -74,6 +77,14 @@ void read_settings(std::string_view text, Settings& settings, std::vector<std::f
         if (name == "theme") { settings.theme = static_cast<ThemeChoice>(lines::number(value, 0, 0, 2)); }
         else if (name == "font" && !value.empty() && lines::widen(value).size() < LF_FACESIZE) { settings.font = lines::widen(value); }
         else if (name == "font-size") { settings.fontSize = lines::number(value, settings.fontSize, 6, 96); }
+        else if (name == "margins") {
+            for (LONG RECT::* side : {&RECT::left, &RECT::top, &RECT::right, &RECT::bottom}) {
+                settings.page.margins.*side = lines::number(value, settings.page.margins.*side, 0L, 20'000L);
+            }
+        }
+        else if (name == "landscape") { settings.page.landscape = lines::number(value, 0, 0, 1) != 0; }
+        else if (name == "header") { settings.page.header = lines::widen(value); }
+        else if (name == "footer") { settings.page.footer = lines::widen(value); }
         else if (name == "recent" && !value.empty() && recent.size() < 10) { recent.emplace_back(lines::widen(value)); }
         for (const auto& [key, member] : switches) { if (name == key) { settings.*member = lines::number(value, settings.*member ? 1 : 0, 0, 1) != 0; } }
         for (const auto& [key, member] : findSwitches) { if (name == key) { settings.find.*member = lines::number(value, settings.find.*member ? 1 : 0, 0, 1) != 0; } }

@@ -18,6 +18,8 @@ constexpr Binding bindings[]{
     {Command::save, L"&Save", L"Ctrl+S", 'S', control},
     {Command::saveAs, L"Save &as", L"Ctrl+Shift+S", 'S', control | shift},
     {Command::saveAll, L"Sa&ve all", L"Ctrl+Alt+S", 'S', control | alt},
+    {Command::pageSetup, L"Page set&up"},
+    {Command::print, L"&Print", L"Ctrl+P", 'P', control},
     {Command::closeTab, L"&Close tab", L"Ctrl+W", 'W', control},
     {Command::closeWindow, L"C&lose window", L"Ctrl+Shift+W", 'W', control | shift},
     {Command::exit, L"E&xit"},

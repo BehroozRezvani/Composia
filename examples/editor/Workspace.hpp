@@ -48,6 +48,9 @@ public:
     // Applies the settings to every window after a change, and keeps them.
     void apply();
 
+    // Copies the document to a thread that prints it.
+    void print(Editor&);
+
     void remember(const std::filesystem::path&);
     void forget_recent();
     [[nodiscard]] const std::vector<std::filesystem::path>& recent() const noexcept { return recent_; }
@@ -78,6 +81,7 @@ private:
     bool finished_{};                 // The session is final. Closing windows no longer change it.
     composia::Timer sessionPause_;
     composia::Lifetime lifetime_;
+    std::vector<std::jthread> printing_;   // Joined first, so the printer gets what it was promised.
 };
 
 [[nodiscard]] bool same_file(const std::filesystem::path&, const std::filesystem::path&) noexcept;

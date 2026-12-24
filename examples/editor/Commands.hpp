@@ -8,7 +8,7 @@ namespace editor {
 
 // Everything the menus and the keyboard can ask for. Recent files follow from recentFirst.
 enum class Command : unsigned {
-    none, newTab, newWindow, open, save, saveAs, saveAll, closeTab, closeWindow, exit, clearRecent,
+    none, newTab, newWindow, open, save, saveAs, saveAll, pageSetup, print, closeTab, closeWindow, exit, clearRecent,
     undo, redo, cut, copy, paste, erase, searchWeb, find, findNext, findPrevious, replace, goTo, selectAll, timeDate,
     zoomIn, zoomOut, zoomReset, statusBar, wordWrap,
     nextTab, previousTab, reopenTab, closeOthers, closeRight, matchCase, wholeWord, wrapAround,

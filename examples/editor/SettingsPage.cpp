@@ -131,6 +131,9 @@ SettingsPage::SettingsPage(const Theme& theme, IDWriteFactory7* factory, Setting
     startup_ = radios(L"When the editor starts", {L"Continue", L"Start empty"}, [this](std::size_t i) { settings_.restoreSession = i == 0; });
     content->add(card(L"When the editor starts", L"Continue brings back tabs and unsaved text", startup_));
     content->add(card(L"Recent files", L"List them in the File menu", add_switch(L"Recent files", &Settings::keepRecent)));
+    content->add(heading(L"Printing"));
+    content->add(card(L"Header", L"&f file, &p page, &d date, &t time, &l &c &r align", field(L"Header", &PageSetup::header)));
+    content->add(card(L"Footer", L"The same codes at the foot of each page", field(L"Footer", &PageSetup::footer)));
     content->add(heading(L"About"));
     content->add(card(L"Composia Editor", L"Built with Composia " COMPOSIA_VERSION_STRING, std::make_shared<Element>()));
 
@@ -212,6 +215,17 @@ std::shared_ptr<ui::Toggle> SettingsPage::add_switch(std::wstring name, bool Set
     return control;
 }
 
+std::shared_ptr<TextBox> SettingsPage::field(std::wstring name, std::wstring PageSetup::* member) {
+    auto box = make_field(theme_, std::move(name), L"None");
+    box->set_text(settings_.page.*member);
+    box->set_max_length(200);
+    connections_.push_back(box->on_text_changed([this, member, text = box.get()] {
+        if (settings_.page.*member != text->text()) { commit([&] { settings_.page.*member = text->text(); }); }
+    }));
+    fields_.emplace_back(member, box);
+    return box;
+}
+
 std::shared_ptr<ui::RadioGroup> SettingsPage::radios(std::wstring name, std::vector<std::wstring> labels, std::function<void(std::size_t)> chosen) {
     const auto count = labels.size();
     std::vector<float> widths;
@@ -238,6 +252,11 @@ void SettingsPage::refresh() {
     const auto size = std::ranges::lower_bound(sizes, settings_.fontSize);
     size_->set_selected(size == sizes.end() ? sizes.size() - 1 : static_cast<std::size_t>(size - sizes.begin()));
     for (auto* box : {font_.get(), style_.get(), size_.get()}) { box->set_popup_tokens(theme_.tokens); }
+    for (const auto& [member, box] : fields_) {
+        style_field(*box, theme_);
+        box->set_preferred_size({230, 32});
+        if (!box->focused() && box->text() != settings_.page.*member) { box->set_text(settings_.page.*member); }
+    }
     for (const auto& caption : captions_) { caption->remeasure(); }
     sample_->refresh();
 }
