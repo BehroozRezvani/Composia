@@ -120,8 +120,10 @@ The towns come from [GeoNames](https://www.geonames.org/), under
 500 people or more, with their state or region. They take 2.4 MB in
 `towns.bin`. Each distinct name is there once, sorted and without the
 letters it shares with the one before, and positions take only the bits they
-need. A worker opens the file in about 150 ms when you first use the search.
-From then on every letter searches all of it in a few milliseconds.
+need. A worker opens the file in about 200 ms when you first use the search,
+and sorts all words by the text that starts there. From then on the names that
+match lie side by side, and every letter searches the whole world and the
+streets of Great Britain in one to three milliseconds.
 
 The checked-in `earth.bin` builds with the Windows resource compiler. To
 reproduce it, run `node examples/atlas/pack.mjs` from the repository root

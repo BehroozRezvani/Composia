@@ -454,6 +454,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
     show_layer(Layer::streets);
     restore();
     offer_names();
+    if (!gazetteer_.here().empty()) { open_names(); }   // A large country takes a few seconds.
     on_resize();
     on_appearance_changed();
 }
@@ -542,14 +543,7 @@ void Atlas::display(Panel value) {
     if (!sheet_->parent()) { elements().root().add(sheet_); }
     if (panel_ != value) { lastQuery_.reset(); }
     panel_ = value;
-    if (value == Panel::places || value == Panel::offline) {
-        gazetteer_.open([&app = application(), ready = lifetime_.guard([this] {
-            if (panel_ == Panel::offline) { name_country(); }
-            if (panel_ != Panel::places || search_->text().empty()) { return; }
-            lastQuery_.reset();
-            filter();
-        })] { app.post(ready); });
-    }
+    if (value == Panel::places || value == Panel::offline) { open_names(); }
     choose_tools();
     if (value == Panel::trip) { list_stops({}); }
     else if (value == Panel::offline) { if (progress_.state != Offline::State::running) { notice_.clear(); } list_areas(); }
@@ -775,6 +769,15 @@ void Atlas::named(Gazetteer::State state, std::size_t bytes) {
     decline_->set_accessibility(std::move(a));
     decline_->invalidate();
     offer_->invalidate();
+}
+
+void Atlas::open_names() {
+    gazetteer_.open([&app = application(), ready = lifetime_.guard([this] {
+        if (panel_ == Panel::offline) { name_country(); }
+        if (panel_ != Panel::places || search_->text().empty()) { return; }
+        lastQuery_.reset();
+        filter();
+    })] { app.post(ready); });
 }
 
 // Once, for the country that Windows is set to. Nothing is asked of a server before the user agrees.

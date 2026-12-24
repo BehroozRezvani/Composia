@@ -6,6 +6,7 @@
 #include <format>
 #include <future>
 #include <mutex>
+#include <numbers>
 #include <random>
 #include <ranges>
 #include <set>
@@ -208,6 +209,38 @@ int names(const testing::Options&) {
     require(find(L"treg", at(0, 0)).at(0).name == L"Tr\u00E9guier" && find(L"village 69", at(0, 0), 7).size() == 7 && find(L"zzz", at(0, 0)).empty() && find(L"", at(0, 0)).empty(), "A search found too much or too little");
     require((*read)[*read->around(at(52.21, .12))].name == L"Cambridge" && (*read)[*read->around(at(51.53, -.15))].name == L"Camden" && !read->around(at(20, -30)), "A point belongs to the wrong town");
     require(Names::read(Names::write({}, 1000))->size() == 0 && !Names::read(Names::write({{L"Beak Street", 51.5126, -.1368, 0, {}}}, 5000))->around(at(51.5126, -.1368)), "An empty list, or one without towns, does not work");
+
+    // The index finds what looking at every name finds, for rare and for common words, everywhere.
+    std::mt19937 random{7};
+    const auto any = [&](double low, double high) { return std::uniform_real_distribution{low, high}(random); };
+    for (const bool towns : {false, true}) {
+        std::vector<Names::Entry> many;
+        for (int i = 0; i < 24000; ++i) {
+            const auto number = std::to_wstring(i % 9000);
+            const auto name = i % 3 == 0 ? L"Lane " + number : i % 3 == 1 ? L"Old " + number + L" Lane" : i % 7 ? L"Weg " + number : std::wstring{L"Lane"};
+            many.push_back({name, any(-50, 70), i % 5 ? any(-10, 10) : any(-180, 180), towns ? any(1, 1e6) : 0, {}});
+        }
+        const auto index = Names::read(Names::write(many, 5000));
+        require(index != nullptr, "A large list did not come back");
+        for (const auto* query : {L"lane", L"la", L"lane 12", L"old", L"weg 5", L"4", L"no"}) {
+            for (int turn = 0; turn < 6; ++turn) {
+                const auto wanted = atlas::fold(query);
+                const auto from = turn ? at(any(-50, 70), turn % 2 ? any(-10, 10) : any(-180, 180)) : at(0, 180);
+                std::vector<float> expected;
+                for (std::uint32_t i = 0; i < index->size(); ++i) {
+                    const auto e = (*index)[i];
+                    const double lat = atlas::latitude(from.y);
+                    double across = std::abs(e.longitude + 180 - from.x);
+                    across = std::min(across, 360 - across) * std::cos(lat * std::numbers::pi / 180);
+                    if (const auto fits = atlas::match(atlas::fold(e.name), wanted)) { expected.push_back(atlas::rate(*fits, towns ? e.people : atlas::streetPeople, std::hypot(across, e.latitude - lat) * 111.32)); }
+                }
+                std::ranges::sort(expected, std::ranges::greater{});
+                const auto hits = index->search(wanted, from, 40);
+                require(hits.size() == std::min<std::size_t>(40, expected.size()), "The index lost or doubled a name");
+                for (std::size_t i = 0; i < hits.size(); ++i) { require(std::abs(hits[i].score - expected[i]) < 1e-3f, "The index missed a better name"); }
+            }
+        }
+    }
 
     // Damage gives nothing, or at least nothing outside the data.
     for (std::size_t size = 0; size < bytes.size(); size += size < 300 ? 1 : 97) { require(!Names::read(std::span{bytes}.first(size)), "Half a file was read"); }

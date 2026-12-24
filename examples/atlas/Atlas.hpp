@@ -141,6 +141,7 @@ private:
     void name_country();
     void download_names(const std::string& country);
     void named(Gazetteer::State, std::size_t bytes);
+    void open_names();
     void offer_names();
     void answered();
     [[nodiscard]] Place& spot(std::size_t id) { return id < firstFound ? map_->world.places[id] : found_[id - firstFound]; }

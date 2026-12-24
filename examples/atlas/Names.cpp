@@ -7,10 +7,10 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <execution>
 #include <limits>
 #include <map>
 #include <numbers>
-#include <numeric>
 
 namespace atlas {
 namespace {
@@ -225,24 +225,26 @@ std::shared_ptr<const Names> Names::read(std::span<const unsigned char> bytes) t
     const auto shared = in.block(), letters = in.block(), counts = in.block();
     check(shared.size() == distinct);
     n.names_.reserve(letters.size() * 2);
-    n.lines_.reserve(distinct + std::size_t{1});
-    n.lines_.push_back(0);
+    std::vector<std::uint32_t> starts{0};
+    starts.reserve(distinct + std::size_t{1});
     const auto* at = letters.data();
     const auto* const end = at + letters.size();
     for (std::uint32_t i = 0; i < distinct; ++i) {
         const auto* stop = std::find(at, end, static_cast<unsigned char>('\n'));
-        const auto before = i ? n.lines_[i - 1] : 0;
-        check(stop != end && shared[i] <= (i ? n.lines_[i] - before - 1 : 0) && n.names_.size() < 1u << 30);
+        const auto before = i ? starts[i - 1] : 0;
+        check(stop != end && shared[i] <= (i ? starts[i] - before - 1 : 0) && n.names_.size() < 1u << 30);
         for (std::size_t c = 0; c < shared[i]; ++c) { n.names_ += n.names_[before + c]; }
         n.names_.append(at, stop + 1);
-        n.lines_.push_back(static_cast<std::uint32_t>(n.names_.size()));
+        starts.push_back(static_cast<std::uint32_t>(n.names_.size()));
         at = stop + 1;
     }
-    n.first_.reserve(distinct + std::size_t{1});
+    n.lines_ = Runs{std::move(starts), 8};
+    std::vector<std::uint32_t> first;
+    first.reserve(distinct + std::size_t{1});
     std::uint64_t total{};
     std::size_t c{};
     for (std::uint32_t i = 0; i < distinct; ++i) {
-        n.first_.push_back(static_cast<std::uint32_t>(total));
+        first.push_back(static_cast<std::uint32_t>(total));
         std::uint64_t value{};
         for (int shift = 0;; shift += 7) {
             check(c < counts.size() && shift < 35);
@@ -253,7 +255,8 @@ std::shared_ptr<const Names> Names::read(std::span<const unsigned char> bytes) t
         check(value && total <= n.count_);
     }
     check(total == n.count_);
-    n.first_.push_back(n.count_);
+    first.push_back(n.count_);
+    n.first_ = Runs{std::move(first), 5};
 
     n.spots_ = in.block();
     check(n.spots_.size() * 8 >= std::uint64_t{n.count_} * (bitsX + bitsY));
@@ -263,8 +266,8 @@ std::shared_ptr<const Names> Names::read(std::span<const unsigned char> bytes) t
     const auto titles = in.block(), low = in.block(), high = in.block();
     check(low.size() == n.count_ && high.size() == n.count_);
     const std::string_view text{reinterpret_cast<const char*>(titles.data()), titles.size()};
-    const auto starts = lines(text);
-    for (std::size_t i = 0; i + 1 < starts.size(); ++i) { n.regions_.emplace_back(text.substr(starts[i], starts[i + 1] - starts[i] - 1)); }
+    const auto titled = lines(text);
+    for (std::size_t i = 0; i + 1 < titled.size(); ++i) { n.regions_.emplace_back(text.substr(titled[i], titled[i + 1] - titled[i] - 1)); }
     if (n.regions_.size() != 1) { n.region_.resize(n.count_); }
     for (std::uint32_t i = 0; i < n.count_; ++i) {
         const auto region = static_cast<std::uint16_t>(low[i] | high[i] << 8);
@@ -274,15 +277,10 @@ std::shared_ptr<const Names> Names::read(std::span<const unsigned char> bytes) t
 
     n.names_.shrink_to_fit();
     n.folded_ = fold(widen(n.names_));
-    n.foldedLines_ = lines(n.folded_);
-    check(n.foldedLines_.size() == n.lines_.size());
-    if (!n.people_.empty()) {
-        n.north_.resize(n.count_);
-        std::iota(n.north_.begin(), n.north_.end(), 0u);
-        std::vector<std::uint32_t> y(n.count_);
-        for (std::uint32_t i = 0; i < n.count_; ++i) { y[i] = n.spot(i).y; }
-        std::ranges::sort(n.north_, {}, [&](std::uint32_t i) { return y[i]; });
-    }
+    n.foldedLines_ = Runs{lines(n.folded_), 8};
+    check(n.foldedLines_.size() == distinct);
+    n.sort_words();
+    n.sort_places();
     return made;
 } catch (...) { LOG_CAUGHT_EXCEPTION(); return {}; }
 
@@ -317,25 +315,123 @@ double Names::kilometers(std::uint32_t entry, double latitude, double longitude,
 }
 
 Names::Entry Names::operator[](std::uint32_t entry) const {
-    const auto line = static_cast<std::size_t>(std::ranges::upper_bound(first_, entry) - first_.begin()) - 1;
+    const auto name = first_.at(entry);
     const auto s = spot(entry);
-    return {widen(std::string_view{names_}.substr(lines_[line], lines_[line + 1] - lines_[line] - 1)), 90 - static_cast<double>(s.y) / parts_, static_cast<double>(s.x) / parts_ - 180,
+    return {widen(std::string_view{names_}.substr(lines_[name], lines_[name + 1] - lines_[name] - 1)), 90 - static_cast<double>(s.y) / parts_, static_cast<double>(s.x) / parts_ - 180,
         people(entry), regions_[region_.empty() ? 0 : region_[entry]]};
+}
+
+Names::Runs::Runs(std::vector<std::uint32_t> starts, int shift) : starts_(std::move(starts)), shift_(shift) {
+    std::uint32_t run{};
+    for (std::uint64_t at = 0; at < starts_.back(); at += std::uint64_t{1} << shift) {
+        while (starts_[run + 1] <= at) { ++run; }
+        shortcuts_.push_back(run);
+    }
+}
+
+// ---- The two orders
+
+void Names::sort_words() {
+    // The first eight letters decide nearly all comparisons, as one number.
+    struct Word { std::uint64_t start; std::uint32_t at; };
+    std::vector<Word> heads, words;
+    const std::string_view text{folded_};
+    for (std::uint32_t i = 0; i < text.size(); ++i) {
+        const bool head = !i || text[i - 1] == '\n';
+        if (text[i] == '\n' || text[i] == ' ' || (!head && letter(text[i - 1]) && !gapless(text.substr(i)))) { continue; }
+        std::uint64_t start{};
+        for (std::uint32_t c = 0; c < 8 && text[i + c] != '\n'; ++c) { start |= std::uint64_t{static_cast<unsigned char>(text[i + c])} << (56 - 8 * c); }
+        (head ? heads : words).push_back({start, i});
+    }
+    const auto order = [&](std::vector<Word>& from, std::vector<std::uint32_t>& to) {
+        std::sort(std::execution::par, from.begin(), from.end(), [&](const Word& a, const Word& b) {
+            return a.start != b.start ? a.start < b.start : text.substr(a.at, text.find('\n', a.at) - a.at) < text.substr(b.at, text.find('\n', b.at) - b.at);
+        });
+        to.reserve(from.size());
+        for (const auto& word : from) { to.push_back(word.at); }
+    };
+    order(heads, heads_);
+    order(words, words_);
+}
+
+void Names::sort_places() {
+    std::vector<std::uint64_t> keys(count_);
+    const int index = std::bit_width(count_);
+    if (!people_.empty()) {
+        for (std::uint32_t i = 0; i < count_; ++i) { const auto s = spot(i); keys[i] = std::uint64_t{s.y * 4 / static_cast<std::uint32_t>(parts_)} << 54 | std::uint64_t{s.x} << index | i; }
+    } else {
+        // Every other bit from each axis. The last ones have to go when they and the entry need more than 64.
+        coarse_ = std::max(0, std::max(bitsX_, bitsY_) - (64 - index) / 2);
+        const auto spread = [](std::uint64_t v) {
+            for (const auto& [shift, mask] : {std::pair{16, 0x0000FFFF0000FFFFull}, {8, 0x00FF00FF00FF00FFull}, {4, 0x0F0F0F0F0F0F0F0Full}, {2, 0x3333333333333333ull}, {1, 0x5555555555555555ull}}) { v = (v | v << shift) & mask; }
+            return v;
+        };
+        for (std::uint32_t i = 0; i < count_; ++i) { const auto s = spot(i); keys[i] = (spread((s.y - top_) >> coarse_) << 1 | spread((s.x - left_) >> coarse_)) << index | i; }
+    }
+    std::sort(std::execution::par, keys.begin(), keys.end());
+    auto& sorted = people_.empty() ? near_ : bands_;
+    sorted.reserve(count_);
+    for (const auto key : keys) { sorted.push_back(static_cast<std::uint32_t>(key & ((std::uint64_t{1} << index) - 1))); }
+}
+
+// ---- The search
+
+std::span<const std::uint32_t> Names::range(const std::vector<std::uint32_t>& sorted, std::string_view wanted) const {
+    const auto start = [&](std::uint32_t at) { return std::string_view{folded_}.substr(at, wanted.size()); };
+    return {std::ranges::lower_bound(sorted, wanted, {}, start), std::ranges::upper_bound(sorted, wanted, {}, start)};
+}
+
+// Visits entries from near to far, a square of the map at a time, up to a distance that may shrink
+// on the way.
+template<class Visit> void Names::walk(double latitude, double longitude, double narrow, const double& reach, Visit&& visit) const {
+    struct Square { double away; std::uint32_t x, y, begin, end; int bits; };
+    const auto farther = [](const Square& a, const Square& b) { return a.away > b.away; };
+    std::vector<Square> squares;
+    const auto add = [&](std::uint32_t x, std::uint32_t y, int bits, std::uint32_t begin, std::uint32_t end) {
+        if (begin == end) { return; }
+        const double side = static_cast<double>(1u << bits) / parts_, west = static_cast<double>(left_ + x) / parts_ - 180, north = 90 - static_cast<double>(top_ + y) / parts_;
+        double across = std::numeric_limits<double>::max();
+        for (const double turn : {-360., 0., 360.}) { across = std::min(across, std::abs(longitude + turn - std::clamp(longitude + turn, west, west + side))); }
+        const double along = latitude - std::clamp(latitude, north - side, north);
+        squares.push_back({std::hypot(across * narrow, along) * degree, x, y, begin, end, bits});
+        std::ranges::push_heap(squares, farther);
+    };
+    add(0, 0, std::max(bitsX_, bitsY_), 0, count_);
+    while (!squares.empty() && squares.front().away <= reach) {
+        std::ranges::pop_heap(squares, farther);
+        const auto s = squares.back();
+        squares.pop_back();
+        if (s.end - s.begin <= 24 || s.bits <= coarse_) {
+            for (auto i = s.begin; i < s.end; ++i) { visit(near_[i]); }
+            continue;
+        }
+        // Its four quarters follow each other on the curve.
+        const int bits = s.bits - 1;
+        auto begin = s.begin;
+        for (std::uint32_t quarter = 0; quarter < 4; ++quarter) {
+            const auto end = quarter == 3 ? s.end : static_cast<std::uint32_t>(std::partition_point(near_.begin() + begin, near_.begin() + s.end, [&](std::uint32_t entry) {
+                const auto p = spot(entry);
+                return ((p.y - top_) >> bits & 1) * 2 + ((p.x - left_) >> bits & 1) <= quarter;
+            }) - near_.begin());
+            add(s.x + ((quarter & 1) << bits), s.y + ((quarter >> 1) << bits), bits, begin, end);
+            begin = end;
+        }
+    }
 }
 
 std::vector<Names::Hit> Names::search(std::string_view wanted, Point from, std::size_t limit) const {
     std::vector<Hit> hits;   // A heap with the worst of the best on top.
     if (wanted.empty() || !limit) { return hits; }
     const double lat = latitude(from.y), lon = from.x - 180, narrow = std::cos(lat * std::numbers::pi / 180);
-    const std::string_view text{folded_};
-    // Half of a country can be named "Road". Once enough are found, a street farther away than this,
-    // for each way to match, is not worth a closer look.
+    // Once enough are found, a street farther away than this is no better, for each way to match.
     std::array<double, 3> reach;
     reach.fill(std::numeric_limits<double>::max());
-    const auto consider = [&](int match, std::uint32_t entry) {
+    double farthest = reach[0];
+    std::array<bool, 3> common{};   // The ways that too many names match, left to the walk.
+    const auto consider = [&](std::size_t way, std::uint32_t entry) {
         const double away = kilometers(entry, lat, lon, narrow);
-        if (people_.empty() && away > reach[static_cast<std::size_t>(match)]) { return; }
-        const Hit hit{rate(match, people_.empty() ? streetPeople : people(entry), away), entry};
+        if (people_.empty() && away > reach[way]) { return; }
+        const Hit hit{rate(static_cast<int>(way), people_.empty() ? streetPeople : people(entry), away), entry};
         if (hits.size() == limit) {
             if (hit.score <= hits.front().score) { return; }
             std::ranges::pop_heap(hits, std::ranges::greater{}, &Hit::score);
@@ -344,35 +440,62 @@ std::vector<Names::Hit> Names::search(std::string_view wanted, Point from, std::
         hits.push_back(hit);
         std::ranges::push_heap(hits, std::ranges::greater{}, &Hit::score);
         if (hits.size() < limit) { return; }
-        for (std::size_t i = 0; i < reach.size(); ++i) { reach[i] = nearby * (std::exp2((fits[i] + std::log2(streetPeople + 200) - hits.front().score) / fading) - 1); }
+        farthest = 0;
+        for (std::size_t i = 0; i < reach.size(); ++i) {
+            reach[i] = nearby * (std::exp2((fits[i] + std::log2(streetPeople + 200) - hits.front().score) / fading) - 1);
+            if (common[i]) { farthest = std::max(farthest, reach[i]); }
+        }
     };
-    std::size_t line{};
-    for (auto at = text.find(wanted); at != text.npos;) {
-        const bool starts = !at || text[at - 1] == '\n';
-        if (!starts && letter(text[at - 1]) && !gapless(wanted)) { at = text.find(wanted, at + 1); continue; }
-        // The next match is usually a few lines on.
-        std::size_t step = 1;
-        while (line + step < foldedLines_.size() && foldedLines_[line + step] <= at) { line += step; step *= 2; }
-        while (step /= 2) { if (line + step < foldedLines_.size() && foldedLines_[line + step] <= at) { line += step; } }
-        const auto next = foldedLines_[line + 1];
-        const int way = !starts ? 2 : at + wanted.size() + 1 == next ? 0 : 1;
-        for (auto i = first_[line]; i < first_[line + 1]; ++i) { consider(way, i); }
-        at = text.find(wanted, next);
+    const auto consider_all = [&](std::size_t way, std::size_t name) { for (auto i = first_[name]; i < first_[name + 1]; ++i) { consider(way, i); } };
+
+    // The walk is quicker once one name in a hundred matches.
+    const auto few = std::max<std::size_t>(4000, foldedLines_.size() / 100);
+    const auto heads = range(heads_, wanted), words = range(words_, wanted);
+    common = {false, people_.empty() && heads.size() > few, people_.empty() && words.size() > few};
+    // A name that is the whole query ends right after it, so it comes first.
+    const auto whole = [&](std::uint32_t at) { return folded_[at + wanted.size()] == '\n'; };
+    for (const auto at : heads) {
+        const bool exact = whole(at);
+        if (!exact && common[1]) { break; }
+        consider_all(exact ? 0 : 1, foldedLines_.at(at));
+    }
+    if (!common[2]) {
+        for (const auto at : words) {
+            const auto name = foldedLines_.at(at);
+            // Not again for a word that is in it twice.
+            if (match(line(name).substr(0, at - foldedLines_[name] + wanted.size() - 1), wanted)) { continue; }
+            consider_all(2, name);
+        }
+    }
+    if (common[1] || common[2]) {
+        walk(lat, lon, narrow, farthest, [&](std::uint32_t entry) {
+            const auto way = match(line(first_.at(entry)), wanted);
+            if (way && common[static_cast<std::size_t>(*way)]) { consider(static_cast<std::size_t>(*way), entry); }
+        });
     }
     std::ranges::sort_heap(hits, std::ranges::greater{}, &Hit::score);
     return hits;
 }
 
 std::optional<std::uint32_t> Names::around(Point from) const {
-    constexpr double reach = .3;   // Degrees to the north and south.
-    const double lat = latitude(from.y), lon = from.x - 180, narrow = std::cos(lat * std::numbers::pi / 180);
-    const auto y = [&](std::uint32_t entry) { return 90 - static_cast<double>(spot(entry).y) / parts_; };
+    constexpr double reach = .27;   // Degrees, thirty kilometers.
+    const double lat = latitude(from.y), lon = from.x - 180, narrow = std::max(.05, std::cos(lat * std::numbers::pi / 180));
+    const auto band = [&](std::uint32_t entry) { return static_cast<int>(spot(entry).y * 4 / static_cast<std::uint32_t>(parts_)); };
+    const auto east = [&](std::uint32_t entry) { return static_cast<double>(spot(entry).x) / parts_ - 180; };
     std::optional<std::uint32_t> best;
     double closest = 12;   // In radii of a town.
-    for (auto at = std::ranges::lower_bound(north_, -(lat + reach), {}, [&](auto entry) { return -y(entry); }); at != north_.end() && y(*at) > lat - reach; ++at) {
-        const double radius = .3 + std::sqrt(people(*at) / 12000);   // Four thousand people to a square kilometer.
-        const double away = kilometers(*at, lat, lon, narrow) / radius;
-        if (away < closest) { closest = away; best = *at; }
+    if (bands_.empty()) { return best; }
+    for (int b = static_cast<int>((90 - lat - reach) * 4); b <= static_cast<int>((90 - lat + reach) * 4); ++b) {
+        for (const double turn : {-360., 0., 360.}) {
+            const double west = lon + turn - reach / narrow, end = lon + turn + reach / narrow;
+            if (end < -180 || west > 180) { continue; }
+            auto at = std::ranges::partition_point(bands_, [&](std::uint32_t entry) { const int there = band(entry); return there < b || (there == b && east(entry) < west); });
+            for (; at != bands_.end() && band(*at) == b && east(*at) <= end; ++at) {
+                const double away = kilometers(*at, lat, lon, narrow);
+                const double radius = .3 + std::sqrt(people(*at) / 12000);   // Four thousand people to a square kilometer.
+                if (away < 30 && away / radius < closest) { closest = away / radius; best = *at; }
+            }
+        }
     }
     return best;
 }
