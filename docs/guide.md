@@ -363,6 +363,12 @@ reaches it. A press, a key, the wheel, or the pointer leaving hides it, and it s
 only after the pointer or focus moves on. The text is also the element's UI Automation help
 text when its accessibility description has none, so icon-only controls are described.
 
+Use `findBar->set_collapsed(true)` to hide a subtree without removing it. Its slot,
+gap and Tab stops disappear. Collapse clears focus and capture, and hides the subtree
+from UI Automation navigation. `collapsed()` reports the element's own flag. Showing
+a parent leaves independently collapsed children hidden. Use `set_clip` instead to
+keep the reserved space.
+
 Stack and flex containers align their children. `crossAlign` places them across the axis:
 `stretch` (the default) fills it, while `start`, `center` and `end` keep each child at its
 measured breadth there, at most the container's. `set_align` on a child overrides its

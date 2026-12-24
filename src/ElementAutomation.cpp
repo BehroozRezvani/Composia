@@ -72,6 +72,7 @@ bool ElementAutomation::exposed(Element& e) noexcept {
 }
 
 Element* ElementAutomation::first(Element& e, bool last) noexcept {
+    if (e.collapsed()) { return nullptr; }
     if (exposed(e)) {
         return &e;
     }

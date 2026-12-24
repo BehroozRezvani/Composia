@@ -109,7 +109,7 @@ bool ElementTree::update_hover(Element* next) {
     leave_hover(common);
     for (auto it = path.rbegin(); it != path.rend(); ++it) {
         auto& element = *it->element;
-        if (revision != hoverRevision_ || element.tree_ != this || element.parent_ != hovered_) { break; }
+        if (revision != hoverRevision_ || element.tree_ != this || element.collapsed_ || element.parent_ != hovered_) { break; }
         hovered_ = &element;
         element.hover_ = true;
         element.on_hover_changed(true);

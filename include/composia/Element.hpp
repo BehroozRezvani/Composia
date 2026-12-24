@@ -61,6 +61,10 @@ public:
     // Optional local clip, shared by painting, pointer hit testing and hosted descendants.
     // Layout keeps the full size, including the part outside the clip.
     void set_clip(std::optional<layout::Rect>);
+    // Keep this subtree attached but omit it from layout, painting, input and automation
+    // navigation. Collapsing releases focus and capture. The flag is local to this element.
+    void set_collapsed(bool);
+    [[nodiscard]] bool collapsed() const noexcept { return collapsed_; }
     void set_z_index(int);
     void set_focusable(bool);
     [[nodiscard]] bool focusable() const noexcept { return focusable_; }
@@ -69,7 +73,7 @@ public:
     // where it was. The keyboard still reaches the element.
     void set_focus_on_press(bool value) noexcept { focusOnPress_ = value; }
     void set_enabled(bool);
-    [[nodiscard]] bool enabled() const noexcept; // Includes retained ancestors.
+    [[nodiscard]] bool enabled() const noexcept; // False under a disabled or collapsed ancestor, or when collapsed.
     [[nodiscard]] bool interactive() const noexcept; // Also checks the host HWND.
     void set_accessibility(ElementAccessibility);
     void clear_accessibility();
@@ -194,7 +198,7 @@ private:
     Element* last_descendant() noexcept;
     Element* adjacent(bool backwards) noexcept;
 
-    bool observeLayout_{}, hover_{}, available_{true};
+    bool observeLayout_{}, hover_{}, available_{true}, collapsed_{};
     Element* parent_{};
     std::unique_ptr<ElementAccessibility> accessibility_;
     std::wstring tooltip_;

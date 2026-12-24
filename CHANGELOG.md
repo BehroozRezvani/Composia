@@ -13,6 +13,8 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Added
 
+- `Element::set_collapsed` hides a subtree without removing it or reserving layout space.
+
 - A top-level `Window` can be borderless, fixed or resizable. `set_frame_hit_test` gives
   Windows a drag area and a maximize button for Snap Layouts. `set_shape` clips the window
   and its input to rectangles in DIPs.

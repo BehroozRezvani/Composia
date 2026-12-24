@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <ranges>
 #include <stdexcept>
 
 namespace composia {
@@ -57,6 +58,7 @@ void Element::set_layout(ElementLayout value) {
 Size Element::measure_content(Size) const { return preferred_; }
 
 Size Element::measure(Size available) {
+    if (collapsed_) { return {}; }
     if (!measureDirty_ && constraint_.width == available.width && constraint_.height == available.height) {
         return desired_;
     }
@@ -80,6 +82,7 @@ Size Element::measure(Size available) {
 }
 
 void Element::arrange(layout::Rect box) {
+    if (collapsed_) { arrangeDirty_ = measureDirty_ = false; return; }
     box.x += offset_.x;
     box.y += offset_.y;
     const bool resized = bounds_.width != box.width || bounds_.height != box.height;
@@ -100,7 +103,8 @@ void Element::arrange(layout::Rect box) {
 }
 
 Size Element::layout_children(Size available, bool arranging, layout::Point origin) try {
-    if (children_.empty()) {
+    auto children = children_ | std::views::filter([](const auto& child) { return !child->collapsed_; });
+    if (children.empty()) {
         scrollLimit_ = 0;
         if (arranging) { scrollOffset_ = 0; }
         return {};
@@ -111,7 +115,7 @@ Size Element::layout_children(Size available, bool arranging, layout::Point orig
     if (kind == overlay || kind == canvas) {
         Size result{};
         if (kind == canvas && !arranging) { return result; } // The canvas supplies its own extent.
-        for (auto& child : children_) {
+        for (auto& child : children) {
             const auto size = child->measure(available);
             result.width = std::max(result.width, size.width);
             result.height = std::max(result.height, size.height);
@@ -125,31 +129,31 @@ Size Element::layout_children(Size available, bool arranging, layout::Point orig
 
     if (kind == grid) {
         const auto columns = layout_.columns;
-        const auto count = children_.size();
         float cellWidth{};
         if (std::isfinite(available.width)) {
             cellWidth = std::max(0.0f, available.width - static_cast<float>(columns - 1) * gap) / static_cast<float>(columns);
         } else {
-            for (auto& child : children_) {
+            for (auto& child : children) {
                 cellWidth = std::max(cellWidth, child->measure({unbounded, unbounded}).width);
             }
         }
         float y{}, preferredWidth{};
-        for (std::size_t first = 0; first < count;) {
-            const auto end = first + std::min(columns, count - first);
+        for (auto first = children.begin(); first != children.end();) {
+            auto end = first;
             float height{};
-            for (auto i = first; i < end; ++i) {
-                const auto size = children_[i]->measure({cellWidth, unbounded});
+            for (std::size_t i = 0; i < columns && end != children.end(); ++i, ++end) {
+                const auto size = (*end)->measure({cellWidth, unbounded});
                 height = std::max(height, size.height);
                 preferredWidth = std::max(preferredWidth, size.width);
             }
             if (arranging) {
-                for (auto i = first; i < end; ++i) {
-                    children_[i]->arrange({origin.x + static_cast<float>(i - first) * (cellWidth + gap), origin.y + y, cellWidth, height});
+                std::size_t column{};
+                for (auto i = first; i != end; ++i, ++column) {
+                    (*i)->arrange({origin.x + static_cast<float>(column) * (cellWidth + gap), origin.y + y, cellWidth, height});
                 }
             }
             y += height;
-            if (end < count) { y += gap; }
+            if (end != children.end()) { y += gap; }
             first = end;
         }
         return {static_cast<float>(columns) * preferredWidth + static_cast<float>(columns - 1) * gap, y};
@@ -186,16 +190,16 @@ Size Element::layout_children(Size available, bool arranging, layout::Point orig
         return layout_.viewportLength ? size(*layout_.viewportLength, cross(extent)) : extent;
     }
 
-    const double gaps = static_cast<double>(children_.size() - 1) * gap;
-    const double room = std::max(0.0, static_cast<double>(main(available)) - gaps);
-    const bool allocate = arranging || (kind == flex && std::isfinite(room));
+    const bool allocate = arranging || (kind == flex && std::isfinite(main(available)));
     // A bounded flex measures at the allocated length below. Reuse the intrinsic length
     // of a clean child so that an unchanged allocation keeps its whole subtree measured.
     // Without an allocation we need the intrinsic breadth too.
     const bool reuse = kind == flex && allocate && cross(available) == basisCross_;
     double bases{}, weights{};
+    std::size_t count{};
     float breadth{};
-    for (auto& child : children_) {
+    for (auto& child : children) {
+        ++count;
         if (!reuse || child->measureDirty_ || child->basis_ < 0) {
             child->basis_ = main(child->measure(intrinsic));
         }
@@ -204,6 +208,8 @@ Size Element::layout_children(Size available, bool arranging, layout::Point orig
         if (!allocate) { breadth = std::max(breadth, cross(child->desired_)); }
     }
     basisCross_ = cross(available);
+    const double gaps = static_cast<double>(count - 1) * gap;
+    const double room = std::max(0.0, static_cast<double>(main(available)) - gaps);
     const double free = room - bases;
     float start{};
     // Room the children leave (no flex weight takes it) goes before them, around them, or after them.
@@ -212,7 +218,7 @@ Size Element::layout_children(Size available, bool arranging, layout::Point orig
         else if (layout_.mainAlign == layout::Align::end) { start = static_cast<float>(free); }
     }
     if (allocate) {
-        for (auto& child : children_) {
+        for (auto& child : children) {
             double length = child->basis_;
             if (kind == flex) {
                 if (free < 0 && bases > 0) { length *= room / bases; }

@@ -718,7 +718,47 @@ int alignment(const testing::Options&) {
     return 0;
 }
 
+int collapsed(const testing::Options&) {
+    auto panel = std::make_shared<Element>(ElementLayout{Kind::stack, Axis::vertical, 2});
+    for (int i = 0; i < 10; ++i) { panel->add(leaf(20, 10)); }
+    auto item = panel->children()[4];
+    struct Target final : Element {
+        using Element::capture_pointer;
+        bool lost{};
+        void on_capture_lost() noexcept override { lost = true; }
+    };
+    auto target = std::make_shared<Target>();
+    target->set_focusable(true);
+    item->add(target);
+    ElementTree tree(panel);
+    tree.set_viewport({160, 160});
+    tree.pointer({PointerEvent::Kind::move, {5, 49}});
+    require(target->hovered() && target->request_focus() && target->capture_pointer(), "Missing focus or capture");
+    (void)tree.take_dirty_bounds();
+    item->set_collapsed(true);
+    require(!target->hovered() && !target->focused() && target->lost && !target->interactive(), "Hidden input survived");
+    require(tree.take_dirty_bounds() && tree.hit_test({5, 49}) == panel->children()[5].get() &&
+            panel->desired_size().height == 106 && !tree.next_focus() && !target->request_focus(),
+            "A collapsed child took a gap or broke ordered hit testing");
+    require(item->parent() == panel.get() && target->viewport_bounds(true).height == 0, "Collapsed subtree was detached or visible");
+    item->set_preferred_size({20, 18});
+    tree.update_layout();
+    item->set_collapsed(false);
+    tree.update_layout();
+    require(item->bounds().height == 18 && target->hovered() && tree.next_focus() == target.get(), "Did not restore changed subtree");
+    panel->set_layout({Kind::grid, Axis::vertical, 2, 3});
+    item->set_collapsed(true);
+    tree.update_layout();
+    require(panel->children()[5]->bounds().x == 54 && panel->children()[5]->bounds().y == 12,
+            "Collapsed item occupied a grid cell");
+    panel->set_collapsed(true);
+    require(!tree.hit_test({1, 1}), "Collapsed root accepted input");
+    panel->set_collapsed(false);
+    require(tree.hit_test({1, 1}) == panel->children()[0].get() && item->collapsed(), "Lost nested collapse");
+    return 0;
+}
+
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"layout", arrangement}, {"alignment", alignment}, {"routing", routing}, {"clipping", clipping}, {"cursors", cursors}, {"layout-hooks", layout_hooks}, {"damage", damage},
-        {"context-menu", context_menu}, {"hover", hover}});
+        {"context-menu", context_menu}, {"hover", hover}, {"collapsed", collapsed}});
 }

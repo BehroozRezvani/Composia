@@ -176,9 +176,26 @@ void Element::set_focusable(bool value) {
 
 bool Element::enabled() const noexcept {
     for (auto* p = this; p; p = p->parent_) {
-        if (!p->enabled_ || !p->available_) { return false; }
+        if (!p->enabled_ || !p->available_ || p->collapsed_) { return false; }
     }
     return true;
+}
+
+void Element::set_collapsed(bool value) {
+    check_mutation();
+    if (collapsed_ == value) { return; }
+    const auto keep = tree_ ? tree_->reference(this) : nullptr;
+    invalidate();
+    collapsed_ = value;
+    if (value) { bounds_ = {}; desired_ = {}; }
+    // Hidden children can stay dirty through a complete layout of their parent.
+    // Propagate explicitly when showing, even if the old and new slots coincide.
+    if (parent_) { parent_->orderDirty_ = true; }
+    measureDirty_ = arrangeDirty_ = false;
+    mark_layout(true);
+    enabled_changed();
+    if (tree_ && collapsed_ && hover_) { tree_->update_hover(parent_); }
+    ElementAutomation::structure(parent_ ? *parent_ : *this, !parent_);
 }
 
 void Element::set_enabled(bool value) {
@@ -234,6 +251,7 @@ bool Element::focus_visible() const noexcept {
 void Element::update_host_layout() { if (tree_) { tree_->update_layout(); } }
 
 Rect Element::local_clip() const noexcept {
+    if (collapsed_) { return {}; }
     const Rect box{0, 0, bounds_.width, bounds_.height};
     return clip_ ? intersection(box, *clip_) : box;
 }
@@ -310,6 +328,7 @@ std::span<Element* const> Element::visible_children(Rect local, bool point) {
         order_.clear();
         order_.reserve(children_.size());
         for (auto& child : children_) {
+            if (child->collapsed_) { continue; }
             order_.push_back(child.get());
             if (child->z_ || (vertical ? child->offset_.y : child->offset_.x) != 0) { orderedBands_ = false; }
         }
@@ -438,7 +457,7 @@ void ElementTree::update_layout() {
             }
             while (!layoutCallbacks_.empty()) {
                 const auto e = layoutCallbacks_.back();
-                if (e->tree_ == this && e->observeLayout_) { e->on_layout_updated(); }
+                if (e->tree_ == this && e->observeLayout_ && !e->collapsed_) { e->on_layout_updated(); }
                 layoutCallbacks_.pop_back();
             }
             if (!root_->arrangeDirty_) { break; }
