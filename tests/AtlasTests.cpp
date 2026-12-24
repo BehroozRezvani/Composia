@@ -131,6 +131,15 @@ int trips(const testing::Options&) {
     require(atlas::read_gpx("<!DOCTYPE gpx [<!ENTITY a \"b\">]><gpx><wpt lat=\"1\" lon=\"2\"/></gpx>").empty(), "A document type was accepted");
     require(atlas::read_gpx("<html>lat=\"1\" lon=\"2\"</html>").empty() && atlas::read_gpx("<gpx><rtept lat=\"1\"").empty() && atlas::read_gpx("").empty(),
             "A file that is not GPX gave a trip");
+
+    // What is kept between runs.
+    atlas::Kept kept{trip, {{at(35.6897, 139.6922), L"T\u014Dky\u014D"}}, {trip.stops()[0]}, atlas::View{{}, at(10, 20), 12.5}, false};
+    const auto again = atlas::read_kept(atlas::write_kept(kept));
+    require(again.trip.stops().size() == 3 && again.saved.size() == 1 && again.saved[0].name == L"T\u014Dky\u014D" && again.recent.size() == 1 &&
+            again.view && again.view->zoom == 12.5 && std::abs(again.view->center.x - 200) < 1e-5 && !again.streets, "The saved state changed");
+    const auto damaged = atlas::read_kept("view 1\nstop 200 0 x\nstop 1 2\nnew-thing 4\n\nsaved a b c\nview 5 5 0\nrecent 3 4 Named place\r\n");
+    require(damaged.trip.stops().size() == 1 && damaged.saved.empty() && !damaged.view && damaged.recent.size() == 1 &&
+            damaged.recent[0].name == L"Named place" && damaged.streets, "A damaged file was not read as far as it goes");
     return 0;
 }
 
@@ -138,10 +147,10 @@ int planning(const testing::Options& options) {
     testing::reset_keyboard();
     const auto folder = std::filesystem::temp_directory_path() / (L"composia-atlas-" + std::to_wstring(GetCurrentProcessId()));
     const auto cleanup = wil::scope_exit([&] { std::error_code error; std::filesystem::remove_all(folder, error); });
-    const auto route = folder / L"trip.gpx";
+    const auto file = folder / L"atlas.txt", route = folder / L"trip.gpx";
     Application app{options.warp};
     {
-        atlas::Atlas window{app, false};
+        atlas::Atlas window{app, false, file};
         window.show(SW_SHOWNOACTIVATE);
         auto& root = window.elements().root();
         auto& map = dynamic_cast<atlas::Map&>(*root.children().front());
@@ -210,8 +219,17 @@ int planning(const testing::Options& options) {
         PostMessageW(popup, WM_KEYDOWN, VK_RETURN, 1);
         settle();
         require(!IsWindowVisible(popup), "Choosing did not close the menu");
+        find<controls::List>(root);
+        press(L"Browse places");
+        require(find<controls::List>(root)->select(42), "A place cannot be selected");
+        press(L"Bookmark");
         THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd()));
         window.rethrow_callback_error();
+    }
+    {
+        atlas::Atlas window{app, false, file};
+        auto& map = dynamic_cast<atlas::Map&>(*window.elements().root().children().front());
+        require(map.trip().stops().size() == 3 && map.trip().stops()[1].name == L"Vienna" && map.world.places[42].saved, "The trip or a bookmark did not outlive the program");
     }
     app.close();
     return 0;

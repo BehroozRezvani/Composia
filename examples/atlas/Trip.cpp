@@ -23,6 +23,13 @@ std::string narrow(std::wstring_view text) {
     WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), bytes.data(), size, nullptr, nullptr);
     return bytes;
 }
+std::wstring widen(std::string_view bytes) {
+    if (bytes.empty()) { return {}; }
+    const int size = MultiByteToWideChar(CP_UTF8, 0, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0);
+    std::wstring text(static_cast<std::size_t>(size), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, bytes.data(), static_cast<int>(bytes.size()), text.data(), size);
+    return text;
+}
 
 std::string escape(std::wstring_view text) {
     std::string out;
@@ -57,6 +64,10 @@ std::optional<double> attribute(IXmlReader& reader, const wchar_t* name) {
     const auto result = number(narrow(value));
     LOG_IF_FAILED(reader.MoveToElement());
     return result;
+}
+
+std::string line(std::string_view name, const Stop& stop) {
+    return std::format("{} {:.6f} {:.6f} {}\n", name, latitude(stop.at.y), stop.at.x - 180, narrow(stop.name));
 }
 }
 
@@ -155,6 +166,46 @@ Trip read_gpx(std::string_view text) {
     }
     const auto first = std::ranges::find_if(found, [](const Trip& trip) { return !trip.empty(); });
     return first == found.end() ? Trip{} : std::move(*first);
+}
+
+std::string write_kept(const Kept& kept) {
+    std::string out = std::format("streets {}\n", kept.streets ? 1 : 0);
+    if (kept.view) { out += std::format("view {:.6f} {:.6f} {:.4f}\n", latitude(kept.view->center.y), kept.view->center.x - 180, kept.view->zoom); }
+    for (const auto& stop : kept.trip.stops()) { out += line("stop", stop); }
+    for (const auto& stop : kept.saved) { out += line("saved", stop); }
+    for (const auto& stop : kept.recent) { out += line("recent", stop); }
+    return out;
+}
+
+Kept read_kept(std::string_view text) {
+    Kept kept;
+    while (!text.empty()) {
+        const auto end = std::min(text.find('\n'), text.size());
+        auto rest = text.substr(0, end);
+        text.remove_prefix(std::min(end + 1, text.size()));
+        if (rest.ends_with('\r')) { rest.remove_suffix(1); }
+        const auto word = [&] {
+            const auto stop = std::min(rest.find(' '), rest.size());
+            const auto first = rest.substr(0, stop);
+            rest.remove_prefix(std::min(stop + 1, rest.size()));
+            return first;
+        };
+        const auto name = word();
+        if (name == "streets") { kept.streets = word() != "0"; continue; }
+        if (name != "view" && name != "stop" && name != "saved" && name != "recent") { continue; }
+        const auto lat = number(word()), lon = number(word());
+        const auto where = point(lat, lon);
+        if (!where) { continue; }
+        if (name == "view") {
+            if (const auto zoom = number(word()); zoom && *zoom >= 1) { kept.view = View{{}, *where, *zoom}; }
+            continue;
+        }
+        Stop stop{*where, widen(rest)};
+        if (name == "stop" && kept.trip.stops().size() < stopLimit) { kept.trip.add(std::move(stop)); }
+        else if (name == "saved" && kept.saved.size() < stopLimit) { kept.saved.push_back(std::move(stop)); }
+        else if (name == "recent" && kept.recent.size() < 12) { kept.recent.push_back(std::move(stop)); }
+    }
+    return kept;
 }
 
 bool write_file(const std::filesystem::path& path, std::string_view bytes) noexcept {

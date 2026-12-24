@@ -42,6 +42,16 @@ private:
 [[nodiscard]] std::string write_gpx(const Trip&);
 [[nodiscard]] Trip read_gpx(std::string_view);
 
+// What Atlas keeps between runs. Places are stored by name and position, so a new data set
+// keeps the bookmarks it still has.
+struct Kept {
+    Trip trip;
+    std::vector<Stop> saved, recent;
+    std::optional<View> view;
+    bool streets{true};
+};
+[[nodiscard]] std::string write_kept(const Kept&);
+[[nodiscard]] Kept read_kept(std::string_view);
 // Replace a file in one step. False leaves the old one.
 [[nodiscard]] bool write_file(const std::filesystem::path&, std::string_view bytes) noexcept;
 [[nodiscard]] std::string read_file(const std::filesystem::path&);   // Empty for a missing or huge file.

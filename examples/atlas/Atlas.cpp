@@ -178,7 +178,7 @@ std::filesystem::path choose_trip(HWND owner, bool save) {
     return path.get();
 }
 
-Atlas::Atlas(Application& app, bool online)
+Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
     : ElementWindow(app, L"Composia Atlas", 1120, 664,
           std::make_shared<ui::StyleScope>(std::nullopt, ElementLayout{Kind::canvas})),
       map_(std::make_shared<Map>(app)), rail_(std::make_shared<Surface>(0)),
@@ -186,7 +186,8 @@ Atlas::Atlas(Application& app, bool online)
       layers_(std::make_shared<ui::Toggle>(L"Street layer", online)),
       search_(std::make_shared<TextBox>(TextBox::Options{.name=L"Search Atlas", .maxLength=96})),
       results_(std::make_shared<ui::List>(L"Places", ui::Items{}, 36, 64)),
-      save_(button(L"Bookmark", 0, Face::action, [this] { bookmark(); })) {
+      save_(button(L"Bookmark", 0, Face::action, [this] { bookmark(); })), file_(std::move(file)),
+      pause_(app, [this] { keep(); }) {
     map_->streets = online;
     if (online) { map_->source = std::make_unique<Tiles>(hwnd()); }
     composition_target().root().Children().InsertAtBottom(map_->layer);
@@ -337,6 +338,7 @@ Atlas::Atlas(Application& app, bool online)
     }));
     map_->tripChanged = [this] {
         if (panel_ == Panel::trip) { list_stops(results_->selected()); }
+        pause_.start(std::chrono::seconds{1});
     };
     map_->menu = [this](const ContextMenuEvent& e, Point p) { map_menu(e, p); };
     connections_.push_back(search_->on_text_changed([this] {
@@ -360,6 +362,7 @@ Atlas::Atlas(Application& app, bool online)
             std::erase(recent_, id);
             recent_.insert(recent_.begin(), id);
             if (recent_.size() > 12) { recent_.pop_back(); }
+            pause_.start(std::chrono::seconds{1});
         }
         map_->locate(place);
     }));
@@ -387,6 +390,11 @@ Atlas::Atlas(Application& app, bool online)
         }
         return false;
     }));
+    connections_.push_back(on_destroy([this] {
+        pause_.stop();
+        keep();
+    }));
+    restore();
     on_resize();
     on_appearance_changed();
 }
@@ -553,6 +561,37 @@ void Atlas::map_menu(const ContextMenuEvent& e, Point p) {
 
 // ---- Between runs
 
+void Atlas::keep() {
+    if (file_.empty()) { return; }
+    Kept kept{map_->trip(), {}, {}, map_->view, map_->streets || !map_->source};
+    const auto& places = map_->world.places;
+    for (const auto& place : places) { if (place.saved) { kept.saved.push_back({place.at, place.name}); } }
+    for (const auto id : recent_) { kept.recent.push_back({places[id].at, places[id].name}); }
+    // A worker writes, after the write before it has finished.
+    writer_ = std::jthread{[file = file_, bytes = write_kept(kept)] {
+        if (!write_file(file, bytes)) { OutputDebugStringW(L"Atlas could not keep its state.\n"); }
+    }};
+}
+
+void Atlas::restore() {
+    if (file_.empty()) { return; }
+    const auto kept = read_kept(read_file(file_));
+    auto& places = map_->world.places;
+    // The same name can be a city and a country, or two cities.
+    const auto find = [&](const Stop& stop) {
+        const auto found = std::ranges::find_if(places, [&](const Place& p) { return p.name == stop.name && distance(p.at, stop.at) < 5; });
+        return found == places.end() ? std::optional<std::size_t>{} : static_cast<std::size_t>(found - places.begin());
+    };
+    for (const auto& stop : kept.saved) {
+        if (const auto id = find(stop)) { places[*id].saved = true; }
+        else { places.push_back({stop.at, 11, stop.label(), L"Pin", true}); }
+    }
+    for (const auto& stop : kept.recent) { if (const auto id = find(stop)) { recent_.push_back(*id); } }
+    if (kept.view) { map_->view.center = kept.view->center; map_->view.zoom = kept.view->zoom; }
+    if (!kept.streets && map_->source) { layers_->set_checked(false); }
+    if (!kept.trip.empty()) { map_->set_trip(kept.trip); }
+}
+
 void Atlas::go() {
     display(Panel::places);
     if (matches_.empty()) { return; }
@@ -629,6 +668,7 @@ void Atlas::bookmark() {
         place.saved = !place.saved;
         filter(id);
         map_->refresh();
+        pause_.start(std::chrono::seconds{1});
     }
 }
 

@@ -5,7 +5,9 @@
 #include <composia/Controls.hpp>
 #include <composia/ElementWindow.hpp>
 #include <composia/TextBox.hpp>
+#include <composia/Timer.hpp>
 #include <composia/VirtualSurface.hpp>
+#include <thread>
 
 namespace atlas {
 class Map final : public composia::Element {
@@ -74,7 +76,8 @@ private:
 
 class Atlas final : public composia::ElementWindow {
 public:
-    explicit Atlas(composia::Application&, bool online = true);
+    // Bookmarks, the trip and the view are kept in the file. Without one they last the session.
+    explicit Atlas(composia::Application&, bool online = true, std::filesystem::path file = {});
     ~Atlas() override;
     // Asks for a file with the system dialog when the path is empty.
     void export_trip(std::filesystem::path = {});
@@ -94,6 +97,8 @@ private:
     void remove_stop();
     void map_menu(const composia::ContextMenuEvent&, Point);
     void choose_tools();
+    void keep();
+    void restore();
     void message(const std::wstring&);
     void on_paint() override;
     void on_appearance_changed() override;
@@ -106,10 +111,13 @@ private:
     std::shared_ptr<composia::controls::List> results_;
     std::shared_ptr<composia::controls::Button> save_, web_, up_, down_, remove_, export_, import_, shut_;
     std::unique_ptr<composia::controls::ContextMenu> menu_;
+    std::filesystem::path file_;
+    composia::Timer pause_;
     Panel panel_{Panel::closed};
     std::vector<std::size_t> recent_;
     std::optional<std::wstring> lastQuery_;
     std::vector<std::size_t> matches_;
     std::vector<composia::Connection> connections_;
+    std::jthread writer_;
 };
 }

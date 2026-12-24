@@ -15,10 +15,10 @@ the embedded Natural Earth map.
   paste decimal coordinates such as `51.5074, -0.1278`. Enter selects the
   first match. Use the arrows to browse. **Cities** and **Countries** open
   the local indexes. Escape or a click on the map closes the results.
-- **Bookmark** adds a result to **Saved** for this session. Press it again
-  to remove it. **Recent** lists the last twelve places you chose from the
-  local index. The target button above the zoom controls returns to the
-  selected place, or to the world view when nothing is selected.
+- **Bookmark** adds a result to **Saved**. Press it again to remove it.
+  **Recent** lists the last twelve places you chose from the local index. The
+  target button above the zoom controls returns to the selected place, or to
+  the world view when nothing is selected.
 - Click the map to add a stop, or use **Add stop** or Enter on the map to
   mark the center. A stop on a city takes its name. Drag a stop to move it.
   Undo or Backspace removes the last one.
@@ -29,6 +29,8 @@ the embedded Natural Earth map.
   units of your region. The lines sketch the trip and do not follow roads.
 - Right-click the map to add or remove a stop, center the map or copy the
   coordinates of that point.
+- Bookmarks, the trip and the view are kept in
+  `%LOCALAPPDATA%\Composia\Atlas` for the next start.
 - **Web search ↗** sends the search text to OpenStreetMap in your browser.
   The directions arrow in the search bar opens the last stop, selected
   place or map center. With two or more stops it requests directions
