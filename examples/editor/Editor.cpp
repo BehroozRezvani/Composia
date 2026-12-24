@@ -244,9 +244,7 @@ void Editor::build_tools() {
             for (const auto command : commands) { entries.push_back(entry(command)); }
             if (const auto from = place_of->lock()) { menu_.show(*this, from->viewport_bounds(), name, std::move(entries), focus_visible()); }
         });
-        auto a = *button->accessibility();
-        a.name = name;
-        button->set_accessibility(std::move(a));
+        button->set_name(name);
         button->set_tooltip(name);
         *place_of = button;
     };

@@ -650,16 +650,10 @@ void Atlas::show_layer(Layer choice) {
 void Atlas::name_maps() {
     const bool areas = offline_ && !offline_->areas().empty();
     map_->closer = available(Layer::streets) ? L"Choose Streets to look closer" : areas ? L"Choose Drawn to look closer" : L"";
-    const auto name = [](Element& element, std::wstring value) {
-        auto a = *element.accessibility();
-        a.name = std::move(value);
-        element.set_accessibility(std::move(a));
-    };
-    name(*layers_, std::wstring{L"Map: "} + layerNames[static_cast<std::size_t>(layer_)]);
-    name(*credit_, layer_ == Layer::drawn ? L"OpenFreeMap \u00A9 OpenMapTiles Data from OpenStreetMap" :
+    layers_->set_name(std::wstring{L"Map: "} + layerNames[static_cast<std::size_t>(layer_)]);
+    credit_->set_name(layer_ == Layer::drawn ? L"OpenFreeMap \u00A9 OpenMapTiles Data from OpenStreetMap" :
         areas ? L"\u00A9 OpenStreetMap contributors \u00A9 OpenMapTiles" : L"\u00A9 OpenStreetMap contributors");
     layers_->set_tooltip(L"Choose the map");
-    layers_->invalidate();
     on_resize();
 }
 
@@ -693,10 +687,7 @@ void Atlas::list_areas(std::optional<std::size_t> select) {
         return areas_[i].name.empty() ? std::wstring{!i && progress_.state == Offline::State::running ? L"Downloading\u2026" : L"Unfinished"} : areas_[i].whole ? areas_[i].name : areas_[i].name + L" (part)";
     }}, select);
     drop_->set_enabled(select && !running);
-    auto a = *fetch_->accessibility();
-    a.name = running ? L"Stop" : L"Download this area";
-    fetch_->set_accessibility(std::move(a));
-    fetch_->invalidate();
+    fetch_->set_name(running ? L"Stop" : L"Download this area");
     name_country();
     arrange_results();
     sheet_->invalidate();
@@ -786,14 +777,9 @@ void Atlas::name_country() {
     const auto* pack = gazetteer_.offer(inView_);
     const bool here = std::ranges::contains(kept_, inView_);
     const auto name = country_name(inView_);
-    auto a = *names_->accessibility();
-    const auto title = !coming_.empty() ? L"Stop the street names" : !pack ? L"No street names for this place" :
-        L"Street names: " + name + (here ? L", here already" : L", " + size_text(pack->bytes));
+    names_->set_name(!coming_.empty() ? L"Stop the street names" : !pack ? L"No street names for this place" :
+        L"Street names: " + name + (here ? L", here already" : L", " + size_text(pack->bytes)));
     names_->set_enabled(!coming_.empty() || (pack && !here));
-    if (a.name == title) { return; }
-    a.name = title;
-    names_->set_accessibility(std::move(a));
-    names_->invalidate();
 }
 
 void Atlas::download_names() {
@@ -830,10 +816,7 @@ void Atlas::named(Gazetteer::State state, std::size_t bytes) {
     // The card that asked goes on to say how it went.
     offerText_ = notice_;
     accept_->set_enabled(false);
-    auto a = *decline_->accessibility();
-    a.name = state == State::running ? L"Stop" : L"Close";
-    decline_->set_accessibility(std::move(a));
-    decline_->invalidate();
+    decline_->set_name(state == State::running ? L"Stop" : L"Close");
     offer_->invalidate();
 }
 
@@ -944,12 +927,7 @@ void Atlas::say_way(std::wstring text, std::wstring button) {
             sheet_->remove(*guide_);
         }
     }
-    if (!button.empty() && guide_->name() != button) {
-        auto a = *guide_->accessibility();
-        a.name = std::move(button);
-        guide_->set_accessibility(std::move(a));
-        guide_->invalidate();
-    }
+    if (!button.empty()) { guide_->set_name(std::move(button)); }
     if (panel_ == Panel::trip) { arrange_results(); }
     sheet_->invalidate();
 }

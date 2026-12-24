@@ -122,9 +122,7 @@ void FindBar::set_replacing(bool value) {
     if (value == replacing_) { return; }
     replacing_ = value;
     if (value) { add(second_); } else { remove(*second_); }
-    auto a = *expand_->accessibility();
-    a.name = value ? L"Hide replace" : L"Show replace";
-    expand_->set_accessibility(std::move(a));
+    expand_->set_name(value ? L"Hide replace" : L"Show replace");
     expand_->set_renderer(button_renderer(&theme_, {.icon = value ? glyph::up : glyph::down, .size = 10}));
 }
 
