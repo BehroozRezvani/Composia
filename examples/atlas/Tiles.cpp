@@ -1,5 +1,5 @@
 #include "Tiles.hpp"
-#include <wininet.h>
+#include "Http.hpp"
 #include <wincodec.h>
 #include <wil/com.h>
 #include <array>
@@ -10,76 +10,12 @@
 #include <chrono>
 #include <map>
 #include <mutex>
-#include <optional>
-#include <string>
 #include <utility>
 
 namespace atlas {
 namespace {
 using Clock = std::chrono::steady_clock;
 using Image = std::shared_ptr<const Tiles::Bytes>;
-
-std::wstring endpoint() {
-    wchar_t value[2048]{};
-    const auto n = GetEnvironmentVariableW(L"COMPOSIA_ATLAS_TILE_URL", value, ARRAYSIZE(value));
-    if (!n) { return L"https://tile.openstreetmap.org/{z}/{x}/{y}.png"; }
-    if (n >= ARRAYSIZE(value)) { return {}; }
-    const std::wstring_view url{value, n};
-    if (url.starts_with(L"https://")) { return value; }
-    // A local tile server can run without a certificate. Remote providers must use HTTPS.
-    constexpr std::wstring_view local = L"http://127.0.0.1:";
-    if (url.starts_with(local)) {
-        const auto path = url.find_first_not_of(L"0123456789", local.size());
-        if (path != url.npos && path > local.size() && url[path] == L'/') { return value; }
-    }
-    return {};
-}
-
-struct Http {
-    std::wstring pattern = endpoint();
-    wil::unique_hinternet session{InternetOpenW(L"ComposiaAtlas/1.0 (+https://github.com/BehroozRezvani/Composia)",
-        INTERNET_OPEN_TYPE_PRECONFIG, nullptr, nullptr, 0)};
-
-    Http() {
-        if (!session) { return; }
-        DWORD retries = 1;
-        InternetSetOptionW(session.get(), INTERNET_OPTION_CONNECT_RETRIES, &retries, sizeof(retries));
-        DWORD timeout = 3000;
-        for (DWORD option : {INTERNET_OPTION_CONNECT_TIMEOUT, INTERNET_OPTION_SEND_TIMEOUT, INTERNET_OPTION_RECEIVE_TIMEOUT}) {
-            InternetSetOptionW(session.get(), option, &timeout, sizeof(timeout));
-        }
-    }
-
-    Tiles::Bytes get(Tile key, bool& throttled, std::stop_token stop) const {
-        if (!session) { return {}; }
-        auto url = pattern;
-        for (const auto& [token, number] : {std::pair{L"{z}", key.z}, {L"{x}", key.x}, {L"{y}", key.y}}) {
-            const auto at = url.find(token);
-            if (at == std::wstring::npos) { return {}; }
-            url.replace(at, 3, std::to_wstring(number));
-        }
-        // Let the system HTTP cache handle freshness and revalidation. Reading
-        // through EOF is required for WinINet to commit a response to the cache.
-        constexpr DWORD flags = INTERNET_FLAG_NO_UI | INTERNET_FLAG_NO_COOKIES |
-            INTERNET_FLAG_NO_AUTH | INTERNET_FLAG_NO_AUTO_REDIRECT;
-        wil::unique_hinternet response{InternetOpenUrlW(session.get(), url.c_str(), nullptr, 0, flags, 0)};
-        DWORD code{}, size = sizeof(code);
-        if (!response || !HttpQueryInfoW(response.get(), HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER,
-                                          &code, &size, nullptr) || code != HTTP_STATUS_OK) {
-            throttled = code == 429 || code == 503 || code == 403;
-            return {};
-        }
-        Tiles::Bytes bytes;
-        unsigned char chunk[8192];
-        DWORD n{};
-        while (!stop.stop_requested() && InternetReadFile(response.get(), chunk, sizeof(chunk), &n)) {
-            if (!n) { return bytes; }
-            if (bytes.size() + n > 512 * 1024) { break; }
-            bytes.insert(bytes.end(), chunk, chunk + n);
-        }
-        return {};
-    }
-};
 
 Image decode(Tiles::Bytes bytes) {
     if (bytes.empty() || bytes.size() > 512 * 1024) { return {}; }
@@ -121,7 +57,6 @@ struct Tiles::State {
     void load(std::stop_token stop) {
         if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) { return; }
         const auto apartment = wil::scope_exit([] { CoUninitialize(); });
-        std::optional<Http> http;
         std::unique_lock lock{mutex};
         for (;;) {
             work.wait(lock, [&] { return !owner || !pending.empty(); });
@@ -132,15 +67,15 @@ struct Tiles::State {
             entry.loading = entry.tried = true;
             lock.unlock();
             Image image;
-            bool throttled{};
+            bool wait{};
             try {
-                if (!source && !http) { http.emplace(); }
-                auto bytes = source ? source(key) : http->get(key, throttled, stop);
-                if (!stop.stop_requested()) { image = decode(std::move(bytes)); }
-            } catch (...) { /* Leave the local map visible. */ }
+                auto result = source(key);
+                wait = result.wait;
+                if (!stop.stop_requested()) { image = decode(std::move(result.bytes)); }
+            } catch (...) { LOG_CAUGHT_EXCEPTION(); }   // Leave the local map visible.
             lock.lock();
             if (!owner) { return; }
-            if (throttled) {
+            if (wait) {
                 pending.clear();
                 retry = Clock::now() + std::chrono::minutes(5);
             }
@@ -213,6 +148,15 @@ std::vector<Tile> Tiles::request(std::vector<Tile> visible) {
     }
     if (!s.pending.empty()) { s.work.notify_all(); }
     return decoded;
+}
+
+Tiles::Source Tiles::pictures() {
+    return [address = service_address(L"COMPOSIA_ATLAS_TILE_URL", L"https://tile.openstreetmap.org/{z}/{x}/{y}.png")](Tile key) -> Result {
+        thread_local const Http http;   // WinINet's handles stay on the thread that reads from them.
+        auto answer = http.get(tile_address(address, key), 512 * 1024);
+        const bool busy = answer.busy();
+        return {std::move(answer.bytes), busy};
+    };
 }
 
 Image Tiles::pixels(Tile key) const {

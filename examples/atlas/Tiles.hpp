@@ -22,8 +22,13 @@ public:
     static constexpr UINT ready = WM_APP + 42;
     static constexpr std::size_t kept = 128;    // Tiles out of view, a quarter of a megabyte each.
     using Bytes = std::vector<unsigned char>;
-    using Source = std::function<Bytes(Tile)>;  // 256 x 256 PNG, called on up to two workers.
-    explicit Tiles(HWND owner, Source source = {});
+    struct Result {
+        Result(Bytes image = {}, bool pause = false) : bytes(std::move(image)), wait(pause) {}
+        Bytes bytes;     // A 256 x 256 PNG. Empty when there is none.
+        bool wait{};     // Ask for nothing else for a few minutes.
+    };
+    using Source = std::function<Result(Tile)>;  // Called on up to two workers.
+    explicit Tiles(HWND owner, Source source);
     ~Tiles();
     void stop();  // Detach on WM_DESTROY. Destruction joins the workers after the window closes.
     Tiles(const Tiles&) = delete;
@@ -31,6 +36,8 @@ public:
     // Update the viewport, returning tiles decoded since the previous call.
     std::vector<Tile> request(std::vector<Tile> visible);
     std::shared_ptr<const Bytes> pixels(Tile) const;
+    // The street pictures of OpenStreetMap, or of the server named in COMPOSIA_ATLAS_TILE_URL.
+    [[nodiscard]] static Source pictures();
 
 private:
     struct State;

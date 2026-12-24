@@ -65,7 +65,7 @@ if(COMPOSIA_BUILD_EXAMPLES)
         composia_add_scenarios(composia-editor-tests editor WARP SCENARIOS tabs search menus settings session spelling markdown)
 
         composia_test_target(composia-atlas-tests AtlasTests.cpp Composia::Controls)
-        target_sources(composia-atlas-tests PRIVATE ../examples/atlas/Atlas.cpp ../examples/atlas/Map.cpp
+        target_sources(composia-atlas-tests PRIVATE ../examples/atlas/Atlas.cpp ../examples/atlas/Http.cpp ../examples/atlas/Map.cpp
             ../examples/atlas/World.cpp ../examples/atlas/Tiles.cpp ../examples/atlas/Trip.cpp ../examples/atlas/Earth.rc)
         target_link_libraries(composia-atlas-tests PRIVATE shell32 shlwapi wininet windowscodecs xmllite)
         target_include_directories(composia-atlas-tests PRIVATE ../examples/atlas)

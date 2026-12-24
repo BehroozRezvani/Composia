@@ -205,7 +205,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file)
       save_(button(L"Bookmark", 0, Face::action, [this] { bookmark(); })), file_(std::move(file)),
       pause_(app, [this] { keep(); }) {
     map_->streets = online;
-    if (online) { map_->source = std::make_unique<Tiles>(hwnd()); }
+    if (online) { map_->source = std::make_unique<Tiles>(hwnd(), Tiles::pictures()); }
     composition_target().root().Children().InsertAtBottom(map_->layer);
     auto& root = elements().root();
     root.add(map_);
