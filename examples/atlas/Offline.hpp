@@ -11,8 +11,8 @@ struct sqlite3;
 
 namespace atlas {
 
-// Areas of the drawn map kept in one file. Windows brings the database. Reading never waits for a
-// download that writes.
+// Areas of the drawn map kept in one file, with an index of their names. Windows brings the
+// database. Reading never waits for a download that writes.
 class Offline {
 public:
     // The file appears with the first download. One that cannot be read counts as empty.
@@ -50,19 +50,28 @@ public:
     void download(const Bounds&, Get, std::string language, std::function<void(Progress)> report);
     void stop() noexcept { worker_.request_stop(); }
 
+    struct Found {
+        std::wstring name, where;   // "Beak Street" and "Soho, London".
+        Caption kind{};
+        double latitude{}, longitude{};
+    };
+    // Places, stations, streets, parks and lakes by any part of their name that starts a word, the
+    // best match first and then the nearest.
+    [[nodiscard]] std::vector<Found> search(std::wstring_view query, double latitude, double longitude, std::size_t most = 50) const;
+
 private:
     struct Close { void operator()(sqlite3*) const noexcept; };
     using Database = std::unique_ptr<sqlite3, Close>;
     struct Spot { std::wstring name; Caption kind{}; double x{}, y{}; };
     Database open(bool create) const;
     std::size_t store(sqlite3*, std::int64_t area, Tile, const std::vector<unsigned char>&, const std::string& language);
-    // "Soho, London" for a precise point, or "London" for an area. With the reader locked.
+    // "Soho, London" for a street, or "London" for an area. With the reader locked.
     [[nodiscard]] std::wstring around(double x, double y, bool precise) const;
 
     std::filesystem::path file_;
     mutable std::mutex reading_;
     mutable Database reader_;
-    mutable std::vector<Spot> places_;       // For the names of areas.
+    mutable std::vector<Spot> places_;       // For the names around a street.
     mutable std::atomic<bool> stale_{true};
     std::jthread worker_;
 };

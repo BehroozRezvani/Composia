@@ -1,4 +1,4 @@
-composia_example(composia-atlas main.cpp Composia::Controls cabinet shell32 shlwapi wininet windowscodecs winsqlite3 xmllite)
+composia_example(composia-atlas main.cpp Composia::Controls cabinet normaliz shell32 shlwapi wininet windowscodecs winsqlite3 xmllite)
 target_sources(composia-atlas PRIVATE
     Atlas.cpp
     Cartography.cpp

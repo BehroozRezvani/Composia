@@ -126,6 +126,7 @@ private:
     void delete_area();
     void areas_changed();
     void note(std::wstring);
+    [[nodiscard]] Place& spot(std::size_t id) { auto& places = map_->world.places; return id < places.size() ? places[id] : found_[id - places.size()]; }
     void keep();
     void restore();
     void message(const std::wstring&);
@@ -151,6 +152,7 @@ private:
     std::vector<Offline::Area> areas_;
     Offline::Progress progress_{Offline::State::stopped, 0, 0, 0};
     std::wstring notice_;                // Under the title of the offline panel.
+    std::vector<Place> found_;           // In the downloaded areas. Their ids follow the built-in places.
     std::vector<std::size_t> recent_;
     std::optional<std::wstring> lastQuery_;
     std::vector<std::size_t> matches_;

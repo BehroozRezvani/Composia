@@ -21,7 +21,9 @@ the embedded Natural Earth map and the areas you downloaded.
 - Press Ctrl+F or click **Search Atlas**. Type a city or country name, or
   paste decimal coordinates such as `51.5074, -0.1278`. Enter selects the
   first match. Use the arrows to browse. **Cities** and **Countries** open
-  the local indexes. Escape or a click on the map closes the results.
+  the local indexes. In a downloaded area, search also finds streets,
+  stations, parks, lakes and parts of town. Escape or a click on the map
+  closes the results.
 - **Bookmark** adds a result to **Saved**. Press it again to remove it.
   **Recent** lists the last twelve places you chose from the local index. The
   target button above the zoom controls returns to the selected place, or to

@@ -88,6 +88,20 @@ std::vector<unsigned char> unpack(std::span<const unsigned char> packed) {
     return bytes;
 }
 
+// Small letters without accents, so that "strasse" and "Cafe" find what they mean.
+std::wstring fold(std::wstring_view text) {
+    if (text.empty()) { return {}; }
+    std::wstring split(text.size() * 3 + 16, L'\0');
+    const int length = NormalizeString(NormalizationKD, text.data(), static_cast<int>(text.size()), split.data(), static_cast<int>(split.size()));
+    split.resize(length > 0 ? static_cast<std::size_t>(length) : 0);
+    std::erase_if(split, [](wchar_t c) { return (c >= 0x300 && c <= 0x36F) || c == L'\'' || c == 0x2019; });
+    if (split.empty()) { return {}; }
+    std::wstring lower(split.size(), L'\0');
+    LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, split.data(), static_cast<int>(split.size()), lower.data(), static_cast<int>(lower.size()), nullptr, nullptr, 0);
+    for (std::size_t at; (at = lower.find(L'\u00DF')) != lower.npos;) { lower.replace(at, 1, L"ss"); }
+    return lower;
+}
+
 struct Range { int left, top, right, bottom; };
 Range range(const Offline::Bounds& b, int level) {
     const double count = 1 << level;
@@ -125,8 +139,8 @@ Offline::Database Offline::open(bool create) const {
             run(db.get(), "CREATE TABLE IF NOT EXISTS tiles(z INTEGER, x INTEGER, y INTEGER, saved INTEGER, data BLOB, PRIMARY KEY(z, x, y));"
                 "CREATE TABLE IF NOT EXISTS areas(id INTEGER PRIMARY KEY, name TEXT, west REAL, south REAL, east REAL, north REAL, bytes INTEGER, whole INTEGER);"
                 "CREATE TABLE IF NOT EXISTS members(area INTEGER, z INTEGER, x INTEGER, y INTEGER, PRIMARY KEY(area, z, x, y)) WITHOUT ROWID;"
-                "CREATE TABLE IF NOT EXISTS names(id INTEGER PRIMARY KEY, name TEXT, kind INTEGER, x REAL, y REAL, tx INTEGER, ty INTEGER);"
-                "CREATE INDEX IF NOT EXISTS name_tiles ON names(tx, ty); PRAGMA user_version=1");
+                "CREATE TABLE IF NOT EXISTS names(id INTEGER PRIMARY KEY, key TEXT, name TEXT, kind INTEGER, x REAL, y REAL, tx INTEGER, ty INTEGER);"
+                "CREATE INDEX IF NOT EXISTS name_tiles ON names(tx, ty); CREATE INDEX IF NOT EXISTS name_kinds ON names(kind); PRAGMA user_version=1");
         }
         Query version{db.get(), "PRAGMA user_version"};
         if (!version.row() || version.number(0) != 1) { return {}; }
@@ -187,13 +201,14 @@ std::size_t Offline::store(sqlite3* db, std::int64_t area, Tile key, const std::
     Query{db, "INSERT OR IGNORE INTO members VALUES(?1, ?2, ?3, ?4)"}.with(area, key.z, key.x, key.y).run();
     if (key.z == closest) {
         Query{db, "DELETE FROM names WHERE tx=?1 AND ty=?2"}.with(key.x, key.y).run();
-        Query insert{db, "INSERT INTO names(name, kind, x, y, tx, ty) VALUES(?1, ?2, ?3, ?4, ?5, ?6)"};
+        Query insert{db, "INSERT INTO names(key, name, kind, x, y, tx, ty) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)"};
         const double count = 1 << closest;
         for (const auto& text : shapes.texts) {
-            if (text.kind < Caption::city || text.kind > Caption::hamlet) { continue; }
+            if (text.kind == Caption::number) { continue; }
             const auto p = shapes.points[text.first + text.count / 2];
             if (p.x < 0 || p.y < 0 || p.x >= 1 || p.y >= 1) { continue; }   // A neighbor has it.
-            insert.with(text.name, static_cast<int>(text.kind),
+            const auto shown = text.local.empty() ? text.name : text.name + L"  " + text.local;
+            insert.with(fold(text.local.empty() ? text.name : text.name + L"\n" + text.local), shown, static_cast<int>(text.kind),
                 (key.x + static_cast<double>(p.x)) / count, (key.y + static_cast<double>(p.y)) / count, key.x, key.y).run();
         }
     }
@@ -301,7 +316,8 @@ std::wstring Offline::around(double x, double y, bool precise) const {
     if (!reader_) { return {}; }
     if (stale_.exchange(false)) {
         places_.clear();
-        Query query{reader_.get(), "SELECT name, kind, x, y FROM names"};
+        Query query{reader_.get(), "SELECT name, kind, x, y FROM names WHERE kind BETWEEN ?1 AND ?2"};
+        query.with(static_cast<int>(Caption::city), static_cast<int>(Caption::hamlet));
         while (query.row()) { places_.push_back({query.text(0), static_cast<Caption>(query.number(1)), query.real(2), query.real(3)}); }
     }
     const Spot *part{}, *city{};
@@ -315,5 +331,43 @@ std::wstring Offline::around(double x, double y, bool precise) const {
     // In the center of a town its own name is the closest one.
     if (city && (!part || !precise || nearCity < nearPart)) { return city->name; }
     return city ? part->name + L", " + city->name : part ? part->name : std::wstring{};
+}
+
+std::vector<Offline::Found> Offline::search(std::wstring_view query, double latitude_, double longitude, std::size_t most) const {
+    std::vector<Found> result;
+    const auto wanted = fold(query);
+    if (wanted.size() < 2 && !(wanted.size() == 1 && wanted[0] > 0x2E80)) { return result; }   // One Chinese character is a word.
+    const double x = (longitude + 180) / 360, y = northing(latitude_) / 360;
+    struct Hit { int match, group; double away; std::wstring name; Caption kind; double x, y; };
+    std::vector<Hit> hits;
+    const std::scoped_lock lock{reading_};
+    if (!reader_) { return result; }
+    try {
+        Query rows{reader_.get(), "SELECT key, name, kind, x, y FROM names WHERE instr(key, ?1)"};
+        rows.with(wanted);
+        while (rows.row()) {
+            const auto key = rows.text(0);
+            int match = 3;
+            for (auto at = key.find(wanted); at != key.npos; at = key.find(wanted, at + 1)) {
+                const bool starts = at == 0 || key[at - 1] == L'\n', ends = at + wanted.size() == key.size() || key[at + wanted.size()] == L'\n';
+                match = std::min(match, starts ? ends ? 0 : 1 : !std::iswalnum(key[at - 1]) ? 2 : 3);
+            }
+            if (match == 3 && wanted[0] < 0x2E80) { continue; }   // In the middle of a word, unless the script has no gaps.
+            const auto kind = static_cast<Caption>(rows.number(2));
+            const int group = kind <= Caption::village ? 0 : kind <= Caption::island ? 1 : kind == Caption::station || kind == Caption::stop ? 2 : kind == Caption::street ? 3 : 4;
+            hits.push_back({match, group, kilometers(x, y, rows.real(3), rows.real(4)), rows.text(1), kind, rows.real(3), rows.real(4)});
+        }
+        std::ranges::sort(hits, [](const Hit& a, const Hit& b) { return std::tie(a.match, a.group, a.away) < std::tie(b.match, b.group, b.away); });
+        std::vector<const Hit*> taken;
+        for (const auto& hit : hits) {
+            if (result.size() >= most) { break; }
+            // A long street is in many tiles, in pieces.
+            if (std::ranges::any_of(taken, [&](const Hit* other) { return other->name == hit.name && other->group == hit.group && kilometers(other->x, other->y, hit.x, hit.y) < 2; })) { continue; }
+            taken.push_back(&hit);
+            const auto where = around(hit.x, hit.y, true);
+            result.push_back({hit.name, where == hit.name || where.starts_with(hit.name + L",") ? std::wstring{} : where, hit.kind, latitude(hit.y * 360), hit.x * 360 - 180});
+        }
+    } catch (const std::exception&) { LOG_CAUGHT_EXCEPTION(); }
+    return result;
 }
 }

@@ -189,7 +189,7 @@ an intermediate checkout should assign the wheel fields by name.
   dragging its stops, save it as GPX and open directions between two stops in a
   browser. Bookmarks and the trip are kept between runs. Atlas also draws a map of its own from
   OpenFreeMap's vector tiles, dark in the dark theme. Download the area in view to use that map
-  without a connection.
+  and find its streets without a connection.
 
 - A list with `Items::level` counts siblings when UI Automation or an application asks for
   a row's position or set size. Use `Element::position_in_set()` to read both. Such rows

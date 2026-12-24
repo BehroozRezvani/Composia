@@ -314,7 +314,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Offline:
     root.add(layers_);
     auto home = button(L"Center on selected place or fit the world", L'\uE81D', Face::icon, [this] {
         const auto i = results_->selected();
-        if (i && panel_ != Panel::trip && panel_ != Panel::offline) { map_->locate(map_->world.places[matches_[*i]]); }
+        if (i && panel_ != Panel::trip && panel_ != Panel::offline) { map_->locate(spot(matches_[*i])); }
         else { map_->fit(); }
     });
     auto center = std::make_shared<Surface>(22);
@@ -401,18 +401,18 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Offline:
         save_->set_enabled(i.has_value());
         if (!i) { return; }
         const auto id = matches_[*i];
-        const auto& place = map_->world.places[id];
-        if (place.rank != 11) {
+        const auto& chosen = spot(id);
+        if (chosen.rank != 11 && id < map_->world.places.size()) {
             std::erase(recent_, id);
             recent_.insert(recent_.begin(), id);
             if (recent_.size() > 12) { recent_.pop_back(); }
             pause_.start(std::chrono::seconds{1});
         }
-        map_->locate(place);
+        map_->locate(chosen);
     }));
     connections_.push_back(results_->on_activate([this](std::size_t i) {
         if (panel_ == Panel::trip || panel_ == Panel::offline) { return; }
-        map_->locate(map_->world.places[matches_[i]]);
+        map_->locate(spot(matches_[i]));
         display(Panel::closed);
     }));
     connections_.push_back(on_key_preview([this](const KeyEvent& e) {
@@ -791,7 +791,7 @@ void Atlas::restore() {
 void Atlas::go() {
     display(Panel::places);
     if (matches_.empty()) { return; }
-    if (results_->selected() == 0) { map_->locate(map_->world.places[matches_.front()]); }
+    if (results_->selected() == 0) { map_->locate(spot(matches_.front())); }
     results_->go_to(0);
     focus_element(*results_);
 }
@@ -803,6 +803,7 @@ void Atlas::filter(std::optional<std::size_t> keep) {
     lastQuery_ = query;
     auto& places = map_->world.places;
     matches_.clear();
+    found_.clear();
     sheet_->invalidate();
     if (const auto pin = coordinates(query); panel_ == Panel::places && pin) {
         const auto name = std::format(L"{:.6f}, {:.6f}", latitude(pin->y), pin->x - 180);
@@ -835,10 +836,20 @@ void Atlas::filter(std::optional<std::size_t> keep) {
     if (panel_ != Panel::recent) {
         std::stable_partition(matches_.begin(), matches_.end(), [&](auto i) { return places[i].saved; });
     }
+    if (panel_ == Panel::places && offline_) {
+        const auto& center = map_->view.center;
+        for (const auto& hit : offline_->search(query, latitude(center.y), center.x - 180)) {
+            Place place{{hit.longitude + 180, northing(hit.latitude)}, hit.kind <= Caption::town ? 10u : 11u, hit.name, hit.where.empty() ? std::wstring{L"Pin"} : hit.where};
+            // A large city is in the built-in list already, and a bookmarked street is a pin.
+            if (std::ranges::any_of(matches_, [&](auto i) { return i < places.size() && (places[i].name == hit.name || places[i].name == place.label()) && distance(places[i].at, place.at) < 30; })) { continue; }
+            matches_.push_back(places.size() + found_.size());
+            found_.push_back(std::move(place));
+        }
+    }
     arrange_results();
     ui::Items items{matches_.size(), [this](std::size_t i) {
-        const auto& place = map_->world.places[matches_[i]];
-        return (place.saved ? L"★ " : L"") + place.label();
+        const auto& shown = spot(matches_[i]);
+        return (shown.saved ? L"★ " : L"") + shown.label();
     }};
     if (keep) {
         const auto it = std::ranges::find(matches_, *keep);
@@ -859,9 +870,15 @@ void Atlas::filter(std::optional<std::size_t> keep) {
 
 void Atlas::bookmark() {
     if (const auto row = results_->selected()) {
-        const auto id = matches_[*row];
-        auto& place = map_->world.places[id];
-        place.saved = !place.saved;
+        auto id = matches_[*row];
+        auto& places = map_->world.places;
+        // A street from a downloaded area becomes a pin of its own.
+        if (id >= places.size()) {
+            Place pin{spot(id).at, 11, spot(id).label(), L"Pin"};
+            id = places.size();
+            places.push_back(std::move(pin));
+        }
+        places[id].saved = !places[id].saved;
         filter(id);
         map_->refresh();
         pause_.start(std::chrono::seconds{1});

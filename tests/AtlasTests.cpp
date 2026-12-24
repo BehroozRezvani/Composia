@@ -395,7 +395,7 @@ int offline(const testing::Options&) {
     const auto file = folder / L"offline.db";
     {
         Offline store{file};
-        require(store.areas().empty() && store.shapes(town).empty() && !std::filesystem::exists(file), "A new store is not empty, or made its file too soon");
+        require(store.areas().empty() && store.shapes(town).empty() && store.search(L"lane", 0, 0).empty() && !std::filesystem::exists(file), "A new store is not empty, or made its file too soon");
         const auto first = fetch(store, middle, server);
         const auto areas = store.areas();
         require(first.state == State::whole && first.done == wanted.size() && first.total == wanted.size() && first.bytes && calls == static_cast<int>(wanted.size()) &&
@@ -409,15 +409,24 @@ int offline(const testing::Options&) {
         require(fetch(store, beside, server).state == State::whole && calls < static_cast<int>(Offline::count(beside)) && store.areas().size() == 2, "Two areas do not share their tiles");
     }
     {
-        // The next run.
+        // The next run, and names as people type them.
         Offline store{file};
+        const auto lat = atlas::latitude((town.y + .5) / (1 << town.z) * 360), lon = (town.x + .5) / (1 << town.z) * 360 - 180;
+        const auto find = [&](std::wstring_view query) { return store.search(query, lat, lon); };
+        const auto lanes = find(L"LANE");
+        require(lanes.size() == 15 && lanes[0].name == L"Lane 8186 5447" && lanes[0].kind == atlas::Caption::street && lanes[0].where == L"Testford", "The nearest lane is not first");
+        require(find(L"strasse").size() == 2 && find(L"strasse")[0].name == L"Long Stra\u00DFe", "One long street is listed once for every tile");
+        require(find(L"testford").size() == 1 && find(L"testford")[0].where.empty() && std::abs(find(L"testford")[0].longitude - lon) < .02, "The town was not found where it is");
+        require(find(L"8186 5447").size() == 1 && find(L"186").empty() && find(L"l").empty() && find(L"12").empty() && store.search(L"lane", lat, lon, 4).size() == 4,
+            "The middle of a word, one letter or a house number was found, or too much");
+
         // Deleting one keeps what the other needs.
         const auto areas = store.areas();
         std::promise<void> gone;
         store.remove(areas[1].id, [&] { gone.set_value(); });
         require(gone.get_future().wait_for(std::chrono::seconds{20}) == std::future_status::ready, "An area was never deleted");
-        require(store.areas().size() == 1 && store.shapes(town).empty() && !store.shapes({town.z, town.x + 1, town.y}).empty() && !store.shapes({0, 0, 0}).empty(),
-            "Deleting an area took too much or too little");
+        require(store.areas().size() == 1 && store.shapes(town).empty() && !store.shapes({town.z, town.x + 1, town.y}).empty() && !store.shapes({0, 0, 0}).empty() &&
+            find(L"8186 5447").empty() && find(L"8187 5447").size() == 1, "Deleting an area took too much or too little");
     }
     std::filesystem::remove(file);
     Offline store{file};
@@ -450,7 +459,7 @@ int offline(const testing::Options&) {
     require(fetch(blocked, middle, server).state == State::unsaved && blocked.areas().empty(), "A download without a file claims to have worked");
     require(atlas::write_file(folder / L"damaged.db", std::string(5000, 'x')), "Could not write a damaged file");
     Offline damaged{folder / L"damaged.db"};
-    require(damaged.areas().empty() && fetch(damaged, middle, server).state == State::unsaved, "A damaged file was taken for an area");
+    require(damaged.areas().empty() && damaged.search(L"lane", 0, 0).empty() && fetch(damaged, middle, server).state == State::unsaved, "A damaged file was taken for an area");
     return 0;
 }
 
@@ -661,7 +670,7 @@ int layers(const testing::Options& options) {
     return 0;
 }
 
-// Downloads what is in view and shows it without a connection.
+// Downloads what is in view, finds a street in it and goes there without a connection.
 int downloads(const testing::Options& options) {
     using atlas::Layer;
     using State = atlas::Offline::State;
@@ -724,10 +733,22 @@ int downloads(const testing::Options& options) {
         press(L"Download this area");
         until([&] { return window.progress().state != State::running; }, "The download did not end");
         require(window.progress().state == State::whole && list->items().count == 1 && list->items().label(0) == L"Testford", "The area is not listed");
+
+        // Its streets are places to search for, visit and bookmark.
+        auto& search = *find<TextBox>(root);
+        window.focus_element(search);
+        search.set_text(L"lane 8186 5447");
+        until([&] { return list->items().count == 1 && list->items().label(0) == L"Lane 8186 5447, Testford"; }, "A street in the area was not found");
+        map.fit();
+        require(list->select(0) && std::abs(map.view.center.x - home.x) < .01 && std::abs(map.view.center.y - home.y) < .01 && map.view.level() > 14, "Choosing a street did not go there");
+        press(L"Bookmark");
+        require(list->items().count == 1, "A bookmarked street is listed twice");
+        press(L"Saved");
+        require(list->items().count == 1 && list->items().label(0) == L"\u2605 Lane 8186 5447, Testford", "A street could not be bookmarked");
     });
     run(false, [&](atlas::Atlas& window, Element& root, atlas::Map& map, auto&& paint, auto&& until, auto&& press) {
         *calls = 0;
-        require(window.layer() == Layer::drawn, "The area did not outlive the program");
+        require(window.layer() == Layer::drawn && std::ranges::any_of(map.world.places, [](const auto& p) { return p.saved && p.name == L"Lane 8186 5447, Testford"; }), "The area or the bookmark did not outlive the program");
         map.center(home);
         map.zoom(0);
         paint();

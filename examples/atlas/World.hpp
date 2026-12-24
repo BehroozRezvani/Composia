@@ -36,7 +36,7 @@ struct Place {
     unsigned rank;
     std::wstring name, country;
     bool saved{}, visible{};
-    std::wstring label() const { return country.empty() ? name : name + L", " + country; }
+    std::wstring label() const { return country.empty() || country == L"Pin" ? name : name + L", " + country; }
 };
 
 class World {
