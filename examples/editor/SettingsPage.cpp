@@ -181,6 +181,7 @@ std::shared_ptr<Element> SettingsPage::card(std::wstring title, std::wstring det
     words->add(caption(std::move(title)));
     if (!detail.empty()) { words->add(caption(std::move(detail), 12, true)); }
     panel->add(words);
+    control->set_flex_shrink(false);   // A narrow window shortens the words instead.
     panel->add(std::move(control));
     return panel;
 }
