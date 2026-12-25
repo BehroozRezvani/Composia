@@ -347,6 +347,7 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
     drop_ = button(L"Delete area", L'\uE74D', Face::icon, [this] { delete_area(); });
     sheet_->add(travel_);
     for (const auto& tool : {guide_, fetch_, names_, drop_, up_, down_, remove_, import_, export_}) { sheet_->add(tool); }
+    sheet_->set_collapsed(true);
     sheet_->set_z_index(1);
     root.add(sheet_);
     layers_->set_enabled(map_->source != nullptr);
@@ -497,7 +498,6 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
     }));
     show_layer(Layer::streets);
     restore();
-    sheet_->set_collapsed(true);   // Only now, as nothing can be chosen in it while it is.
     offer_names();
     if (!gazetteer_.here().empty()) { open_names(); }   // A large country takes a few seconds.
     on_resize();

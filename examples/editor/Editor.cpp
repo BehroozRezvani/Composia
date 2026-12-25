@@ -348,14 +348,13 @@ void Editor::show_settings(bool show) {
                 SettingsPage::Actions{.changed = [this] { workspace_.apply(); }, .back = [this] { show_settings(false); }});
             root_->add(page_);
         }
-        page_->set_collapsed(false);
-        page_->refresh();   // Not before, as nothing can be chosen in it while it is collapsed.
+        page_->refresh();
     }
     menuRow_->set_collapsed(show);
     body_->set_collapsed(show);
     statusBar_->set_collapsed(show || !workspace_.settings.statusBar);
     if (!show && active_) { focus_element(document()); }
-    if (!show) { page_->set_collapsed(true); }
+    page_->set_collapsed(!show);
     arrange();
     if (show) { focus_element(*page_->children().front()->children().front()); }
 }
