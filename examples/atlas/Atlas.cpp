@@ -122,6 +122,18 @@ std::shared_ptr<ui::Button> button(const wchar_t* title, wchar_t glyph, Face fac
     return result;
 }
 
+std::shared_ptr<ui::Progress> progress_bar() {
+    auto result = std::make_shared<ui::Progress>(L"Download progress", 0, 1);
+    result->set_collapsed(true);
+    result->set_renderer([](ScopedSurfaceDraw& d, const ui::Control& c, ui::State, const StyleTokens& t) {
+        const auto b = c.bounds();
+        const auto share = static_cast<const ui::Progress&>(c).value().value_or(0);
+        d.context()->FillRectangle({0, 0, b.width, b.height}, d.solid_brush(t.border));
+        d.context()->FillRectangle({0, 0, b.width * static_cast<float>(share), b.height}, d.solid_brush(t.accent));
+    });
+    return result;
+}
+
 void search_box(ScopedSurfaceDraw& d, TextBox& box, const StyleTokens& t) {
     const auto b = box.bounds();
     d.context()->FillRectangle({0, 0, b.width, b.height}, d.solid_brush(t.background));
@@ -288,6 +300,8 @@ Atlas::Atlas(Application& app, bool online, std::filesystem::path file, Servers 
         if (s.focusVisible) { d.context()->DrawRoundedRectangle(r, d.solid_brush(t.focus), 2); }
     });
     sheet_->add(results_);
+    sheetDone_ = progress_bar();
+    sheet_->add(sheetDone_);
     sheet_->add(save_);
     to_ = button(L"Directions", 0, Face::action, [this] {
         if (const auto i = results_->selected()) { direct({spot(matches_[*i]).at, spot(matches_[*i]).label()}, map_->wantsStart); }
@@ -513,6 +527,7 @@ void Atlas::on_resize() {
         place(*offer_, 171, h - 162, card, 106);
         place(*offerTitle_, 20, 9, card - 40, 26);
         place(*offerText_, 20, 33, card - 40, 20);
+        place(*offerDone_, 20, 53, card - 40, 3);
         place(*accept_, 14, 58, (card - 32) / 2, 38);
         place(*decline_, 18 + (card - 32) / 2, 58, (card - 32) / 2, 38);
     }
@@ -550,7 +565,7 @@ void Atlas::arrange_results() {
     title_->set_text(titles[static_cast<std::size_t>(panel_)]);
     place(*title_, 20, noted ? 4.f : 9.f, width - 75, noted ? 26.f : 34.f);
     notice_->set_collapsed(!noted);
-    place(*notice_, 20, 27, width - 34, 19);
+    place(*notice_, 20, 26, width - 34, 19);
     way_->set_collapsed(!trip || way_->text().empty());
     place(*way_, 20, height - 76 - (guided_ ? 38.f : 0.f), width - 40, 26);
     hint_->set_text(trip ? L"Click the map to add stops." : offline ? L"Move the map to a town and download what is in view." :
@@ -558,6 +573,20 @@ void Atlas::arrange_results() {
         L"No local matches. Try web search.");
     hint_->set_collapsed(rows || (offline && progress_.state == Offline::State::running));
     place(*hint_, 12, 52, width - 24, 44);
+    // How much has arrived of what this panel is getting.
+    const auto share = [](std::uint64_t done, std::uint64_t total) {
+        return std::optional{total ? std::min(1., static_cast<double>(done) / static_cast<double>(total)) : 0.};
+    };
+    const auto names = !coming_.empty() ? share(arrived_, gazetteer_.offer(coming_)->bytes) : std::nullopt;
+    const auto done = trip ? (making_ ? share(making_->done, making_->state == Navigator::State::preparing ? 100 : making_->total) : std::nullopt) :
+        !offline ? std::nullopt : names ? names : progress_.state == Offline::State::running ? share(progress_.done, progress_.total) : std::nullopt;
+    sheetDone_->set_collapsed(!done);
+    if (done) { sheetDone_->set_value(done); }
+    place(*sheetDone_, 20, offline ? 45.f : height - 90, width - 40, 3);
+    if (offer_) {
+        offerDone_->set_collapsed(!names);
+        if (names) { offerDone_->set_value(names); }
+    }
 
     const float web = (width - 30) * (to_->collapsed() ? .5f : .38f), rest = (width - 30 - web) / (to_->collapsed() ? 1 : 2);
     place(*save_, 15, height - 49, rest, 38);
@@ -809,6 +838,7 @@ void Atlas::download_names(const std::string& country) {
 void Atlas::named(Gazetteer::State state, std::size_t bytes) {
     using State = Gazetteer::State;
     const auto* pack = gazetteer_.offer(coming_);
+    arrived_ = bytes;
     if (state == State::running) {
         notice_->set_text(std::format(L"Street names: {} of {}", size_text(bytes), size_text(pack ? pack->bytes : 0)));
         arrange_results();
@@ -847,6 +877,8 @@ void Atlas::offer_names() {
     offerText_->set_text(std::format(L"{}, {} from GitHub", country_name(country), size_text(pack->bytes)));
     accept_ = button(L"Download", 0, Face::action, [this, country] { download_names(country); });
     decline_ = button(L"Not now", 0, Face::action, [this] { answered(); });
+    offerDone_ = progress_bar();
+    offer_->add(offerDone_);
     offer_->add(accept_);
     offer_->add(decline_);
     elements().root().add(offer_);

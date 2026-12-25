@@ -186,6 +186,7 @@ private:
     std::shared_ptr<composia::Text> offerTitle_, offerText_;
     std::vector<std::shared_ptr<composia::Text>> labels_;           // All of them, for a change of colors.
     std::shared_ptr<composia::controls::List> results_;
+    std::shared_ptr<composia::controls::Progress> sheetDone_, offerDone_;   // Of a download, in the sheet and on the first run's card.
     std::shared_ptr<composia::controls::RadioGroup> travel_;
     std::shared_ptr<composia::controls::Button> save_, to_, web_, guide_, up_, down_, remove_, export_, import_, shut_;
     std::unique_ptr<composia::controls::ContextMenu> menu_, layerMenu_;
@@ -202,6 +203,7 @@ private:
     Gazetteer gazetteer_;
     std::vector<std::string> kept_;        // Countries whose streets are here, listed after the areas.
     std::string inView_, coming_;          // The country at the center of the map, and the one that downloads.
+    std::uint64_t arrived_{};              // Bytes of the latter.
     Navigator navigator_;
     struct Row { std::size_t stop{}; std::optional<std::size_t> turn; };   // The turns after a stop lead to the next.
     std::vector<Row> rows_;                // Of the trip.

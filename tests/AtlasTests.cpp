@@ -1162,8 +1162,10 @@ int routes(const testing::Options& options) {
         fakes.slow = true;
         press(L"Get Valhalla and the roads, 40 MB");
         until([&] { return has(root, L"Stop") && std::filesystem::exists(folder / L"navigation" / L"engine"); }, "The preparation cannot be stopped");
+        require(find<controls::Progress>(root) && says(root, L"the roads: "), "The preparation does not show how far it is");
         press(L"Stop");
         until([&] { return has(root, L"Get the roads, 40 MB"); }, "The preparation did not stop, or lost the programs");
+        require(!find<controls::Progress>(root), "The progress stayed after the preparation");
         fakes.slow = false;
         press(L"Get the roads, 40 MB");
         until([&] { return map.has_route(); }, "There is no way after the roads came");
@@ -1338,6 +1340,8 @@ int downloads(const testing::Options& options) {
         paint();
         press(L"Download this area");
         require(window.progress().state == State::running && window.layer() == Layer::streets && !find<controls::Button>(root, L"Download this area"), "The download did not start, or changed the map");
+        const auto* bar = find<controls::Progress>(root);
+        require(bar && bar->value() == 0 && says(root, L"Starting"), "The download does not show how far it is");
         until([&] { return *calls > 0; }, "The download asked for nothing");
         press(L"Stop");
         require(!list->items().count, "An area without a single tile is listed");
@@ -1347,6 +1351,7 @@ int downloads(const testing::Options& options) {
         press(L"Download this area");
         until([&] { return window.progress().state != State::running; }, "The download did not end");
         require(window.progress().state == State::whole && list->items().count == 1 && list->items().label(0) == L"Testford", "The area is not listed");
+        require(!find<controls::Progress>(root) && says(root, L"Done, "), "The end of the download does not show");
 
         // Its streets are places to search for, visit and bookmark.
         auto& search = *find<TextBox>(root);
