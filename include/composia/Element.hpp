@@ -134,6 +134,9 @@ protected:
     void update_host_layout();
     // Additional enabled gate for controls bound to a command.
     void set_available(bool);
+    // As enabled(), but passes over collapsed elements: whether code may change what the user
+    // could if it showed. Check enabled() before acting for the user.
+    [[nodiscard]] bool enabled_when_shown() const noexcept;
     // A change to this element's own enabled flag, independent of its ancestors.
     virtual void on_enabled_changed(bool) {}
     bool capture_pointer();

@@ -106,7 +106,9 @@ public:
     [[nodiscard]] std::span<const std::size_t> selected_rows() const noexcept { return selection_; }
     // The row the keyboard acts on. In a multiple-selection list it moves independently with Ctrl.
     [[nodiscard]] Index current() const noexcept { return current_; }
-    // False for a row that cannot be selected.
+    // False for a row that cannot be selected, or while the list is disabled. A collapsed list
+    // accepts a choice, so a hidden page can be filled in. Nothing clears the selection, which only
+    // a list that requires one refuses.
     bool select(Index);
     // Select exclusively, add or remove, with the same rules as UI Automation.
     bool select(std::size_t, SelectionAction);
@@ -196,8 +198,10 @@ private:
             return *alive && generation_ == generation && selectionRevision_ == revision;
         };
     }
-    bool change_row(std::size_t, SelectionAction);
-    void select_range(std::size_t first, std::size_t last, bool additive);
+    // For the user, unless code asks, which may also choose while the list is collapsed.
+    bool change_row(std::size_t, SelectionAction, bool byCode = false);
+    // Makes a row current with it. False if the list went away or was hidden meanwhile.
+    bool select_range(std::size_t first, std::size_t last, bool additive, Index current);
     void commit_selection(std::vector<std::size_t>, SelectionAction = SelectionAction::select);
     Element* find_row(std::size_t) const;
     [[nodiscard]] float row_width() const noexcept;

@@ -994,6 +994,61 @@ void selection_inputs(ui::ListSelection mode) {
         "Automation left an offscreen row selected");
 }
 
+// Code fills in a list that does not show. The user cannot reach it.
+void hidden_selection(ui::ListSelection mode) {
+    auto root = std::make_shared<Element>();
+    int hide{};     // A callback of the model hides the list at this many calls from now.
+    const auto call = [&] { if (hide && !--hide) { root->set_collapsed(true); } };
+    ui::Items items{20, [&](std::size_t i) { call(); return std::to_wstring(i); }};
+    items.selectable = [&](std::size_t i) { call(); return i != 3 && i != 19; };
+    items.command = [&](std::size_t) { call(); return std::shared_ptr<ui::Command>{}; };
+    auto list = std::make_shared<ui::List>(L"Rows", std::move(items), 20, 80, ui::ListRole::list, mode);
+    root->add(list);
+    ElementTree tree(root);
+    tree.set_viewport({120, 80});
+    list->select(0);
+    int changes{}, hidden{};
+    auto watch = list->on_selection([&](auto) { ++changes; hidden += root->collapsed(); });
+    root->set_collapsed(true);
+    require(list->select(1) && list->selected() == 1 && changes == 1 && !list->request_focus() && !list->go_to(2) && !list->go_to(3) && list->current() == 1,
+        "A hidden list refused a choice from code, or moved as for a key");
+    require(!list->select(3) && list->selected() == 1, "A hidden list chose a row that cannot be selected");
+    if (mode == ui::ListSelection::multiple) {
+        require(list->select(2, SelectionAction::add) && list->select(1, SelectionAction::remove) && list->selected() == 2, "A hidden list did not add or remove");
+        list->select(1);
+    }
+    root->set_enabled(false);
+    require(!list->select(0) && list->selected() == 1, "A disabled and hidden list changed selection");
+    root->set_enabled(true);
+    root->set_collapsed(false);
+    tree.update_layout();
+    require(list->request_focus() && tree.key({VK_DOWN, true}) && list->selected() == 2, "The arrows did not start at the choice that was made while hidden");
+    // Whichever callback of the model hides the list, a key at work no longer chooses in it.
+    std::vector<KeyEvent> keys{{.key = VK_UP, .down = true}, {.key = VK_NEXT, .down = true}, {.key = VK_END, .down = true}};
+    if (mode == ui::ListSelection::multiple) {
+        keys.insert(keys.end(), {{.key = VK_UP, .down = true, .shift = true}, {.key = VK_UP, .down = true, .control = true}, {.key = 'A', .down = true, .control = true},
+            {.key = VK_SPACE, .down = true, .control = true}});
+    }
+    for (const auto& key : keys) {
+        int calls{};
+        do {
+            hide = 0;
+            root->set_collapsed(false);
+            tree.update_layout();
+            list->select(2);
+            list->set_scroll_offset(0);
+            tree.update_layout();
+            require(list->request_focus() && list->current() == 2, "The list did not come back");
+            hidden = changes = 0;
+            hide = ++calls;
+            tree.key(key);
+            require(!hidden, "A key chose in a list that had just been hidden");
+            require(!root->collapsed() || changes || list->current() == 2, "A key moved in a list that had just been hidden");
+        } while (root->collapsed());
+        require(calls > 1, "The key asked the model nothing");
+    }
+}
+
 void required_selection(ui::ListSelection mode) {
     auto items = ui::Items::strings({L"General", L"Reading", L"Accounts"});
     auto list = std::make_shared<ui::List>(L"Sections", items, 20, 40, ui::ListRole::list, mode);
@@ -1170,6 +1225,8 @@ int multiselect(const testing::Options&) {
     refresh_reentry();
     required_selection(ui::ListSelection::single);
     required_selection(ui::ListSelection::multiple);
+    hidden_selection(ui::ListSelection::single);
+    hidden_selection(ui::ListSelection::multiple);
     removal_reentry();
     selection_reentry();
     additive_ranges();
