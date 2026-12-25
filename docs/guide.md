@@ -305,6 +305,12 @@ as it (`Below::match_width`), or ending at its right edge inside the owner's win
 `Options::background` under its content, rounds its corners and casts a shadow on Windows 11,
 and `set_dark` gives it the dark frame.
 
+To position a specific point inside the popup over its trigger, call
+`popup.show_aligned(anchor, size, y)` with the screen rectangle in pixels and
+size and vertical offset in DIPs. The popup stays inside the monitor work area.
+After a successful `set_backdrop`, `set_background(rgb, opacity)` can tint
+the material. Leave the background opaque when a backdrop is unavailable.
+
 With `Activation::take_focus` (the default) the popup takes the keyboard, as a menu does, while
 its owner's title bar stays active; when it closes it gives the activation back. With
 `keep_owner_focus` it never activates and stays above its owner, as a dropdown's list does while

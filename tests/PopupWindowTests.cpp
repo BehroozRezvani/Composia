@@ -88,6 +88,18 @@ int placement(const testing::Options&) {
     below.below = Below::match_width;
     require(same(place_popup(below), {100, 134, 180, 284}), "A popup did not take its anchor's width");
 
+    PopupRequest aligned;
+    aligned.work = work;
+    aligned.anchor = RECT{100, 200, 280, 248};
+    aligned.size = {130, 121};
+    aligned.alignY = 60;
+    aligned.dpi = 144;
+    require(same(place_popup(aligned), {93, 134, 288, 316}), "DPI-scaled popup lost its alignment point");
+    aligned.anchor = RECT{0, 0, 180, 48};
+    require(same(place_popup(aligned), {0, 0, 195, 182}), "Aligned popup escaped the top left");
+    aligned.anchor = RECT{820, 752, 1000, 800};
+    require(same(place_popup(aligned), {805, 618, 1000, 800}), "Aligned popup escaped the bottom right");
+
     below.below = Below::trailing_inside_owner;
     below.ownerArea = RECT{50, 50, 450, 450};
     below.anchor = RECT{300, 100, 400, 130};

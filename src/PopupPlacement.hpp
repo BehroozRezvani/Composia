@@ -16,6 +16,7 @@ struct PopupRequest {
     RECT work{};                           // The monitor's work area.
     std::optional<RECT> ownerArea;         // Below::trailing_inside_owner stays inside this.
     UINT dpi{96};
+    std::optional<float> alignY;          // Popup DIPs to align with the anchor's center.
 };
 
 // The popup's window rectangle: no larger than the area it must stay in; at a point, below and

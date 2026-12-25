@@ -35,6 +35,12 @@ RECT place_popup(const PopupRequest& request) noexcept {
         return {x, y, x + width, y + height};
     }
     const auto& anchor = *request.anchor;
+    if (request.alignY) {
+        const auto x = clampX(anchor.left + (anchor.right - anchor.left - width) / 2);
+        const auto y = clampY(anchor.top + std::lround((anchor.bottom - anchor.top) / 2.0 -
+                                                     *request.alignY * request.dpi / 96.0));
+        return {x, y, x + width, y + height};
+    }
     const LONG gap = pixels(request.gap);
     const LONG x = clampX(request.below == Below::trailing_inside_owner ? anchor.right - width : anchor.left);
     const LONG below = std::max(0L, area.bottom - anchor.bottom - gap), above = std::max(0L, anchor.top - gap - area.top);
@@ -241,18 +247,20 @@ class PopupWindow::Surface final : public Element {
 public:
     explicit Surface(std::uint32_t color) : color_(color) {}
     using Element::validate_child;
-    void set_color(std::uint32_t color) {
-        if (color == color_) { return; }
+    void set_color(std::uint32_t color, float opacity) {
+        if (color == color_ && opacity == opacity_) { return; }
         color_ = color;
+        opacity_ = opacity;
         invalidate();
     }
 
 private:
-    // The tree clears to transparent, which would show what is behind the popup.
     void paint(ScopedSurfaceDraw& draw) override {
-        draw.clear_opaque(color_);
+        if (opacity_ == 1) { draw.clear_opaque(color_); }
+        else { draw.context()->Clear(D2D1::ColorF(color_, opacity_)); }
     }
     std::uint32_t color_;
+    float opacity_{1};
 };
 
 namespace {
@@ -339,9 +347,10 @@ void PopupWindow::set_content(std::shared_ptr<Element> content) {
     if (content) { surface_->add(std::move(content)); }
 }
 
-void PopupWindow::set_background(std::uint32_t rgb) {
+void PopupWindow::set_background(std::uint32_t rgb, float opacity) {
+    THROW_HR_IF(E_INVALIDARG, !(opacity >= 0 && opacity <= 1));
     options_.background = rgb;
-    surface_->set_color(rgb);
+    surface_->set_color(rgb, opacity);
 }
 
 void PopupWindow::set_dark(bool dark) {
@@ -371,6 +380,19 @@ void PopupWindow::show_below(const RECT& anchor, layout::Size size, Below below)
     request.work = work_area(at);
     request.dpi = dpi_at(at);
     if (below == Below::trailing_inside_owner) { request.ownerArea = owner_area(at); }
+    anchor_ = anchor;
+    place(detail::place_popup(request));
+}
+
+void PopupWindow::show_aligned(const RECT& anchor, layout::Size size, float y) {
+    THROW_HR_IF(E_INVALIDARG, !std::isfinite(y) || y < 0 || y > size.height);
+    const POINT center{anchor.left + (anchor.right - anchor.left) / 2, anchor.top + (anchor.bottom - anchor.top) / 2};
+    detail::PopupRequest request;
+    request.anchor = anchor;
+    request.size = size;
+    request.work = work_area(center);
+    request.dpi = dpi_at(center);
+    request.alignY = y;
     anchor_ = anchor;
     place(detail::place_popup(request));
 }

@@ -13,6 +13,9 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Added
 
+- `PopupWindow::show_aligned` places a point inside a popup over its anchor.
+  Popup backgrounds can tint a system backdrop with an optional opacity.
+
 - `Element::set_collapsed` hides a subtree without removing it or reserving layout space.
 - `set_flex_shrink(false)` reserves room for actions next to flexible content.
 - `Text` measures and paints a retained DirectWrite label with wrapping, trimming and UI Automation.

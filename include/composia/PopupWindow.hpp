@@ -67,6 +67,9 @@ public:
     // Shows it below a screen rectangle, such as a button, or above it when there is more room
     // there; it is shortened to the room on that side.
     void show_below(const RECT& anchor, layout::Size size, Below = Below::leading);
+    // Center the popup horizontally on a screen rectangle. Align the point y DIPs
+    // from its top with the rectangle's vertical center, within the monitor work area.
+    void show_aligned(const RECT& anchor, layout::Size size, float y);
     void close();
     [[nodiscard]] bool is_open() const noexcept { return open_; }
     // Whether the popup closed at a press on the rectangle it was shown below, from that press
@@ -79,7 +82,8 @@ public:
     [[nodiscard]] RECT owner_area(POINT screen) const;
     [[nodiscard]] static UINT dpi_at(POINT screen) noexcept;
     void set_content(std::shared_ptr<Element>);
-    void set_background(std::uint32_t rgb);
+    // Opacity below one lets a system backdrop show through the surface.
+    void set_background(std::uint32_t rgb, float opacity = 1);
     // The border and shadow in the dark style, and the tooltips with them.
     void set_dark(bool);
     Connection on_closed(std::function<void(CloseReason)> callback) { return closed_.connect(std::move(callback)); }
