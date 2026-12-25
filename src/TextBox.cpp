@@ -26,6 +26,22 @@ void check_style(const TextBox::Options& o) {
         throw std::invalid_argument("Invalid text box font or padding");
     }
 }
+// Rich Edit asks for a document in pieces, and hands it out in pieces.
+DWORD CALLBACK read_piece(DWORD_PTR cookie, LPBYTE to, LONG room, LONG* done) {
+    auto& rest = *reinterpret_cast<std::string_view*>(cookie);
+    const auto size = std::min(rest.size(), static_cast<std::size_t>(std::max(0L, room)));
+    std::copy_n(rest.data(), size, to);
+    rest.remove_prefix(size);
+    *done = static_cast<LONG>(size);
+    return 0;
+}
+DWORD CALLBACK write_piece(DWORD_PTR cookie, LPBYTE from, LONG size, LONG* done) noexcept {
+    try {
+        reinterpret_cast<std::string*>(cookie)->append(reinterpret_cast<const char*>(from), static_cast<std::size_t>(size));
+    } catch (...) { return static_cast<DWORD>(E_OUTOFMEMORY); }
+    *done = size;
+    return 0;
+}
 layout::Size size_for(const TextBox::Options& o) {
     return {180, (o.multiline ? 4.f : 1.f) * std::ceil(o.fontSize * 1.5f) + 2 * o.padding};
 }
@@ -34,6 +50,7 @@ layout::Size size_for(const TextBox::Options& o) {
 TextBox::TextBox(Options options, std::wstring_view initial, Painter painter)
     : options_(std::move(options)), painter_(std::move(painter)) {
     check_style(options_);
+    if (options_.richText && options_.passwordChar) { throw std::invalid_argument("A password field is plain text"); }
     host_.attach(new Host(*this));
     auto rollback = wil::scope_exit([&] { host_->shutdown(); });
     host_->initialize();
@@ -48,16 +65,37 @@ TextBox::~TextBox() {
     host_->shutdown();
 }
 std::wstring TextBox::text() const {
-    wil::unique_bstr value;
-    THROW_IF_FAILED(host_->engine->TxGetText(value.put()));
-    return value ? std::wstring(value.get(), SysStringLen(value.get())) : std::wstring{};
+    return host_->text();
 }
 void TextBox::set_text(std::wstring_view text) {
     const auto value = terminated(text);
-    THROW_IF_FAILED(host_->engine->TxSetText(value.c_str()));
-    host_->send(EM_EMPTYUNDOBUFFER);
-    mark_saved();
-    invalidate();
+    host_->replace_document([&] {
+        if (options_.richText) { host_->clear(); }
+        THROW_IF_FAILED(host_->engine->TxSetText(value.c_str()));
+    });
+}
+std::string TextBox::rtf() const {
+    if (!options_.richText) { throw std::logic_error("Only a rich text box has RTF"); }
+    std::string result;
+    EDITSTREAM stream{reinterpret_cast<DWORD_PTR>(&result), 0, write_piece};
+    host_->send(EM_STREAMOUT, SF_RTF, reinterpret_cast<LPARAM>(&stream));
+    THROW_HR_IF(HRESULT_FROM_WIN32(stream.dwError), stream.dwError != 0);
+    return result;
+}
+void TextBox::set_rtf(std::string_view text) {
+    if (!options_.richText) { throw std::logic_error("Only a rich text box takes RTF"); }
+    // Rich Edit takes anything else for plain text, or for nothing at all.
+    bool read = text.starts_with("{\\rtf") || text.starts_with("{\\urtf");
+    host_->replace_document([&] {
+        host_->clear();
+        if (!read) { return; }
+        EDITSTREAM stream{reinterpret_cast<DWORD_PTR>(&text), 0, read_piece};
+        host_->send(EM_STREAMIN, SF_RTF, reinterpret_cast<LPARAM>(&stream));
+        read = !stream.dwError;
+        if (!read) { host_->clear(); }
+        select(0, 0);
+    });
+    if (!read) { throw std::invalid_argument("Not a document in RTF"); }
 }
 bool TextBox::modified() const {
     return host_->send(EM_GETMODIFY) != 0;
@@ -68,7 +106,9 @@ void TextBox::mark_saved() {
 TextBox::Selection TextBox::selection() const {
     CHARRANGE r{};
     host_->send(EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&r));
-    return {r.cpMin, r.cpMax};
+    // All of a rich document takes along the mark that ends it, which text() leaves out.
+    if (options_.richText && r.cpMin != r.cpMax) { r.cpMax = std::min(r.cpMax, host_->length()); }
+    return {std::min(r.cpMin, r.cpMax), r.cpMax};
 }
 void TextBox::select(long first, long last) {
     CHARRANGE r{first, last};
@@ -99,7 +139,9 @@ void TextBox::cut() {
     if (!options_.readOnly && !options_.passwordChar) { host_->send(WM_CUT); }
 }
 void TextBox::paste() {
-    if (!options_.readOnly) { host_->send(EM_PASTESPECIAL, CF_UNICODETEXT); }
+    if (options_.readOnly) { return; }
+    if (options_.richText) { host_->send(WM_PASTE); }
+    else { host_->send(EM_PASTESPECIAL, CF_UNICODETEXT); }
 }
 void TextBox::set_read_only(bool value) {
     if (options_.readOnly == value) { return; }
@@ -151,7 +193,7 @@ void TextBox::set_style(const Options& style) {
     options_.selectedTextColor = style.selectedTextColor;
     options_.placeholderColor = style.placeholderColor;
     if (resize) { host_->placeholder.reset(); }
-    host_->restyle();
+    host_->restyle(resize);
     if (resize) { set_preferred_size(size_for(options_)); }
     invalidate();
 }
@@ -204,9 +246,8 @@ void TextBox::draw_text(ScopedSurfaceDraw& draw) {
     const auto restore = wil::scope_exit([&] { dc->SetTransform(transform); });
     THROW_IF_FAILED(host_->engine->TxDrawD2D(dc, &box, &update, host_->inPlace ? TXTVIEW_ACTIVE : TXTVIEW_INACTIVE));
     if (options_.placeholder.empty()) { return; }
-    GETTEXTLENGTHEX query{GTL_PRECISE | GTL_NUMCHARS, 1200};
     // Rich Edit includes preedit in the document length. Avoid querying TSF on each blink.
-    if (host_->send(EM_GETTEXTLENGTHEX, reinterpret_cast<WPARAM>(&query))) { return; }
+    if (host_->length()) { return; }
     const auto b = bounds();
     const float pad = options_.padding;
     if (b.width <= 2 * pad || b.height <= 2 * pad) { return; }

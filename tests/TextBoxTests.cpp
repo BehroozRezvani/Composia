@@ -10,6 +10,7 @@
 #include <UIAutomation.h>
 #include <msctf.h>
 #include <richedit.h>
+#include <tom.h>
 #include <thread>
 
 using namespace composia;
@@ -23,6 +24,171 @@ void flush(ElementWindow& window) {
     }
     UpdateWindow(window.hwnd());
     window.rethrow_callback_error();
+}
+
+CHARFORMAT2W char_format(TextBox& box) {
+    CHARFORMAT2W format{};
+    format.cbSize = sizeof(format);
+    box.send(EM_GETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&format));
+    return format;
+}
+bool bold(TextBox& box) { return (char_format(box).dwEffects & CFE_BOLD) != 0; }
+
+int rich(const testing::Options& options) {
+    require(testing::throws<std::invalid_argument>([] { TextBox box{{.name = L"Password", .passwordChar = L'*', .richText = true}}; }),
+        "A password field took rich text");
+    TextBox plain{{.name = L"Plain"}, L"words"};
+    require(testing::throws<std::logic_error>([&] { (void)plain.rtf(); }) && testing::throws<std::logic_error>([&] { plain.set_rtf("{\\rtf1 x}"); }) &&
+        plain.text() == L"words", "A plain text box pretended to be a rich one");
+
+    Application app{options.warp};
+    {
+        TextBox::Options look{.name = L"Document", .multiline = true, .fontFamily = L"Segoe UI", .fontSize = 20, .padding = 8,
+            .foreground = RGB(0, 0, 0), .background = RGB(255, 255, 255), .richText = true};
+        auto box = std::make_shared<TextBox>(look);
+        ElementWindow window{app, L"Rich text", 420, 300, box};
+        window.show(SW_SHOWNOACTIVATE);
+        flush(window);
+        require(!box->modified() && !box->can_undo() && box->rtf().starts_with("{\\rtf1"), "A new document is not empty rich text");
+
+        // Fonts, a list, a table and a picture come in and go out.
+        const std::string source = R"({\rtf1\ansi{\fonttbl{\f0 Segoe UI;}{\f1 Georgia;}}{\colortbl;\red200\green0\blue0;}\pard\qc\f1\fs40\b Title\b0\par
+\pard\qj\f0\fs22 plain \cf1 red\cf0  H\sub 2\nosupersub O\par{\pntext\'B7\tab}{\*\pn\pnlvlblt{\pntxtb\'B7}}\fi-300\li600 item\par\pard
+\trowd\cellx2000\cellx4000\pard\intbl one\cell two\cell\row\pard
+{\pict\pngblip\picwgoal300\pichgoal300 89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cfc0f01f00050001ff8900993d1d0000000049454e44ae426082}\par})";
+        box->set_rtf(source);
+        require(!box->modified() && !box->can_undo() && box->selection().end == 0 && box->text().starts_with(L"Title\r"), "A document came in changed, or with an undo step");
+        const auto written = box->rtf();
+        for (const auto* part : {"Georgia", "\\qc", "\\qj", "\\sub", "\\red200", "\\trowd", "\\pict"}) {
+            require(written.find(part) != std::string::npos, "A document lost some of its format");
+        }
+        box->set_rtf(written);
+        require(box->rtf() == written, "A document changes each time it is saved");
+
+        // A new style is for the box. The document keeps its fonts and its history.
+        box->select(0, 5);
+        const auto title = char_format(*box);
+        look.fontSize = 14;
+        look.fontFamily = L"Consolas";
+        look.fontWeight = FW_BOLD;
+        box->set_style(look);
+        const auto same = char_format(*box);
+        require(std::wstring_view{same.szFaceName} == L"Georgia" && same.yHeight == title.yHeight && bold(*box) && box->rtf() == written &&
+            !box->modified() && !box->can_undo(), "A new style changed the document");
+        box->set_text(L"fresh");
+        box->select(0, 5);
+        require(std::wstring_view{char_format(*box).szFaceName} == L"Consolas" && bold(*box), "A new document does not start with the style");
+
+        // Formatting is an edit like any other.
+        look.fontWeight = FW_NORMAL;
+        box->set_style(look);
+        box->set_text(L"some words");
+        const auto settle = [&] {
+            app.post([] { PostQuitMessage(0); });
+            app.run();
+        };
+        settle();
+        int changes{};
+        auto watch = box->on_text_changed([&] { ++changes; });
+        box->select(0, 4);
+        CHARFORMAT2W heavier{};
+        heavier.cbSize = sizeof(heavier);
+        heavier.dwMask = heavier.dwEffects = CFM_BOLD;
+        box->send(EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&heavier));
+        settle();
+        require(bold(*box) && box->modified() && box->can_undo() && changes == 1, "Formatting did not count as a change");
+        PARAFORMAT2 middle{};
+        middle.cbSize = sizeof(middle);
+        middle.dwMask = PFM_ALIGNMENT;
+        middle.wAlignment = PFA_CENTER;
+        box->send(EM_SETPARAFORMAT, 0, reinterpret_cast<LPARAM>(&middle));
+        settle();
+        require(changes == 2 && box->undo(), "A paragraph's format did not count as a change");
+        {
+            wil::com_ptr<ITextDocument> model;
+            wil::com_ptr<ITextRange> range;
+            wil::com_ptr<ITextFont> font;
+            THROW_IF_FAILED(box->text_services()->QueryInterface(__uuidof(ITextDocument), model.put_void()));
+            THROW_IF_FAILED(model->Range(5, 10, range.put()));
+            THROW_IF_FAILED(range->GetFont(font.put()));
+            settle();
+            changes = 0;
+            THROW_IF_FAILED(font->SetItalic(tomTrue));
+            settle();
+            require(changes == 1 && box->rtf().find("\\i ") != std::string::npos && box->undo(), "Formatting through the object model did not count as a change");
+        }
+        box->select(6, 6);
+        require(!bold(*box), "Formatting reached past the selection");
+        require(box->undo() && (box->select(0, 4), !bold(*box)) && box->redo() && (box->select(0, 4), bold(*box)), "Formatting cannot be undone");
+        box->replace_selection(L"Other");
+        const auto after = box->selection();
+        require(box->text() == L"Other words" && after.start == 5 && after.end == 5 && bold(*box) && (box->select(6, 11), !bold(*box)),
+            "Replacing bold words lost their format or the caret");
+        require(box->undo() && box->text() == L"some words" && (box->select(0, 4), bold(*box)), "Replacing took more than one undo");
+        box->select(4, 4);
+        box->replace_selection(L"thing");
+        require(box->text() == L"something words" && (box->select(0, 9), bold(*box)), "Words at the caret did not take the format there");
+
+        // Text without a color of its own follows the box.
+        look.fontSize = 60;
+        look.fontFamily = L"Consolas";
+        box->set_style(look);
+        box->set_text(L"\u2588\u2588\u2588");
+        const auto ink = [&](COLORREF foreground, COLORREF background) {
+            look.foreground = foreground;
+            look.background = background;
+            box->set_style(look);
+            window.invalidate();
+            flush(window);
+            return testing::surface_pixel(app, window.composition_target().surface(), LONG(50 * window.scale()), LONG(45 * window.scale()));
+        };
+        require(testing::matches(ink(RGB(0, 0, 0), RGB(255, 255, 255)), 0x000000) && testing::matches(ink(RGB(240, 240, 240), RGB(20, 20, 20)), 0xF0F0F0),
+            "The automatic color did not follow the style");
+        require(box->rtf().find("\\red") == std::string::npos, "The color of the box went into the document");
+
+        for (const auto* bad : {"", "words", "{\\rt", "<html>", "{\\rtf1 {\\b breaks off"}) {
+            box->set_text(L"before");
+            require(testing::throws<std::invalid_argument>([&] { box->set_rtf(bad); }) && box->text().empty() && !box->modified(), "Something else passed for RTF");
+        }
+        box->set_rtf("{\\rtf1 one\\par two\\par\\par}");
+        require(box->text() == L"one\rtwo\r", "The mark that ends every rich document counted as text");
+
+        // An empty document takes a new style for what comes.
+        box->set_text({});
+        look.fontFamily = L"Georgia";
+        look.fontWeight = FW_BOLD;
+        box->set_style(look);
+        require(!box->modified() && !box->can_undo(), "A style changed an empty document");
+        CHARFORMAT2W slanted{};
+        slanted.cbSize = sizeof(slanted);
+        slanted.dwMask = slanted.dwEffects = CFM_ITALIC;
+        box->send(EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&slanted));
+        look.foreground = RGB(10, 10, 10);
+        box->set_style(look);
+        box->replace_selection(L"typed");
+        box->select(0, 5);
+        const auto typed = char_format(*box);
+        require(std::wstring_view{typed.szFaceName} == L"Georgia" && bold(*box), "An empty document kept the former style");
+        require(typed.dwEffects & CFE_ITALIC, "New colors took back the format chosen for an empty document");
+        // The object of another program is only a picture here.
+        box->set_rtf(R"({\rtf1 a{\object\objemb\objw300\objh300{\*\objclass Package}{\*\objdata 010500000200000008000000}{\result {\pict\pngblip\picwgoal300\pichgoal300
+89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cfc0f01f00050001ff8900993d1d0000000049454e44ae426082}}}b})");
+        require(box->text() == L"a\uFFFCb" && box->rtf().find("\\object") == std::string::npos && box->rtf().find("\\pict") != std::string::npos,
+            "A document brought in an object");
+        box->set_max_length(5);
+        box->set_rtf("{\\rtf1 longer than five}");
+        require(box->text() == L"longer than five", "The limit for the user cut a document off");
+        for (const bool rich : {true, false}) {
+            if (rich) { box->set_rtf("{\\rtf1 longer than five}"); } else { box->set_text(L"longer than five"); }
+            box->select(0, -1);
+            box->replace_selection(L"1234");
+            for (const wchar_t c : {L'5', L'6'}) { box->send(WM_CHAR, c, 1); }
+            require(box->text() == L"12345", "The limit ended with a document that was longer");
+        }
+        window.rethrow_callback_error();
+    }
+    app.close();
+    return 0;
 }
 
 int cursor(const testing::Options& options) {
@@ -300,6 +466,18 @@ int clipboard(const testing::Options& options) {
     destination.set_read_only(false);
     destination.paste();
     require(destination.text() == L"Copied before closing", "Destroying the source discarded the clipboard");
+    // Rich text brings its format along. A plain field takes the words.
+    TextBox styled{{.name = L"Styled", .multiline = true, .richText = true}};
+    TextBox other{{.name = L"Other", .multiline = true, .richText = true}};
+    styled.set_rtf(R"({\rtf1\ansi{\fonttbl{\f0 Georgia;}}\f0\b heavy\b0  words})");
+    styled.select(0, 5);
+    styled.copy();
+    other.paste();
+    other.select(0, 5);
+    require(other.text() == L"heavy" && bold(other), "Pasting lost the format");
+    destination.set_text({});
+    destination.paste();
+    require(destination.text() == L"heavy", "A plain field did not take the words");
     return 0;
 }
 
@@ -337,14 +515,19 @@ std::wstring range_text(ITextRangeProvider& range, int limit = -1) {
     return {text.get(), SysStringLen(text.get())};
 }
 
-struct PreeditListener : winrt::implements<PreeditListener, IUIAutomationPropertyChangedEventHandler> {
+// Hears the values that the fields of a window report, until the awaited one.
+struct ValueListener : winrt::implements<ValueListener, IUIAutomationPropertyChangedEventHandler> {
+    std::wstring awaited;
+    std::vector<std::wstring> before;
     wil::unique_event heard;
-    PreeditListener() { heard.create(); }
-    HRESULT STDMETHODCALLTYPE HandlePropertyChangedEvent(IUIAutomationElement*, PROPERTYID id, VARIANT value) noexcept override {
-        if (id == UIA_ValueValuePropertyId && value.vt == VT_BSTR && value.bstrVal &&
-            std::wstring_view(value.bstrVal) == L"にほん") { heard.SetEvent(); }
+    explicit ValueListener(std::wstring value) : awaited(std::move(value)) { heard.create(); }
+    HRESULT STDMETHODCALLTYPE HandlePropertyChangedEvent(IUIAutomationElement*, PROPERTYID id, VARIANT value) noexcept override try {
+        if (id != UIA_ValueValuePropertyId || value.vt != VT_BSTR || heard.is_signaled()) { return S_OK; }
+        const std::wstring text{value.bstrVal, SysStringLen(value.bstrVal)};
+        if (text == awaited) { heard.SetEvent(); }
+        else { before.push_back(text); }
         return S_OK;
-    }
+    } CATCH_RETURN()
 };
 
 int composition_input(const testing::Options& options) {
@@ -409,7 +592,7 @@ int composition_input(const testing::Options& options) {
                 THROW_IF_FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(uia.put())));
                 wil::com_ptr<IUIAutomationElement> pane;
                 THROW_IF_FAILED(uia->ElementFromHandle(hwnd, pane.put()));
-                auto listener = winrt::make_self<PreeditListener>();
+                auto listener = winrt::make_self<ValueListener>(L"にほん");
                 PROPERTYID property = UIA_ValueValuePropertyId;
                 THROW_IF_FAILED(uia->AddPropertyChangedEventHandlerNativeArray(
                     pane.get(), TreeScope_Subtree, nullptr, listener.get(), &property, 1));
@@ -435,6 +618,49 @@ int composition_input(const testing::Options& options) {
                 "TSF commit reached the wrong field or lost preedit");
         THROW_IF_FAILED(peer->GetActiveComposition(span.put()));
         require(!span && !box->composing(), "A committed composition was still active");
+    }
+    app.close();
+    return 0;
+}
+
+// A new document reaches a screen reader once, when it is complete.
+int rich_automation(const testing::Options& options) {
+    Application app{options.warp};
+    {
+        auto box = std::make_shared<TextBox>(TextBox::Options{.name = L"Document", .multiline = true, .richText = true}, L"old");
+        ElementWindow window{app, L"Rich text", 300, 200, box};
+        window.show(SW_SHOWNOACTIVATE);
+        flush(window);
+        box->select(0, -1);
+        require(box->selection().end == 3, "A selection reached past the text");
+        const auto hwnd = window.hwnd();
+        const auto thread = GetCurrentThreadId();
+        std::exception_ptr error;
+        std::jthread client([&] {
+            try {
+                winrt::init_apartment(winrt::apartment_type::multi_threaded);
+                const auto uninit = wil::scope_exit([] { winrt::uninit_apartment(); });
+                wil::com_ptr<IUIAutomation> uia;
+                THROW_IF_FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(uia.put())));
+                wil::com_ptr<IUIAutomationElement> pane;
+                THROW_IF_FAILED(uia->ElementFromHandle(hwnd, pane.put()));
+                auto listener = winrt::make_self<ValueListener>(L"last");
+                PROPERTYID property = UIA_ValueValuePropertyId;
+                THROW_IF_FAILED(uia->AddPropertyChangedEventHandlerNativeArray(pane.get(), TreeScope_Subtree, nullptr, listener.get(), &property, 1));
+                const auto unsubscribe = wil::scope_exit([&] { uia->RemoveAllEventHandlers(); });
+                require(app.post([&] {
+                    box->set_rtf("{\\rtf1 first\\par{\\b second}}");
+                    box->set_text(L"last");
+                }), "Could not schedule the documents");
+                require(WaitForSingleObject(listener->heard.get(), 5000) == WAIT_OBJECT_0, "The reader did not hear of a document");
+                require(listener->before == std::vector<std::wstring>{L"first\rsecond"}, "The reader heard of a document that was not complete");
+            } catch (...) { error = std::current_exception(); }
+            PostThreadMessageW(thread, WM_QUIT, 0, 0);
+        });
+        app.run();
+        client.join();
+        if (error) { std::rethrow_exception(error); }
+        window.rethrow_callback_error();
     }
     app.close();
     return 0;
@@ -1249,6 +1475,8 @@ int main(int argc, char** argv) {
     return testing::run(argc, argv,
                         {{"editing", editing},
                          {"password", password},
+                         {"rich", rich},
+                         {"rich-automation", rich_automation},
                          {"accessibility-moved", accessibility_moved},
                          {"automation-ranges", automation_ranges},
                          {"cursor", cursor},

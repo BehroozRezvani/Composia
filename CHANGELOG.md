@@ -44,6 +44,8 @@ an intermediate checkout should assign the wheel fields by name.
 - `TextBox::set_word_wrap` and `Options::wordWrap` choose between wrapping multiline text and
   scrolling long lines sideways. `text_services()` reports the ranges for a scrollbar.
 - `TextBox::Options` takes a font weight and italics.
+- `TextBox::Options::richText` keeps fonts, paragraphs, lists, tables and pictures for each
+  part of the text. `rtf()` and `set_rtf` read and replace the document.
 - `TextBox::on_selection_changed` reports the caret or the selection moving, however it moved.
 - `TextBox::select` scrolls to the selection while another field has the keyboard, as when a
   search box steps through a document.

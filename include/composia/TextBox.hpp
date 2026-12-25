@@ -10,10 +10,11 @@
 
 namespace composia {
 
-// A plain-text editor painted into its ElementWindow's composition surface. Windows Rich Edit
+// A text editor painted into its ElementWindow's composition surface. Windows Rich Edit
 // owns the document, shaping, IME composition, selection, wrapping, scrolling and edit history.
 // Construct and use it on the Application thread. Positions count UTF-16 code units; Rich Edit
-// uses one carriage return per paragraph in its document and selection coordinates.
+// uses one carriage return per paragraph in its document and selection coordinates. In rich text a
+// picture counts as one unit, the marks of a table and a link's address as what text() has for them.
 class TextBox final : public Element {
 public:
     struct Options {
@@ -40,6 +41,12 @@ public:
         bool wordWrap{true};
         int fontWeight{FW_NORMAL}; // 1 to 1000, as DWRITE_FONT_WEIGHT.
         bool italic{};
+        // Text keeps fonts, colors, paragraphs, lists, tables and pictures of its own, and the
+        // clipboard brings them along. The font above is then only what a new document starts
+        // with, and set_style leaves the text as it is. Format it through send() or the Text
+        // Object Model of text_services(). Lists, tables and more than one paragraph need a
+        // multiline box. Fixed at construction, and not for a password.
+        bool richText{};
     };
     struct Selection {
         long start{}, end{};
@@ -49,10 +56,16 @@ public:
 
     explicit TextBox(Options, std::wstring_view initialText = {}, Painter = {});
     ~TextBox() override;
-    [[nodiscard]] std::wstring text() const;
+    [[nodiscard]] std::wstring text() const; // Without the paragraph mark that ends every rich document.
     // Leave the keyboard with the input method while it is composing text.
     [[nodiscard]] bool composing() const;
     void set_text(std::wstring_view); // Replaces the document and resets undo history.
+    // The document as RTF. Setting it replaces the document and resets the undo history, as
+    // set_text does. Throws std::invalid_argument for what Rich Edit cannot read, such as a file
+    // that breaks off, and leaves an empty document. An embedded object of another program comes in
+    // as its picture and never runs. Both throw std::logic_error unless the box is a rich one.
+    [[nodiscard]] std::string rtf() const;
+    void set_rtf(std::string_view);
     [[nodiscard]] bool modified() const; // Rich Edit's modification flag, available during input dispatch.
     void mark_saved();
     [[nodiscard]] Selection selection() const;
@@ -62,7 +75,7 @@ public:
     bool redo();
     void copy();
     void cut();
-    void paste();
+    void paste(); // With its format into rich text. send(EM_PASTESPECIAL, CF_UNICODETEXT) pastes only the words.
     void set_read_only(bool);
     // The most UTF-16 code units the user can enter from now on (Options::maxLength); 0 for none.
     void set_max_length(long);
@@ -73,6 +86,7 @@ public:
     [[nodiscard]] bool can_redo() const;
     // Changes the font, colors and padding. Font or padding changes reset the preferred size.
     // Color changes alone preserve it. Throws std::invalid_argument for an invalid font or padding.
+    // Rich text keeps its fonts. Its automatic color follows the foreground.
     void set_style(const Options& style);
     // A message straight to Rich Edit's text services, for what this class does not cover, such
     // as EM_GETLINECOUNT or EM_SETLIMITTEXT. TextBox keeps the text mode, the event mask and the

@@ -19,9 +19,8 @@ wil::com_ptr<ITextRange2> TextBox::Host::Peer::at(LONG start, LONG end) const {
     return range;
 }
 LONG TextBox::Host::Peer::length() const {
-    GETTEXTLENGTHEX q{GTL_PRECISE | GTL_NUMCHARS, 1200};
     editor();
-    return static_cast<LONG>(host->send(EM_GETTEXTLENGTHEX, reinterpret_cast<WPARAM>(&q)));
+    return host->length();
 }
 UiaRect TextBox::Host::Peer::bounds() const {
     auto& e = editor();
@@ -143,8 +142,7 @@ HRESULT STDMETHODCALLTYPE TextBox::Host::Peer::get_Value(BSTR* out) noexcept try
     if (!out) { return E_POINTER; }
     *out = nullptr;
     editor();
-    THROW_IF_FAILED(host->engine->TxGetText(out));
-    if (!*out) { *out = string_copy({}); }
+    *out = string_copy(host->text());
     return S_OK;
 } CATCH_RETURN()
 HRESULT STDMETHODCALLTYPE TextBox::Host::Peer::get_IsReadOnly(BOOL* out) noexcept try {

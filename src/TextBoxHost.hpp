@@ -43,8 +43,17 @@ struct TextBox::Host final : ITextHost2,
     void invalidate(const RECT* = nullptr) noexcept;
     void blink(bool restart) noexcept;
     // The options' font, colors and padding changed: Rich Edit reads them again.
-    void restyle();
+    void restyle(bool font);
     void fill_format();
+    // Gives the whole document the options' font.
+    void apply_format();
+    // Leaves an empty document that starts in the options' font.
+    void clear();
+    // Runs something that replaces the document, without an undo step. UI Automation hears of it when
+    // the new document is complete, and may then take the box away.
+    void replace_document(const std::function<void()>&);
+    LONG length() const;                // In UTF-16 code units, as text().
+    std::wstring text() const;
     HWND hwnd() const noexcept;
     RECT client() const noexcept;
 
@@ -164,6 +173,9 @@ struct TextBox::Host final : ITextHost2,
     std::map<UINT, std::unique_ptr<Timer>> timers;
     std::unique_ptr<Timer> blinkTimer;
     bool inPlace{}, active{}, captured{}, showCaret{}, caretOn{}, nativeCaret{}, ole{}, changePending{}, selectionPending{};
+    // What Rich Edit reported while replace_document runs.
+    struct Replaced { bool text{}, selection{}; };
+    Replaced* replacing{};
     bool tsfInitialized{};
 };
 

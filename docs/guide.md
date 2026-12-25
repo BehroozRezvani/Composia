@@ -840,8 +840,21 @@ editors coalesce text change callbacks on the application thread, and so does
 `on_selection_changed`, which a status bar can use to follow the caret. `set_read_only(true)`
 keeps selection and copying available.
 
+With `Options::richText` each part of the text has a format of its own. `rtf()` and
+`set_rtf` read and replace the document with its fonts, paragraphs, lists, tables and
+pictures, and the clipboard carries them. Rich Edit does the formatting, as undoable edits:
+
+```cpp
+CHARFORMAT2W bold{};
+bold.cbSize = sizeof(bold);
+bold.dwMask = bold.dwEffects = CFM_BOLD;
+body->send(EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&bold));
+```
+
 The default painter uses the font, padding and colors in `Options`. `set_style` changes
 them for the whole document without an undo step, including the font weight and italics.
+Rich text keeps its own fonts. There the options give what a new document starts with, and
+text without a color of its own follows `foreground`.
 A custom painter
 can draw its own chrome, then call `draw_text` for the shaped glyphs, selection and IME
 decorations, and `draw_caret` for the blinking insertion point. `caret_bounds()` and
