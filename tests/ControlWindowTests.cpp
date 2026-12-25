@@ -412,6 +412,27 @@ void radio_selection(ElementWindow& window) {
     THROW_IF_FAILED(first->SetFocus());
     require(group->focused() && group->selected() == 0 && group->option(0).position_in_set() == std::pair{1, 2},
         "Automation focus did not follow the radio button");
+    // The option goes away while the focus is on its way to it.
+    struct Leaving final : Element {
+        std::function<void()> left;
+        void on_focus_changed(bool focused) override { if (!focused && left) { left(); } }
+    };
+    auto leaving = std::make_shared<Leaving>();
+    leaving->set_focusable(true);
+    leaving->left = [&] { group->option(1).set_collapsed(true); };
+    tree.root().add(leaving);
+    tree.update_layout();
+    require(window.focus_element(*leaving), "Nothing to take the focus from");
+    auto target = automation_peer(group->option(1)).query<IRawElementProviderFragment>();
+    require(target->SetFocus() == static_cast<HRESULT>(UIA_E_INVALIDOPERATION) && group->selected() == 0,
+        "Automation focus chose an option that had just been hidden");
+    leaving->left = {};
+    tree.root().remove(*leaving);
+    group->option(1).set_collapsed(false);
+    group->set_collapsed(true);
+    require(last->Select() == static_cast<HRESULT>(UIA_E_ELEMENTNOTENABLED) && group->selected() == 0,
+        "Automation selected a hidden radio button");
+    group->set_collapsed(false);
     group->option(1).set_enabled(false);
     require(last->Select() == static_cast<HRESULT>(UIA_E_ELEMENTNOTENABLED) && group->selected() == 0,
         "Automation selected a disabled radio button");

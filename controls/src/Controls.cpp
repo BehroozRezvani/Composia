@@ -241,7 +241,7 @@ private:
         // Taking focus can ask for the current item before the selection changes.
         const auto previous = std::exchange(requesting_, true);
         const auto reset = wil::scope_exit([&] { requesting_ = previous; });
-        return group && group->request_focus() && parent() == group && select_item(SelectionAction::select);
+        return group && group->request_focus() && parent() == group && enabled() && select_item(SelectionAction::select);
     }
 };
 
@@ -291,7 +291,7 @@ bool RadioGroup::on_key(const KeyEvent& e) {
     auto i = e.key == VK_HOME ? count - 1 : e.key == VK_END ? 0 : selected();
     for (std::size_t n = 0; n < count; ++n) {
         i = back ? (i ? i - 1 : count - 1) : (i + 1) % count;
-        if (select(i)) { break; }
+        if (option(i).enabled() && select(i)) { break; }   // Code can choose a collapsed option, keys pass it.
     }
     return true;
 }

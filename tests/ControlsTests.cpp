@@ -50,6 +50,31 @@ void radio_group() {
         "A re-enabled radio button was unreachable");
     group->option(2).set_enabled(true);
     group->select(2);
+    root->set_collapsed(true);
+    seen.clear();
+    require(group->select(0) && group->selected() == 0 && seen == std::vector<std::size_t>{0} && !group->request_focus(),
+        "A hidden group refused a choice from code, or took the keyboard");
+    require(!group->select(1) && group->select(2), "A hidden group chose a disabled option");
+    root->set_enabled(false);
+    require(!group->select(0) && group->selected() == 2, "A disabled and hidden group changed selection");
+    root->set_enabled(true);
+    root->set_collapsed(false);
+    // Keys pass a single hidden option. Code can choose it.
+    group->option(1).set_enabled(true);
+    group->select(0);
+    group->option(1).set_collapsed(true);
+    require(group->request_focus() && tree.key({VK_RIGHT, true}) && group->selected() == 2, "Right chose a hidden option");
+    tree.key({VK_LEFT, true});
+    require(group->selected() == 0, "Left chose a hidden option");
+    group->option(1).set_collapsed(false);
+    group->option(0).set_collapsed(true);
+    group->option(2).set_collapsed(true);
+    group->select(1);
+    tree.key({VK_HOME, true});
+    tree.key({VK_END, true});
+    require(group->selected() == 1 && group->select(0) && group->selected() == 0, "Home or End chose a hidden option, or code could not");
+    for (std::size_t i : {0, 2}) { group->option(i).set_collapsed(false); }
+    group->select(2);
     group->set_enabled(false);
     require(!group->select(0) && group->selected() == 2, "A disabled group changed selection");
     require(testing::throws<std::out_of_range>([&] { group->select(3); }), "A missing radio option could be selected");

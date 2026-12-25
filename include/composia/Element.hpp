@@ -95,6 +95,8 @@ public:
     // The item's one-based position and the size of its set, or {0, 0} for none. A virtualized
     // tree can count siblings on the first request without reading them during layout.
     [[nodiscard]] std::pair<int, int> position_in_set() const;
+    // False if the item cannot change that way, or it or an ancestor is disabled. Code can
+    // choose in a collapsed subtree, which the user cannot reach.
     bool select_item(SelectionAction);
     // Notify UI Automation after a model-backed container has updated its selection.
     void notify_selection_changed();

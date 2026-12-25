@@ -125,7 +125,8 @@ public:
                layout::Axis = layout::Axis::vertical);
     [[nodiscard]] Control& option(std::size_t) const;
     [[nodiscard]] std::size_t selected() const;
-    // False for a disabled option. Choosing the same option again raises nothing.
+    // False for a disabled option or group. A collapsed group accepts a choice, so a hidden page
+    // can be filled in. Choosing the same option again raises nothing.
     bool select(std::size_t);
     Connection on_selection(std::function<void(std::size_t)> f) { return changed_.connect(std::move(f)); }
 private:

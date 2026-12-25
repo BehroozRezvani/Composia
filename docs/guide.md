@@ -401,7 +401,8 @@ text when its accessibility description has none, so icon-only controls are desc
 Use `findBar->set_collapsed(true)` to hide a subtree without removing it. Its slot,
 gap and Tab stops disappear. Collapse clears focus and capture, and hides the subtree
 from UI Automation navigation. `collapsed()` reports the element's own flag. Showing
-a parent leaves independently collapsed children hidden. Use `set_clip` instead to
+a parent leaves independently collapsed children hidden. Code can still set what is
+inside, such as a radio group's choice, before showing it. Use `set_clip` instead to
 keep the reserved space.
 
 In a flex row with a long label and a button, `button->set_flex_shrink(false)` lets
