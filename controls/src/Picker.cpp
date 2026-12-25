@@ -1,4 +1,5 @@
 #include <composia/Picker.hpp>
+#include <composia/Panel.hpp>
 #include <composia/TextBox.hpp>
 #include <algorithm>
 #include <cmath>
@@ -8,6 +9,8 @@
 
 namespace composia::controls {
 namespace {
+constexpr float defaultPopupHeight = 192;
+
 bool light(std::uint32_t rgb) {
     const auto r = (rgb >> 16) & 0xff, g = (rgb >> 8) & 0xff, b = rgb & 0xff;
     return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5 * 255;
@@ -30,6 +33,9 @@ public:
         : Element({ElementLayout::Kind::canvas}), picker_(std::move(picker)) {
         set_z_index(std::numeric_limits<int>::max());
     }
+    float padding{};
+    bool align{};
+    std::optional<float> openingCenter;
 private:
     bool on_pointer(const PointerEvent& e) override {
         if (e.kind == PointerEvent::Kind::down &&
@@ -57,12 +63,23 @@ void PopupHost::present(Picker& picker) {
     const auto ready = [&] { return picker.host() == this && picker.focused() && picker.interactive() && !layer_; };
     dismiss();
     if (!ready()) { return; }
-    if (auto* oldLayer = picker.list_->parent()) {
-        if (auto* oldHost = dynamic_cast<PopupHost*>(oldLayer->parent())) { oldHost->dismiss(); }
-        if (!ready()) { return; }
+    for (auto* p = picker.list_->parent(); p; p = p->parent()) {
+        if (auto* oldHost = dynamic_cast<PopupHost*>(p)) {
+            oldHost->dismiss();
+            if (!ready()) { return; }
+            break;
+        }
     }
     auto layer = std::make_shared<PopupLayer>(anchor);
-    layer->add(picker.list_);
+    if (auto style = picker.presentation_) {
+        layer->padding = style->padding;
+        layer->align = style->alignSelection;
+        auto frame = std::make_shared<Panel>(style->paintHost);
+        frame->add(picker.list_);
+        layer->add(std::move(frame));
+    } else {
+        layer->add(picker.list_);
+    }
     add(layer);
     anchor_ = anchor;
     layer_ = std::move(layer);
@@ -75,7 +92,11 @@ void PopupHost::dismiss() {
     auto picker = anchor_.lock();
     anchor_.reset();
     if (layer->parent() == this) { remove(*layer); }
-    if (!layer->children().empty()) { layer->remove(*layer->children().front()); }
+    if (!layer->children().empty()) {
+        auto frame = layer->children().front();
+        if (picker && picker->list_->parent() == frame.get()) { frame->remove(*picker->list_); }
+        layer->remove(*frame);
+    }
     if (picker) { picker->set_expanded(false); }
 }
 void PopupHost::on_layout_updated() {
@@ -86,26 +107,47 @@ void PopupHost::on_layout_updated() {
     auto view = viewport_bounds(true);
     if (anchor.width <= 0 || anchor.height <= 0) { dismiss(); return; }
     const auto origin = viewport_bounds();
+    auto& layer = static_cast<PopupLayer&>(*layer_);
     const float below = std::max(0.f, view.y + view.height - anchor.y - anchor.height);
     const float above = std::max(0.f, anchor.y - view.y);
-    const float wanted = static_cast<float>(std::min(double(picker->maxHeight_),
-        picker->list_->top(picker->list_->items().count)));
-    const bool down = below >= wanted || below >= above;
-    const float height = std::min(wanted, down ? below : above);
+    const float available = layer.align ? view.height : std::max(above, below);
+    // In a small host leave room for the list before reserving space for its frame.
+    const float pad = std::min({layer.padding, view.width / 4, available / 4});
+    const float wanted = picker->popup_height();
+    const bool down = below >= wanted + 2 * pad || below >= above;
+    const float height = std::min(wanted, available - 2 * pad);
     if (height <= 0) { dismiss(); return; }
-    auto& list = *picker->list_;
-    const auto offset = list.scroll_offset();
-    list.set_layout({ElementLayout::Kind::scroll, layout::Axis::vertical, 0, 1, height});
-    list.set_scroll_offset(offset);
-    list.set_preferred_size({anchor.width, height});
-    list.set_offset({anchor.x - origin.x, anchor.y - origin.y + (down ? anchor.height : -height)});
+    const float width = std::min(anchor.width, view.width - 2 * pad);
+    const auto center = picker->prepare_list({width, height}, layer.align && !layer.openingCenter);
+    if (layer.align && !layer.openingCenter) { layer.openingCenter = center; }
+    const layout::Size size{width + 2 * pad, height + 2 * pad};
+    auto& frame = *layer.children().front();
+    if (&frame != picker->list_.get()) {
+        frame.set_layout({.padding = layout::Insets::all(pad)});
+        frame.set_preferred_size(size);
+        picker->list_->set_offset({});
+    }
+    float x = anchor.x, y = anchor.y + (down ? anchor.height : -size.height);
+    if (layer.align) {
+        // A row and its trigger can differ by an odd number of pixels. Keep the
+        // frame on pixel boundaries, as it is in a separate popup window.
+        const auto* window = host_window();
+        const float scale = window ? window->scale() : 1;
+        x = std::round((anchor.x + (anchor.width - size.width) / 2) * scale) / scale;
+        y = std::round((anchor.y + anchor.height / 2 - pad - *layer.openingCenter) * scale) / scale;
+    }
+    frame.set_offset({std::clamp(x - view.x, 0.f, std::max(0.f, view.width - size.width)) + view.x - origin.x,
+                      std::clamp(y - view.y, 0.f, std::max(0.f, view.height - size.height)) + view.y - origin.y});
 }
 
-Picker::Picker(std::wstring name, Items items, bool menu, float rowHeight, float maxHeight)
+Picker::Picker(std::wstring name, Items items, bool menu, float rowHeight, std::optional<float> maxHeight)
     : Pressable(name, menu ? UIA_MenuItemControlTypeId : UIA_ComboBoxControlTypeId),
-      list_(std::make_shared<List>(name, std::move(items), rowHeight, maxHeight, menu ? ListRole::menu : ListRole::list)),
-      maxHeight_(maxHeight), menu_(menu) {
-    if (!std::isfinite(maxHeight) || maxHeight <= 0) { throw std::invalid_argument("Expected positive popup height"); }
+      list_(std::make_shared<List>(name, std::move(items), rowHeight, maxHeight.value_or(defaultPopupHeight),
+                                   menu ? ListRole::menu : ListRole::list)),
+      rowHeight_(rowHeight), maxHeight_(maxHeight), menu_(menu) {
+    if (maxHeight && (!std::isfinite(*maxHeight) || *maxHeight <= 0)) {
+        throw std::invalid_argument("Expected positive popup height");
+    }
     list_->set_focusable(false);
     auto a = *accessibility();
     a.expansion = ElementAccessibility::Switch{false, [this](bool expanded) {
@@ -132,6 +174,34 @@ Picker::Picker(std::wstring name, Items items, bool menu, float rowHeight, float
         // A menu's choice is an action, so the same row again counts.
         if (*alive && current()) { commit(index, stay || menu_); }
     });
+}
+void Picker::set_popup_presentation(PopupPresentation style) {
+    if (!std::isfinite(style.minimumRowHeight) || style.minimumRowHeight < 0 ||
+        !std::isfinite(style.padding) || style.padding < 0) {
+        throw std::invalid_argument("Expected finite, nonnegative popup dimensions");
+    }
+    presentation_ = std::make_shared<PopupPresentation>(std::move(style));
+    close();
+}
+float Picker::popup_height() const noexcept {
+    auto limit = maxHeight_.value_or(defaultPopupHeight);
+    if (!maxHeight_ && !list_->items().height && list_->rowHeight_ > rowHeight_) {
+        limit = std::max(limit, 6 * list_->rowHeight_);
+    }
+    return static_cast<float>(std::min(double(limit), list_->top(list_->items().count)));
+}
+float Picker::prepare_list(layout::Size size, bool align) {
+    auto offset = list_->scroll_offset();
+    double center{};
+    if (align) {
+        const auto i = list_->current().value_or(0);
+        center = list_->top(i) + std::min<double>(list_->top(i + 1) - list_->top(i), size.height) / 2;
+        offset = std::clamp(center - size.height / 2, 0., std::max(0., list_->top(list_->items().count) - size.height));
+    }
+    list_->set_layout({ElementLayout::Kind::scroll, layout::Axis::vertical, 0, 1, size.height});
+    list_->set_scroll_offset(offset);
+    list_->set_preferred_size(size);
+    return static_cast<float>(center - offset);
 }
 void Picker::set_name(std::wstring name) {
     const auto alive = alive_;
@@ -272,6 +342,7 @@ bool Picker::open() {
             host() == target && (target || host_window() == window);
     };
     if ((!target && !window) || !list->items().count || !interactive() || !request_focus() || !ready()) { return false; }
+    list->set_default_row_height(presentation_ ? std::max(rowHeight_, presentation_->minimumRowHeight) : rowHeight_);
     list->prefix_.clear();
     list->select(menu_ ? List::Index{} : selected_);
     if (!ready()) { return false; }
@@ -298,6 +369,8 @@ RECT screen_rect(const ElementWindow& owner, const Element& anchor) {
 }
 RECT Picker::screen_anchor(const ElementWindow& owner) const { return screen_rect(owner, *this); }
 bool Picker::open_window(ElementWindow& owner) {
+    const auto alive = alive_;
+    const auto style = presentation_;
     const auto box = viewport_bounds(true);
     if (box.width <= 0 || box.height <= 0) { return false; }
     if (window_ && (!window_->hwnd() || window_->owner_hwnd() != GetAncestor(owner.hwnd(), GA_ROOT))) { release_window(); }
@@ -316,21 +389,30 @@ bool Picker::open_window(ElementWindow& owner) {
     }
     scope_->set_tokens(palette);
     style_popup(*window_, palette);
+    if (style && style->prepareWindow) {
+        const auto generation = list_->generation_;
+        auto* window = window_.get();
+        style->prepareWindow(*window);
+        if (!*alive || window != window_.get() || style != presentation_ || generation != list_->generation_ ||
+            !interactive() || !focused() || host_window() != &owner || host() || expanded()) { return false; }
+    }
     if (auto* parent = list_->parent()) { parent->remove(*list_); }
-    const float height = static_cast<float>(std::min(double(maxHeight_), list_->top(list_->items().count)));
-    const auto offset = list_->scroll_offset();
-    list_->set_layout({ElementLayout::Kind::scroll, layout::Axis::vertical, 0, 1, height});
-    list_->set_scroll_offset(offset);
+    const float height = popup_height();
+    const float pad = style ? style->padding : 0;
+    const bool align = style && style->alignSelection;
+    scope_->set_layout({.padding = layout::Insets::all(pad)});
+    const float center = prepare_list({box.width, height}, align);
     list_->set_offset({});
-    list_->set_preferred_size({box.width, height});
     scope_->add(list_);
     list_->cueWindow_ = &owner;
     anchor_ = screen_anchor(owner);
-    window_->show_below(anchor_, {box.width, height}, PopupWindow::Below::match_width);
-    if (!window_ || !window_->is_open()) { return false; }
+    const layout::Size size{box.width + 2 * pad, height + 2 * pad};
+    if (align) { window_->show_aligned(anchor_, size, pad + center); }
+    else { window_->show_below(anchor_, size, pad ? PopupWindow::Below::leading : PopupWindow::Below::match_width); }
+    if (!*alive || !window_ || !window_->is_open()) { return false; }
     set_expanded(true);
     if (auto i = list_->selected()) { list_->reveal(*i); }
-    return expanded();
+    return *alive && expanded();
 }
 void Picker::window_closed() noexcept {
     try {

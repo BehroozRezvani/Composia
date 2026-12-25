@@ -15,6 +15,9 @@ an intermediate checkout should assign the wheel fields by name.
 
 - `PopupWindow::show_aligned` places a point inside a popup over its anchor.
   Popup backgrounds can tint a system backdrop with an optional opacity.
+- `Picker::set_popup_presentation` lets a look frame the popup, set a minimum for
+  default row heights and align the opening selection with the trigger.
+  `Dropdown` accepts an optional maximum height. Existing explicit limits still apply.
 
 - `Element::set_collapsed` hides a subtree without removing it or reserving layout space.
 - `set_flex_shrink(false)` reserves room for actions next to flexible content.

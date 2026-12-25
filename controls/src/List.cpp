@@ -323,6 +323,21 @@ void List::assign(Items items, std::vector<std::size_t> selected, Index current,
     notify_current_changed();
 }
 void List::set_row_renderer(RowRenderer renderer) { renderer_ = std::move(renderer); invalidate(); }
+void List::set_default_row_height(float height) {
+    if (height == rowHeight_) { return; }
+    if (!items_.height) {
+        if (separators_.empty()) {
+            Heights::validate_extent(double(items_.count) * height, height);
+        } else {
+            std::vector<float> rows(items_.count, height);
+            for (auto i : separators_) { rows[i] = separatorHeight; }
+            heights_ = std::make_unique<Heights>(std::move(rows));
+        }
+    }
+    rowHeight_ = height;
+    rows_->set_preferred_size({0, static_cast<float>(top(items_.count))});
+    invalidate_measure();
+}
 void List::set_reserve_scrollbar_gutter(bool reserve) {
     if (reserve == reserveGutter_) { return; }
     reserveGutter_ = reserve;

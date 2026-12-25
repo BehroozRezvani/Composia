@@ -778,7 +778,71 @@ int content(const testing::Options&) {
     return 0;
 }
 
+void popup_presentation() {
+    auto content = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::canvas});
+    auto picker = std::make_shared<ui::Dropdown>(L"Size", ui::Items::strings({L"Small", L"Medium", L"Large"}), 20, 90);
+    picker->set_offset({20, 100});
+    picker->set_preferred_size({120, 32});
+    picker->set_selected(1);
+    picker->set_popup_presentation({.minimumRowHeight = 30, .padding = 5, .alignSelection = true});
+    content->add(picker);
+    ElementTree tree(std::make_shared<ui::PopupHost>(content));
+    tree.set_viewport({160, 240});
+    tree.update_layout();
+    require(picker->open(), "Could not open the framed dropdown");
+    const auto& list = picker->popup();
+    auto box = list.viewport_bounds();
+    require(box.x == 20 && box.y == 71 && box.width == 120 && box.height == 90,
+            "The opening selection did not center on the trigger");
+    tree.key({VK_DOWN, true});
+    tree.update_layout();
+    require(list.selected() == 2 && list.viewport_bounds().y == box.y, "Preview moved the popup");
+    tree.pointer({PointerEvent::Kind::down, {17, 77}, PointerEvent::Button::left});
+    tree.pointer({PointerEvent::Kind::up, {17, 77}, PointerEvent::Button::left});
+    require(picker->expanded() && picker->selected() == 1, "Pressing the frame picked a row or dismissed it");
+    tree.key({VK_ESCAPE, true});
+    picker->set_offset({0, 0});
+    tree.update_layout();
+    require(picker->open() && list.viewport_bounds().x == 5 && list.viewport_bounds().y == 5,
+            "The frame went outside the host");
+    picker->close();
+    picker->set_items({1000, [](std::size_t i) { return std::to_wstring(i); }});
+    picker->set_selected(500);
+    require(picker->open() && list.scroll_offset() == 499 * 30, "A distant selection did not open in view");
+    picker->close();
+    auto items = ui::Items::strings({L"Small", L"", L"Large"});
+    items.separator = [](std::size_t i) { return i == 1; };
+    picker->set_items(items);
+    picker->set_popup_presentation({});
+    require(picker->open() && list.viewport_bounds().height == 40 + ui::List::separatorHeight,
+            "Restoring the default height resized a separator");
+    picker->close();
+    items.height = [](std::size_t) { return 14.f; };
+    picker->set_items(items);
+    picker->set_popup_presentation({.minimumRowHeight = 30});
+    require(picker->open() && list.viewport_bounds().height == 42, "The theme overrode application row heights");
+    picker->close();
+
+    auto six = ui::Items::strings({L"One", L"Two", L"Three", L"Four", L"Five", L"Six"});
+    for (auto limit : {std::optional<float>{}, std::optional<float>{192}}) {
+        auto field = std::make_shared<ui::Dropdown>(L"Number", six, 32, limit);
+        field->set_preferred_size({120, 32});
+        field->set_offset({20, 100});
+        field->set_popup_presentation({.minimumRowHeight = 37, .padding = 5, .alignSelection = true});
+        field->set_selected(2);
+        content->add(field);
+        tree.update_layout();
+        require(field->open() && field->popup().viewport_bounds().height == limit.value_or(222),
+                "A taller default row broke the default capacity or overrode an explicit height");
+        tree.key({VK_DOWN, true});
+        field->set_popup_presentation({});
+        require(!field->expanded() && field->selected() == 2, "Changing the frame kept or committed a preview");
+        content->remove(*field);
+    }
+}
+
 int popup(const testing::Options&) {
+    popup_presentation();
     auto content = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
     auto dropdown = std::make_shared<ui::Dropdown>(L"Output", ui::Items::strings({L"Stereo", L"Mono", L"Surround"}), 20, 60);
     dropdown->set_selected(0);

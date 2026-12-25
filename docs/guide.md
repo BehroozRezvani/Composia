@@ -599,6 +599,16 @@ controls. It places each popup below or above its trigger according to the avail
 space, clips it to the host and dismisses it on outside press, focus loss or Tab.
 The trigger exposes ExpandCollapse and a relationship to the open list.
 
+A look can use `Picker::set_popup_presentation` before opening. The list keeps the trigger's
+width and gains `padding` outside it where space permits. `minimumRowHeight` affects default
+rows only. Separators and explicit `Items::height` values keep their own sizes. Set
+`alignSelection` to open over the trigger with the current row centered on it. Previewing
+another row leaves the popup in place. Use `paintHost` to draw the frame behind the list in a
+`PopupHost` and `prepareWindow` to style a detached window before it appears. Changing the
+presentation dismisses an open popup without accepting its preview. A dropdown's default
+192 DIP limit grows to fit six rows if a look raises the default row height. Supplying a
+maximum height or `Items::height` keeps the original limit.
+
 ```cpp
 namespace ui = composia::controls;
 auto device = std::make_shared<ui::Dropdown>(

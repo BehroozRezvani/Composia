@@ -21,11 +21,21 @@ private:
 };
 
 // A dropdown or a menu: a trigger and a list in a popup. Under a PopupHost the list shows in the
-// host's layer, inside the window; without one it shows in a PopupWindow of its own, below the
-// trigger and as wide as it, which can reach past the window's edges. Either way the trigger keeps
+// host's layer, inside the window; without one it shows in a PopupWindow of its own, which
+// can reach past the window's edges. Either way the trigger keeps
 // the keyboard and drives the list.
 class Picker : public Pressable {
 public:
+    // Changing the presentation dismisses any open preview. By default the list
+    // opens below the trigger, as wide as it.
+    struct PopupPresentation {
+        float minimumRowHeight{}; // Applies to the default height only. Items::height wins.
+        float padding{};          // Extra space around the list in DIPs.
+        bool alignSelection{};    // Center the opening row on the trigger where space permits.
+        std::function<void(ScopedSurfaceDraw&, layout::Size)> paintHost{};
+        std::function<void(PopupWindow&)> prepareWindow{};
+    };
+    void set_popup_presentation(PopupPresentation);
     ~Picker() override;
     void set_name(std::wstring) override;
     bool open();
@@ -44,7 +54,7 @@ public:
     // A dropdown's value changed, or a menu's row was chosen, the same row again included.
     Connection on_selection(std::function<void(List::Index)> f) { return changed_.connect(std::move(f)); }
 protected:
-    Picker(std::wstring name, Items, bool menu, float rowHeight, float maxPopupHeight);
+    Picker(std::wstring name, Items, bool menu, float rowHeight, std::optional<float> maxPopupHeight);
 private:
     friend class PopupHost;
     PopupHost* host() const noexcept;
@@ -59,6 +69,8 @@ private:
     void on_detaching() noexcept override;
     void on_layout_updated() override;
     bool open_window(ElementWindow& owner);
+    [[nodiscard]] float popup_height() const noexcept;
+    float prepare_list(layout::Size, bool align);
     void window_closed() noexcept;
     // Lets the popup window go after the current message, as one of its handlers may be running.
     void release_window() noexcept;
@@ -72,7 +84,9 @@ private:
     bool ignoreActivation_{};
     List::Index selected_;
     std::wstring selectedText_;
-    float maxHeight_;
+    std::shared_ptr<const PopupPresentation> presentation_;
+    float rowHeight_;
+    std::optional<float> maxHeight_;
     bool menu_, preview_{};
     Signal<List::Index> changed_;
     Connection selection_, activation_;
@@ -159,7 +173,8 @@ private:
 
 class Dropdown final : public Picker {
 public:
-    Dropdown(std::wstring name, Items items, float rowHeight = 32, float maxPopupHeight = 192)
+    // An omitted limit leaves room for six default rows when a look makes them taller.
+    Dropdown(std::wstring name, Items items, float rowHeight = 32, std::optional<float> maxPopupHeight = {})
         : Picker(std::move(name), std::move(items), false, rowHeight, maxPopupHeight) {}
 };
 class Menu final : public Picker {

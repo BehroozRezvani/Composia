@@ -865,6 +865,25 @@ int dropdown_window(const testing::Options& options) {
         root->set_clip({});
         flush(window);
 
+        // The regular trigger stays the keyboard owner with an aligned, padded window too.
+        dropdown->set_popup_presentation({.prepareWindow = [&](PopupWindow&) {
+            dropdown->set_popup_presentation({});
+        }});
+        require(!dropdown->open() && !popup->is_open(), "A replaced presentation still opened its popup");
+        bool prepared{};
+        dropdown->set_popup_presentation({.padding = 5, .alignSelection = true, .prepareWindow = [&](PopupWindow& w) {
+            prepared = &w == popup && !w.is_open();
+        }});
+        dropdown->set_selected(0);
+        require(dropdown->open() && prepared, "The detached popup was not prepared before opening");
+        GetWindowRect(popup->hwnd(), &placed);
+        const auto list = dropdown->popup().viewport_bounds();
+        require(std::abs(placed.right - placed.left - std::ceil((box.width + 10) * scale)) <= 1 &&
+                std::abs(placed.bottom - placed.top - std::ceil(70 * scale)) <= 1 &&
+                std::abs(placed.top + 15 * scale - origin.y - (box.y + box.height / 2) * scale) <= 1 &&
+                list.x == 5 && list.y == 5 && GetFocus() == window.hwnd(), "Detached popup frame or alignment");
+        dropdown->close();
+
         // Removing the trigger while it is open closes it.
         SendMessageW(window.hwnd(), WM_KEYDOWN, VK_F4, 0);
         require(dropdown->expanded(), "The list did not open again");
