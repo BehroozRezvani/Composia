@@ -188,11 +188,9 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Changed
 
-- The native examples are now Clock, Editor, Lens and Atlas. Clock uses UI alone. The
+- The native examples are now Clock, Lens and Atlas. Clock uses UI alone. The
   others also use Controls. The first window fits in the README.
-- The editor example opens documents in tabs in its own title bar, moves tabs between
-  windows, reads every encoding Notepad does and prints with a header and footer. It checks
-  spelling with Windows' dictionaries and shows Markdown formatted.
+- The editor has moved to its own repository, BeEditor.
 - The clock example has hands, laps and an alarm beside its timer, and Composition draws the
   parts that move. Running times carry on while it is closed.
 - The lens example follows the pointer across monitors, measures in pixels, saves frames as
@@ -295,7 +293,7 @@ The optional `Composia::Controls` target adds lookless controls, command binding
 fixed-height virtual lists and in-surface popups. Retained fragments can now expose
 the Toggle and ExpandCollapse patterns.
 
-The [UTF-8 editor](examples/editor/README.md) provides a complete document
+The [UTF-8 editor](https://github.com/BehroozRezvani/Composia/tree/v0.3.0/examples/editor) provides a complete document
 workflow. This release adds a vcpkg overlay, Debug and Release SDK packaging,
 a [compatibility policy](docs/releases.md), and a reproducible
 [comparison with Direct2D and GDI](benchmarks/README.md).

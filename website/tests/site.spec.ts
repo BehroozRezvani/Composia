@@ -300,9 +300,9 @@ test('documentation redirects, example images and static resources', async ({ pa
     await page.goto(sitePath(route))
     await expect(page).toHaveURL(/\/docs\/introduction\/$/)
   }
-  await page.goto(sitePath('/docs/examples/#composia-editor'))
+  await page.goto(sitePath('/docs/examples/#composia-clock'))
   const examples = page.locator('.doc img')
-  await expect(examples).toHaveCount(4)
+  await expect(examples).toHaveCount(3)
   for (const image of await examples.all()) {
     await image.scrollIntoViewIfNeeded()
     await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)

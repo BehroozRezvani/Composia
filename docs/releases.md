@@ -60,7 +60,7 @@ The x64 SDK ZIP contains Debug and Release static libraries, headers, the
 application manifest and CMake package files. Extract it and set
 `CMAKE_PREFIX_PATH` to its root. Supply WIL and C++/WinRT through your vcpkg
 toolchain, then use the same `find_package` and static CRT settings as the
-source install. The editor ZIP contains a runnable application and its license.
+source install.
 Verify downloads against `SHA256SUMS` on the release page.
 [Installation](../README.md#using-composia) · [Releases](https://github.com/BehroozRezvani/Composia/releases)
 
@@ -73,14 +73,14 @@ Verify downloads against `SHA256SUMS` on the release page.
    library. Check the package and consumer manifests against the vcpkg baseline.
 2. Run Debug and Release core tests, the overlay consumer and the relevant
    hardware/WARP desktop tests. Record OS versions, skips and any outstanding
-   qualification in the release notes. Inspect the editor and verify its
-   document round trip. Review the Windows CI results for the release commit.
-3. Build both configurations, then run `./scripts/package-release.ps1`. Check
-   both ZIP files and test a consumer against the extracted SDK. The archives
-   and their SHA-256 manifest are written to `out/dist`.
+   qualification in the release notes. Review the Windows CI results
+   for the release commit.
+3. Build both configurations, then run `./scripts/package-release.ps1`. Test a
+   consumer against the extracted SDK. The SDK ZIP and its SHA-256 manifest
+   are written to `out/dist`.
 4. Create the annotated version tag on the verified commit. Push the tag and
-   publish a GitHub Release containing both ZIPs, checksums, migration notes and
-   links to the reference application and measured comparison.
+   publish a GitHub Release containing the SDK ZIP, checksum, migration notes
+   and links to the examples and measured comparison.
 5. Advance the project and root manifest to the next development version and
    restore the `-dev` suffix in the manifest and SDK. Leave the overlay pinned
    to the release.

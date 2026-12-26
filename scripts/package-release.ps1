@@ -9,8 +9,7 @@ $version = (Get-Content "$root/vcpkg.json" -Raw | ConvertFrom-Json).'version-sem
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "A release requires a final SDK version, got '$version'." }
 $stage = Join-Path ([IO.Path]::GetTempPath()) ("composia-release-" + [guid]::NewGuid())
 $sdk = Join-Path $stage 'sdk'
-$editor = Join-Path $stage 'editor'
-New-Item -ItemType Directory -Path $sdk, $editor | Out-Null
+New-Item -ItemType Directory -Path $sdk | Out-Null
 try {
     foreach ($entry in @(@('Debug', $DebugBuild), @('Release', $ReleaseBuild))) {
         $config, $build = $entry
@@ -26,16 +25,13 @@ try {
     foreach ($lib in 'composia', 'composiad', 'composia-controls', 'composia-controlsd') {
         if (!(Test-Path "$sdk/lib/$lib.lib")) { throw "Missing $lib.lib" }
     }
-    Copy-Item "$ReleaseBuild/examples/editor/composia-editor.exe", "$root/LICENSE" $editor
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
-    $hashes = foreach ($kind in 'sdk', 'editor') {
-        $name = "composia-$version-windows-x64-$kind.zip"
-        $archive = Join-Path $stage $name
-        [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $stage $kind), $archive)
-        Copy-Item $archive (Join-Path $Destination $name) -Force
-        "$((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant())  $name"
-    }
-    $hashes | Set-Content -Encoding ascii "$Destination/SHA256SUMS"
+    $name = "composia-$version-windows-x64-sdk.zip"
+    $archive = Join-Path $stage $name
+    [IO.Compression.ZipFile]::CreateFromDirectory($sdk, $archive)
+    Copy-Item $archive (Join-Path $Destination $name) -Force
+    $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $name" | Set-Content -Encoding ascii "$Destination/SHA256SUMS"
 } finally {
     # Only remove the unique staging directory allocated by this invocation.
     $resolved = (Resolve-Path -LiteralPath $stage).Path

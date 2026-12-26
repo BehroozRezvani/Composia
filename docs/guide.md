@@ -1036,8 +1036,7 @@ the `Application::on_appearance_changed` subscribers. A window that paints from
 
 The title bar and frame belong to Windows by default. `Window::set_dark_title_bar(bool)` draws them dark
 or light; Composia does not follow the system by itself, so call it with
-`appearance().dark`, in the constructor and in `on_appearance_changed`, as `examples/editor`
-does. With "Show accent color on title bars" on, Windows draws the accent instead.
+`appearance().dark`, in the constructor and in `on_appearance_changed`. With "Show accent color on title bars" on, Windows draws the accent instead.
 
 ## Button
 
