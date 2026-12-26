@@ -210,7 +210,7 @@ void ElementWindow::on_resize() {
     const auto b = client_bounds();
     tree_.set_viewport({b.width, b.height});
     tree_.place_windows();
-    invalidate();
+    if (hwnd()) { invalidate(); }   // A handler of the layout can close it.
 }
 
 void ElementWindow::on_paint() {
@@ -227,6 +227,7 @@ void ElementWindow::paint_at_size(SIZE pixels) {
         const auto factor = scale();
         tree_.set_viewport({static_cast<float>(pixels.cx) / factor, static_cast<float>(pixels.cy) / factor});
         tree_.update_layout();
+        if (!hwnd()) { return; }   // Closed by a handler of the layout.
     }
     const RECT whole{0, 0, pixels.cx, pixels.cy};
     const auto requested = paint_rect();
@@ -278,9 +279,12 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
     if (message == WM_GETOBJECT && static_cast<LONG>(lparam) == UiaRootObjectId) { ElementAutomation::attach(*this); }
     if (message == update_message()) {
         const bool frame = std::exchange(frameRequested_, false);
-        if (const auto region = tree_.take_dirty_bounds()) { invalidate(*region); }
+        const auto region = tree_.take_dirty_bounds();
+        if (!hwnd()) { return 0; }   // Closed by a handler of the layout.
+        if (region) { invalidate(*region); }
         tree_.place_windows();
-        if (frame && hwnd()) { UpdateWindow(hwnd()); }
+        if (!hwnd()) { return 0; }
+        if (frame) { UpdateWindow(hwnd()); }
         hand_focus_to_hosted_window();
         refresh_tooltip();
         // UIA callbacks can pump another update. Finish publishing the current peer's

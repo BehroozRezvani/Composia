@@ -256,11 +256,12 @@ bool ElementTree::move_focus(bool backwards, bool wrap) {
 void ElementTree::place_windows() {
     if (!window_ || (hosted_.empty() && visuals_.empty())) { return; }
     update_layout();
+    if (!window_) { return; }   // Closed by a handler of the layout.
     for (auto* visual : visuals_) { visual->place(*window_); }
     // Moving a window sends messages; a handler can detach other hosted elements meanwhile.
     const auto snapshot = hosted_;
     for (auto* hosted : snapshot) {
-        if (std::ranges::find(hosted_, hosted) != hosted_.end()) { hosted->place(*window_); }
+        if (window_ && std::ranges::find(hosted_, hosted) != hosted_.end()) { hosted->place(*window_); }
     }
 }
 

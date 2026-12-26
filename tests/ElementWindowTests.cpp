@@ -543,6 +543,39 @@ int layout_draws(const testing::Options& options) {
     return 0;
 }
 
+// A handler of the layout closes the window around it. The layout runs with the update message, a resize or the
+// painting, and none of them may go on with the window.
+int layout_closes(const testing::Options& options) {
+    struct Reader final : Element {
+        Reader() { observe_layout(); }
+        std::function<void()> act;
+        void on_layout_updated() override { if (const auto once = std::exchange(act, {})) { once(); } }
+    };
+    enum class By { update, resize, paint };
+    Application app{options.warp};
+    for (const bool hosted : {false, true}) {
+        for (const auto by : {By::update, By::resize, By::paint}) {
+            const auto root = std::make_shared<Reader>();
+            ElementWindow window{app, L"Layout that closes", 200, 120, root};
+            NativeControl edit{window, L"EDIT", WS_TABSTOP | WS_VISIBLE | ES_AUTOHSCROLL};
+            if (hosted) { root->add(std::make_shared<HostedWindow>(edit.hwnd())); }
+            window.show(SW_SHOWNOACTIVATE);
+            flush(window);
+            root->act = [&] { THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd())); };
+            if (by == By::resize) {
+                THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(window.hwnd(), nullptr, 0, 0, 300, 200, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
+            } else {
+                root->add(std::make_shared<Tile>(0x203040));
+                if (by == By::paint) { window.invalidate(); UpdateWindow(window.hwnd()); }
+            }
+            flush(window);
+            require(!window.hwnd(), "The layout did not close the window");
+        }
+    }
+    app.close();
+    return 0;
+}
+
 // A window destroyed while a hosted window inside it has the focus: as the tree is released the
 // hosted window hides and hands the focus back to the window, which must not then walk elements
 // that already left the tree (here the focusable one before it).
@@ -835,5 +868,5 @@ int native_menu(const testing::Options& options) {
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"pixels", pixels}, {"lifetime", lifetime}, {"navigation", navigation}, {"hosted", hosted}, {"focus-keeping", focus_keeping},
         {"tooltips", tooltips}, {"visuals", visuals}, {"snapshot", snapshot}, {"hosted-teardown", hosted_teardown},
-        {"focus-cues", focus_cues}, {"layout-draws", layout_draws}, {"native-menu", native_menu}});
+        {"focus-cues", focus_cues}, {"layout-draws", layout_draws}, {"layout-closes", layout_closes}, {"native-menu", native_menu}});
 }
