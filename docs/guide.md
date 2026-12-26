@@ -553,6 +553,19 @@ auto follow = app.on_appearance_changed([&](const composia::Appearance& appearan
 | ContextMenu | A menu of commands at a point, in a `PopupWindow` that takes the keyboard, for a context menu request: `show` at a viewport point, or where a request on an element asks. A keyboard request makes the first enabled command current. A choice closes the menu, raises `on_activate`, then runs the row's command. |
 | Menu | The popup uses menu-item roles, skips disabled commands during navigation and dismisses before executing a choice. Every choice raises `on_selection`, the same row again included. A row whose `Items::staysOpen` is true, such as a checked option, toggles in place and leaves the popup open. |
 
+To draw a toggle as a sliding switch, give it the horizontal distance in
+DIPs between the thumb centers. In the renderer, use the preview during a drag.
+
+```cpp
+night->set_drag_travel(22);
+const float position = night->drag_position().value_or(night->checked() ? 1.f : 0.f);
+```
+
+A tap still toggles. Dragging previews a position between zero and one.
+Releasing chooses the nearer end, or the direction of a quick flick. Escape
+or loss of capture cancels the gesture. Only committed changes reach
+`on_change` and UI Automation. Set travel to zero for click-only operation.
+
 Give a radio group its labels and the index of the initial choice. Each option is a
 control. Its renderer sees the label in `name()` and the choice in `State::selected`.
 Disabling a choice keeps the selection. Tab skips a group with no enabled options.

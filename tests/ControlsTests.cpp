@@ -80,6 +80,127 @@ void radio_group() {
     require(testing::throws<std::out_of_range>([&] { group->select(3); }), "A missing radio option could be selected");
 }
 
+void toggle_drag() {
+    using Kind = PointerEvent::Kind;
+    using Mouse = PointerEvent::Button;
+    auto button = std::make_shared<ui::Toggle>(L"Night mode");
+    ElementTree tree(button);
+    tree.set_viewport({80, 32});
+    std::vector<bool> changes;
+    auto watch = button->on_change([&](bool on) {
+        require(!button->drag_position() && !button->state().pressed, "Change exposed a pending press");
+        require(button->accessibility()->toggle->on == on, "Automation lagged the committed value");
+        changes.push_back(on);
+    });
+    const auto send = [&](Kind kind, float x, std::uint32_t time = 0) {
+        PointerEvent event{kind, {x, 16}, kind == Kind::move ? Mouse::none : Mouse::left};
+        event.timeMs = time;
+        return tree.pointer(event);
+    };
+    const auto cancel = [&] {
+        require(!button->drag_position() && !button->state().pressed, "Cancelled drag kept its preview");
+        send(Kind::up, 60);
+        require(!button->checked() && changes.empty(), "Cancelled drag committed on release");
+    };
+
+    send(Kind::down, 10);
+    send(Kind::move, 100);
+    send(Kind::up, 100);
+    require(!button->checked() && changes.empty(), "Default toggle dragged outside its bounds");
+    require(testing::throws<std::invalid_argument>([&] { button->set_drag_travel(-1); }) &&
+        testing::throws<std::invalid_argument>([&] { button->set_drag_travel(std::numeric_limits<float>::infinity()); }),
+        "Toggle accepted invalid travel");
+    button->set_drag_travel(40);
+    send(Kind::down, 10);
+    const float jitter = std::min(20.f, float(std::abs(GetSystemMetricsForDpi(SM_CXDRAG, 96))));
+    send(Kind::move, 10 + jitter);
+    require(!button->drag_position(), "Motion within the drag threshold started a drag");
+    send(Kind::up, 10 + jitter);
+    require(button->checked(), "A tap did not toggle");
+    send(Kind::down, 60);
+    send(Kind::move, 38);
+    send(Kind::move, 50);
+    require(button->drag_position() == .75f && button->checked() && button->state().checked,
+        "Dragging from on lost its grab point or changed the checked state");
+    send(Kind::up, 50);
+    require(changes == std::vector<bool>{true}, "Short drag did not return to on");
+    send(Kind::down, 60);
+    send(Kind::move, -10);
+    require(button->drag_position() == 0 && button->state().pressed, "Drag outside lost capture or exceeded travel");
+    send(Kind::up, -10);
+    send(Kind::down, 10, 100);
+    send(Kind::move, 40, 130);
+    require(button->drag_position() == .75f && !button->accessibility()->toggle->on, "Preview leaked to UIA");
+    send(Kind::up, 40, 400);
+    require(changes == std::vector<bool>{true, false, true}, "Drag changed the value more than once");
+
+    // A short flick chooses its direction, even across the millisecond counter wrap.
+    // First drag against the stop so the system drag threshold cannot mask a short flick.
+    const auto start = [&](float x, std::uint32_t time) {
+        send(Kind::down, x, time);
+        send(Kind::move, x + (button->checked() ? 22 : -22), time);
+    };
+    start(50, 0xfffffff0u);
+    send(Kind::move, 44, 4);
+    send(Kind::up, 44, 14);
+    require(!button->checked(), "Flick to off was lost at wrap");
+    start(10, 100);
+    send(Kind::move, 16, 120);
+    send(Kind::up, 16, 300);
+    require(!button->checked(), "Pausing before release kept stale velocity");
+    start(10, 400);
+    send(Kind::move, 16, 420);
+    send(Kind::up, 17, 430);
+    require(button->checked(), "Flick to on stopped short");
+    start(50, 500);
+    for (unsigned i = 1; i <= 16; ++i) { send(Kind::move, 50.f - i, 500 + 10 * i); }
+    send(Kind::up, 33, 670);
+    require(button->checked(), "Slow motion across the sample window counted as a flick");
+    button->set_checked(false);
+    button->set_drag_travel(22);
+    send(Kind::down, 10, 0);
+    send(Kind::move, 100, 20);
+    (void)tree.take_dirty_bounds();
+    send(Kind::move, 100, 200);
+    send(Kind::move, 90, 220);
+    require(!tree.take_dirty_bounds(), "Motion past the stop repainted the same preview");
+    send(Kind::up, 90, 230);
+    require(button->checked(), "Movement beyond the track reversed a completed drag");
+    button->set_checked(false);
+    changes.clear();
+
+    send(Kind::down, 10);
+    send(Kind::move, 45);
+    require(tree.key({VK_ESCAPE, true}), "Escape did not cancel a drag");
+    cancel();
+    send(Kind::down, 10);
+    send(Kind::move, 45);
+    tree.focus(nullptr);
+    cancel();
+    send(Kind::down, 10);
+    send(Kind::move, 45);
+    button->set_enabled(false);
+    button->set_enabled(true);
+    cancel();
+    send(Kind::down, 10);
+    send(Kind::move, 45);
+    button->set_drag_travel(20);
+    cancel();
+    send(Kind::down, 10);
+    send(Kind::move, 24);
+    send(Kind::move, 14);
+    auto set = button->accessibility()->toggle->set;
+    set(true);
+    send(Kind::up, 14);
+    require(button->checked() && changes == std::vector<bool>{true}, "A drag overwrote an automation change");
+    require(tree.key({VK_SPACE, true}) && tree.key({VK_SPACE, false}) && !button->checked(), "Space after a drag");
+    require(tree.key({VK_RETURN, true}) && button->checked(), "Enter after a drag");
+    button->set_drag_travel(0);
+    send(Kind::down, 40);
+    send(Kind::up, 42);
+    require(!button->checked(), "Click behaviour did not return");
+}
+
 void splitter() {
     using Axis = layout::Axis;
     using Kind = PointerEvent::Kind;
@@ -196,6 +317,7 @@ int progress(const testing::Options&) {
 
 int behaviour(const testing::Options&) {
     radio_group();
+    toggle_drag();
     splitter();
     ui::Observable<int> number{0};
     std::vector<int> changes;

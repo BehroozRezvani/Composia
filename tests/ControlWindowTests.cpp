@@ -573,6 +573,18 @@ int interaction(const testing::Options& options) {
     SendMessageW(hwnd, WM_CANCELMODE, 0, 0);
     require(!panel.volume->state().pressed && GetCapture() != hwnd, "Cancelled drag retained capture");
 
+    panel.mute->set_drag_travel(16);
+    const auto box = panel.mute->viewport_bounds();
+    const auto knob = position(box.x + box.width - 45, box.y + 20);
+    const auto track = position(box.x + box.width - 35, box.y + 20);
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, knob);
+    SendMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON, track);
+    require(GetCapture() == hwnd && panel.mute->drag_position().value_or(0) > .5f &&
+        !panel.mute->checked(), "Switch did not preview a captured drag");
+    SendMessageW(hwnd, WM_CANCELMODE, 0, 0);
+    require(!panel.mute->drag_position() && !panel.mute->state().pressed && !panel.mute->checked() &&
+        GetCapture() != hwnd, "Cancelled switch drag retained its preview or changed the value");
+
     std::exception_ptr error;
     std::jthread inspector([&] {
         try {

@@ -109,11 +109,24 @@ private:
 class Toggle final : public Pressable {
 public:
     explicit Toggle(std::wstring name, bool checked = false);
+    ~Toggle() override;
+    // Enable horizontal dragging with the distance in DIPs between the off
+    // and on positions. Zero (the default) restores ordinary click behaviour.
+    void set_drag_travel(float dips);
+    // The thumb's provisional position from 0 (off) to 1 (on), only during
+    // a drag. The checked value changes on release, never on a move.
+    [[nodiscard]] std::optional<float> drag_position() const noexcept;
     [[nodiscard]] bool checked() const noexcept;
     void set_checked(bool);
     Connection on_change(std::function<void(bool)> f) { return changed_.connect(std::move(f)); }
 private:
     void activate() override;
+    bool on_pointer(const PointerEvent&) override;
+    bool on_key(const KeyEvent&) override;
+    void on_hover_changed(bool) override;
+    void on_capture_lost() noexcept override;
+    struct Drag;
+    std::unique_ptr<Drag> drag_;
     Signal<bool> changed_;
 };
 

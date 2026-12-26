@@ -4,6 +4,7 @@
 #include <composia/TextBox.hpp>
 #include <composia/ScopedSurfaceDraw.hpp>
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cmath>
 #include <stdexcept>
@@ -190,14 +191,113 @@ Button::Button(std::wstring name, std::function<void()> action)
     : Button(std::move(name), std::make_shared<Command>(std::move(action))) {}
 void Button::activate() { auto command = command_; command->execute(); }
 
+// Only toggles drawn as switches need the gesture state. Measure a flick
+// over recent movement, independently of the renderer's animation clock.
+struct Toggle::Drag {
+    explicit Drag(float distance) : travel(distance) {}
+    const float travel;
+    float threshold{};
+    std::optional<float> start, position;
+    struct Sample { float x; std::uint32_t time; };
+    static constexpr unsigned window = 80;
+    // One sample per ten milliseconds bounds storage even on a fast mouse.
+    std::array<Sample, window / 10 + 1> samples{};
+    unsigned count{};
+
+    void record(const PointerEvent& e, float progress) {
+        if (count && e.timeMs - samples[count - 1].time < 10) { return; }
+        if (count == samples.size()) {
+            std::move(samples.begin() + 1, samples.end(), samples.begin());
+            --count;
+        }
+        samples[count++] = {progress * travel, e.timeMs};
+    }
+
+    bool destination(const PointerEvent& e, float end) const {
+        for (unsigned i = 0; i < count; ++i) {
+            const auto elapsed = e.timeMs - samples[i].time;
+            if (elapsed == 0 || elapsed > window) { continue; }
+            // Motion beyond either end of the track cannot flick the thumb back.
+            const float dx = end * travel - samples[i].x;
+            if (std::abs(dx) >= .11f * elapsed) { return dx > 0; }
+            break;
+        }
+        return end > .5f;
+    }
+};
+
 Toggle::Toggle(std::wstring name, bool checked) : Pressable(std::move(name), UIA_CheckBoxControlTypeId) {
     auto a = *accessibility();
     a.toggle = ElementAccessibility::Switch{checked, [this](bool on) { set_checked(on); }};
     set_accessibility(std::move(a));
 }
+Toggle::~Toggle() = default;
+void Toggle::set_drag_travel(float dips) {
+    if (!std::isfinite(dips) || dips < 0) { throw std::invalid_argument("Expected nonnegative toggle travel"); }
+    if (dips == (drag_ ? drag_->travel : 0)) { return; }
+    release_pointer();
+    drag_ = dips ? std::make_unique<Drag>(dips) : nullptr;
+}
+std::optional<float> Toggle::drag_position() const noexcept {
+    return drag_ ? drag_->position : std::nullopt;
+}
+bool Toggle::on_pointer(const PointerEvent& e) {
+    using Kind = PointerEvent::Kind;
+    const bool left = e.button == PointerEvent::Button::left;
+    if (!drag_) { return Pressable::on_pointer(e); }
+    if (left && e.kind == Kind::down) {
+        if (!drag_->start && Pressable::on_pointer(e) && drag_ && state().pressed) {
+            const auto* window = host_window();
+            const auto dpi = window ? window->dpi() : USER_DEFAULT_SCREEN_DPI;
+            const float scale = static_cast<float>(dpi) / USER_DEFAULT_SCREEN_DPI;
+            drag_->threshold = std::min(std::abs(GetSystemMetricsForDpi(SM_CXDRAG, dpi)) / scale, drag_->travel / 2);
+            drag_->start = e.position.x;
+            drag_->count = 0;
+            drag_->record(e, checked() ? 1.f : 0.f);
+        }
+        return true;
+    }
+    if (!drag_->start || (e.kind != Kind::move && !(left && e.kind == Kind::up))) {
+        return Pressable::on_pointer(e);
+    }
+    const float delta = e.position.x - *drag_->start;
+    const float next = std::clamp((checked() ? 1.f : 0.f) + delta / drag_->travel, 0.f, 1.f);
+    if (e.kind == Kind::move) { drag_->record(e, next); }
+    if (!drag_->position && std::abs(delta) <= drag_->threshold) { return Pressable::on_pointer(e); }
+    if (e.kind == Kind::up) {
+        const bool value = drag_->destination(e, next);
+        // Capture loss clears the preview before a listener can reenter.
+        release_pointer();
+        set_checked(value);
+    } else if (drag_->position != next) {
+        drag_->position = next;
+        set_pressed(true);
+        invalidate();
+    }
+    return true;
+}
+void Toggle::on_hover_changed(bool inside) {
+    if (drag_position()) { Control::on_hover_changed(inside); }
+    else { Pressable::on_hover_changed(inside); }
+}
+bool Toggle::on_key(const KeyEvent& e) {
+    if (drag_ && drag_->start && e.down && e.key == VK_ESCAPE) {
+        release_pointer();
+        return true;
+    }
+    return Pressable::on_key(e);
+}
+void Toggle::on_capture_lost() noexcept {
+    if (drag_) {
+        drag_->start.reset();
+        drag_->position.reset();
+    }
+    Pressable::on_capture_lost();
+}
 bool Toggle::checked() const noexcept { return accessibility()->toggle->on; }
 void Toggle::set_checked(bool on) {
     if (checked() == on) { return; }
+    if (drag_ && drag_->start) { release_pointer(); }
     auto a = *accessibility();
     a.toggle->on = on;
     set_accessibility(std::move(a));

@@ -13,6 +13,9 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Added
 
+- `Toggle::set_drag_travel` enables horizontal drag and flick gestures.
+  Renderers can read `drag_position()` until release. Existing toggles keep
+  their click and keyboard behaviour without any changes.
 - `PointerEvent::timeMs` carries the message time for gestures. The field
   follows all previous fields, so positional initializers keep their meaning.
 - `PopupWindow::show_aligned` places a point inside a popup over its anchor.
