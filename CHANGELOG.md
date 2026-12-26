@@ -13,6 +13,8 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Added
 
+- `PointerEvent::timeMs` carries the message time for gestures. The field
+  follows all previous fields, so positional initializers keep their meaning.
 - `PopupWindow::show_aligned` places a point inside a popup over its anchor.
   Popup backgrounds can tint a system backdrop with an optional opacity.
 - `Picker::set_popup_presentation` lets a look frame the popup, set a minimum for

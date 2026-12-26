@@ -375,6 +375,11 @@ text, `paint` for drawing in local DIPs, `paint_over` for drawing above the chil
 at a point before its children there, as a scrollbar over content does. An
 unbounded measurement axis is positive infinity. Return finite, nonnegative dimensions.
 
+For gestures, subtract successive `PointerEvent::timeMs` values as unsigned
+milliseconds. `ElementWindow` supplies the Windows message time, so a slow
+paint between two moves does not change their recorded interval. Synthetic
+events can supply their own times. Equal times give no velocity sample.
+
 | Container | Placement |
 | --- | --- |
 | Overlay (default) | Each child fills the parent. Higher z indices paint later. Ties follow insertion order. |

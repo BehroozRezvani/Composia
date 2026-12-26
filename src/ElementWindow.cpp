@@ -351,6 +351,7 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
     case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL:
         hide_tooltip();
         if (!enabled()) { return std::nullopt; }
+        event.timeMs = static_cast<std::uint32_t>(GetMessageTime());
         event.kind = Kind::wheel;
         event.position = pointer_position_from_screen(lparam);
         event.wheelDelta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam)) / WHEEL_DELTA;
@@ -378,6 +379,7 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
     default: return std::nullopt;
     }
     if (!enabled()) { return std::nullopt; }
+    event.timeMs = static_cast<std::uint32_t>(GetMessageTime());
     event.position = pointer_position(lparam);
     if (event.kind == Kind::down) { hide_tooltip(); }
     // A press takes the keyboard from a window inside this one, unless it lands on an element that

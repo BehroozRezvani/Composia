@@ -38,6 +38,9 @@ private:
         draw.context()->FillRectangle({-100, -100, bounds().width + 100, bounds().height + 100}, draw.solid_brush(color));
     }
     bool on_pointer(const PointerEvent& e) override {
+        if (e.kind == PointerEvent::Kind::down || e.kind == PointerEvent::Kind::wheel) {
+            require(e.timeMs == static_cast<std::uint32_t>(GetMessageTime()), "Pointer lost its message time");
+        }
         if (e.kind != PointerEvent::Kind::down) { return false; }
         lastPress = e.position;
         return true;
