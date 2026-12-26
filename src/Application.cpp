@@ -1,7 +1,9 @@
 #include <composia/Application.hpp>
 #include <composia/CompositionWindowTarget.hpp>
 #include "Logging.hpp"
+#include "TestHooks.hpp"
 #include <DispatcherQueue.h>
+#include <dcomp.h>
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <algorithm>
 #include <atomic>
@@ -148,7 +150,21 @@ void Application::commit() {
     }
 }
 
-void Application::update(Window& root, const std::function<void()>& layout) {
+namespace {
+// Returns as the compositor begins a frame. A native change and a commit that follow at once can
+// then appear together. The limit is for a display that is off. Windows 10 has no such clock. The
+// library stays loaded, as the compositor needs it as well.
+void await_frame() noexcept {
+    static const auto wait = reinterpret_cast<decltype(&DCompositionWaitForCompositorClock)>(GetProcAddress(
+        LoadLibraryExW(L"dcomp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32), "DCompositionWaitForCompositorClock"));
+    if (wait) { wait(0, nullptr, 20); }
+    detail::frame_awaited();
+}
+}
+
+void Application::update(Window& root, const std::function<void()>& layout) { update(root, layout, false); }
+
+void Application::update(Window& root, const std::function<void()>& layout, bool atFrame) {
     verify_thread();
     if (closing_ || closed_) { throw std::logic_error("Application is closing"); }
     if (!updateDepth_ && std::ranges::any_of(windows_, [](const Window* window) { return window->painting_; })) {
@@ -175,12 +191,16 @@ void Application::update(Window& root, const std::function<void()>& layout) {
         const auto roots = std::exchange(updateRoots_, {});
         for (const auto handle : roots) {
             if (!IsWindow(handle) || GetWindowThreadProcessId(handle, nullptr) != thread_) { continue; }
-            paint_window(handle);
-            struct Context { Application* app; std::exception_ptr error; } context{this, {}};
+            const auto prepares = [handle](const Window* window) { return window->next_ && window->hwnd() == handle; };
+            const bool ahead = std::ranges::any_of(windows_, prepares);
+            paint_window(handle, ahead);
+            struct Context { Application* app; bool ahead; std::exception_ptr error; } context{this, ahead, {}};
             EnumChildWindows(handle, [](HWND child, LPARAM data) -> BOOL {
                 const auto context = reinterpret_cast<Context*>(data);
                 try {
-                    if (GetWindowThreadProcessId(child, nullptr) == GetCurrentThreadId() && IsWindowVisible(child)) { context->app->paint_window(child); }
+                    if (GetWindowThreadProcessId(child, nullptr) == GetCurrentThreadId() && IsWindowVisible(child)) {
+                        context->app->paint_window(child, context->ahead && CompositionWindowTarget::hosts_children(child));
+                    }
                     return TRUE;
                 } catch (...) { context->error = std::current_exception(); return FALSE; }
             }, reinterpret_cast<LPARAM>(&context));
@@ -194,31 +214,50 @@ void Application::update(Window& root, const std::function<void()>& layout) {
             if (pending && std::find(updateRoots_.begin(), updateRoots_.end(), handle) == updateRoots_.end()) { updateRoots_.push_back(handle); }
         }
     }
+    if (atFrame) { await_frame(); }
     leave.release();
     --updateDepth_;
     commit();
 }
 
-void Application::paint_window(HWND handle) {
-    UpdateWindow(handle);
+// Content for the next size of a window is an update of its own. One in progress comes first:
+// Windows then applies the size, and that update paints the window as well.
+bool Application::can_prepare(Window& window) {
+    if (closing_ || closed_) { return false; }
+    if (updateDepth_) {
+        if (std::ranges::find(updateRoots_, window.hwnd()) == updateRoots_.end()) { updateRoots_.push_back(window.hwnd()); }
+        return false;
+    }
+    return std::ranges::none_of(windows_, [](const Window* other) { return other->painting_; });
+}
+
+void Application::paint_window(HWND handle, bool ahead) {
+    // Windows clips WM_PAINT to the client area as it is. Content for the next size is painted whole.
+    if (!ahead) { UpdateWindow(handle); }
     rethrow_callback_error();
     // Win32 can defer a transparent child's WM_PAINT behind its siblings. Its composition
     // surface still needs its pending content before the shared tree is committed.
-    if (!CompositionWindowTarget::hosts_children(handle) || !IsWindowVisible(handle)) { return; }
+    if ((!ahead && !CompositionWindowTarget::hosts_children(handle)) || !IsWindowVisible(handle)) { return; }
     const auto found = std::ranges::find_if(windows_, [handle](const Window* window) { return window->hwnd() == handle; });
     if (found == windows_.end()) { return; }
     const auto window = *found;
     if (!window->paintPending_ || window->painting_) { return; }
     RECT region{};
-    if (GetUpdateRect(handle, &region, FALSE)) { window->paintRect_ = region; }
+    if (ahead) {
+        const auto [width, height] = window->client_pixels();
+        window->paintRect_ = {0, 0, width, height};
+    } else if (GetUpdateRect(handle, &region, FALSE)) { window->paintRect_ = region; }
     ValidateRect(handle, nullptr);
     window->paintPending_ = false;
     window->painting_ = true;
+    // As in a message: a window that its own layout or painter retires stays until this is over.
+    const auto alive = window->alive_;
+    ++window->dispatchDepth_;
     const auto finished = wil::scope_exit([&] {
-        if (std::find(windows_.begin(), windows_.end(), window) != windows_.end()) {
-            window->paintRect_.reset();
-            window->painting_ = false;
-        }
+        if (!*alive) { return; }
+        window->paintRect_.reset();
+        window->painting_ = false;
+        if (--window->dispatchDepth_ == 0 && window->retiring_) { release_retired(*window); }
     });
     window->on_paint();
 }

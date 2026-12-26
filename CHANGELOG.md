@@ -20,6 +20,9 @@ an intermediate checkout should assign the wheel fields by name.
   their click and keyboard behaviour without any changes.
 - `PointerEvent::timeMs` carries the message time for gestures. The field
   follows all previous fields, so positional initializers keep their meaning.
+- `Window::set_synchronized_resize` lays out and paints a new size before Windows applies it, so
+  that content on the right and at the bottom stays with the edge of the window.
+  `Window::group_resizes` lets a change through several sizes fit between two frames.
 - `PopupWindow::show_aligned` places a point inside a popup over its anchor.
   Popup backgrounds can tint a system backdrop with an optional opacity.
 - `Picker::set_popup_presentation` lets a look frame the popup, set a minimum for
@@ -239,6 +242,8 @@ an intermediate checkout should assign the wheel fields by name.
   repaint. `CompositionWindowTarget` now replaces the drawing surface when the
   pixel size changes. Use `brush()` for a stable reference or reacquire `surface()`
   after a resize.
+- A handler of the layout can close its own window. The update, the resize or the paint that ran
+  the layout went on with a window that was gone, and reported an error.
 - Keyboard entry gives a multiple-selection list a current row without changing selection.
   Upward navigation shows the separator above a group when it fits with the first item.
 

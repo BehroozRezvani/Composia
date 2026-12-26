@@ -59,6 +59,50 @@ recovery invalidates an already painted pane, the update paints it again before 
 pending invalid regions. Avoid pumping messages, waiting for input, or doing slow work inside an
 update. Those actions can expose partially changed native windows or delay the UI thread.
 
+## Keep the content with the edge of the window
+
+Windows shows a new size before the application has heard of it. Content laid out from the right
+or the bottom then trails behind a dragged edge, and jumps when the window is maximized. A
+top-level window with composition content can prepare each size instead:
+
+```cpp
+MainWindow::MainWindow(composia::Application& app)
+    : ElementWindow(app, L"Notes", 960, 640, build_content()) {
+    set_synchronized_resize(true);
+}
+```
+
+`on_resize`, layout and painting then run as an update of their own while Windows still asks for
+the new frame. Composia waits for the compositor to begin a frame and commits right before the
+size takes effect. Handlers keep using `client_pixels()` and `client_bounds()`, which already
+give the next size. `GetClientRect`, `GetWindowRect` and conversions to screen coordinates still
+give the current one, so place other top-level windows from `WM_WINDOWPOSCHANGED`. Shared panes
+are prepared with the window. A native window in a `HostedWindow` moves once its parent has the
+size. The first showing and the sizes of a hidden window are not prepared.
+
+The compositor clock needs Windows 11. Windows 10 commits without the wait. HWND geometry and
+composition remain separate systems, so a size that takes longer than a frame to paint can still
+show for a moment without its content.
+
+Some changes pass through more than one size, such as from full screen back to a maximized
+window. Group them:
+
+```cpp
+window.group_resizes([&] {
+    restore_styles();
+    ShowWindow(window.hwnd(), SW_MAXIMIZE);
+});
+```
+
+Each size is still prepared and committed, but only the first one waits for the compositor, so
+all of them can fit between two frames.
+
+An update that is already in progress has yet to finish its own layout, so a size that changes
+inside `Application::update` is not prepared. The update paints and commits it at the end. The
+same goes for another window that changes its size while this one is prepared. Set sizes from
+input or a posted callback rather than from `on_layout_updated`, where the new layout is not
+complete yet.
+
 ## Native text and compatibility
 
 For an EDIT embedded beside moving composition panes, request an opaque native buffer:
@@ -86,6 +130,10 @@ painting and composition are separate systems: this API does not promise a trans
 arbitrary native controls, external renderers or long-running application callbacks.
 
 ## Regression coverage
+
+`resize-*` tests cover synchronized sizes: what handlers see and when, one paint for each size,
+maximizing, minimizing, hidden windows, DPI messages, nested sizes, failures, closing, updates,
+grouped sizes, hosted windows and window shapes.
 
 `pane-*` tests cover rejected setup, destruction, nested updates, errors, rectangular clipping,
 sibling order, target DPI scaling, and full-range resizing. Whole-window captures include a

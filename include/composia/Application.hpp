@@ -84,7 +84,9 @@ private:
     void verify_thread() const;
     // Offers a key press to the key previews of its window and of each window it is inside.
     bool preview_key(const MSG&);
-    void paint_window(HWND);
+    void update(Window& root, const std::function<void()>& layout, bool atFrame);
+    bool can_prepare(Window&);
+    void paint_window(HWND, bool ahead = false);
     void notify_graphics_recreated();
     void refresh_appearance();
     void watch_appearance() noexcept;
