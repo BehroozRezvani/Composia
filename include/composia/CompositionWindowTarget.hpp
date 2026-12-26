@@ -62,7 +62,7 @@ public:
 
 private:
     friend class ElementWindow;
-    bool render_at_size(Window&, SIZE pixels, const Painter&);
+    bool render_at_size(Window&, SIZE pixels, const RECT* requested, const Painter&);
     struct Host;
     void ensure_frame();
     std::unique_ptr<Host> host_;

@@ -18,6 +18,23 @@ UINT update_message() {
     return id;
 }
 
+RECT expanded_damage(RECT area, RECT whole, float scale, const ElementWindow::DamageExpander& expand) {
+    const layout::Rect dirty{area.left / scale, area.top / scale,
+        (area.right - area.left) / scale, (area.bottom - area.top) / scale};
+    const auto r = expand(dirty);
+    if (r == dirty || r.width <= 0 || r.height <= 0) { return area; }
+    const auto right = (static_cast<double>(r.x) + r.width) * scale;
+    const auto bottom = (static_cast<double>(r.y) + r.height) * scale;
+    if (!std::isfinite(right) || !std::isfinite(bottom)) { return whole; }
+    const auto clip = [](double n, LONG limit) { return static_cast<LONG>(std::clamp(n, 0., double(limit))); };
+    const RECT extra{clip(std::floor(double(r.x) * scale), whole.right),
+        clip(std::floor(double(r.y) * scale), whole.bottom),
+        clip(std::ceil(right), whole.right), clip(std::ceil(bottom), whole.bottom)};
+    RECT result{};
+    UnionRect(&result, &area, &extra);
+    return result;
+}
+
 bool key_down(int key) { return (GetKeyState(key) & 0x8000) != 0; }
 
 const wchar_t* system_cursor(Cursor cursor) noexcept {
@@ -206,6 +223,10 @@ void ElementWindow::request_frame() {
     tree_.schedule();
 }
 
+void ElementWindow::set_damage_expander(DamageExpander expand) {
+    expandDamage_ = expand ? std::make_shared<DamageExpander>(std::move(expand)) : nullptr;
+}
+
 void ElementWindow::on_resize() {
     const auto b = client_bounds();
     tree_.set_viewport({b.width, b.height});
@@ -229,10 +250,22 @@ void ElementWindow::paint_at_size(SIZE pixels) {
         tree_.update_layout();
     }
     const RECT whole{0, 0, pixels.cx, pixels.cy};
-    const auto requested = paint_rect();
+    auto requested = paint_rect();
+    if (requested && expandDamage_ && !EqualRect(&*requested, &whole) && !IsRectEmpty(&whole)) {
+        // The callback may replace itself. Hold this invocation until it returns.
+        const auto handle = hwnd();
+        try {
+            const auto expand = expandDamage_;
+            requested = expanded_damage(*requested, whole, scale(), *expand);
+        } catch (...) {
+            if (IsWindow(handle)) { InvalidateRect(handle, nullptr, FALSE); }
+            throw;
+        }
+        if (!IsWindow(handle)) { return; }
+    }
     bool consumed{};
     try {
-        target_.render_at_size(*this, pixels, [&](ScopedSurfaceDraw& draw, numerics::float2 size) {
+        target_.render_at_size(*this, pixels, requested ? &*requested : nullptr, [&](ScopedSurfaceDraw& draw, numerics::float2 size) {
             tree_.set_viewport({size.x, size.y});
             // A synchronous full paint can beat the posted update. Leave that message
             // queued for any new damage raised during drawing.

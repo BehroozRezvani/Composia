@@ -295,6 +295,26 @@ Pass a parent HWND to place a pane in the tab order beside native controls.
 A subclass whose `takes_focus` returns false keeps out of the keyboard focus, as a popup that
 leaves it with its owner: presses reach its elements but focus neither the window nor them.
 
+When an effect samples neighbouring pixels, repaint the entire effect and its
+source area together. This example covers a button sampling eight DIPs beyond
+its edges.
+
+```cpp
+window.set_damage_expander([button](composia::layout::Rect r) {
+    auto [x, y, w, h] = button->viewport_bounds();
+    if (r.x >= x + w + 8 || r.y >= y + h + 8 || r.x + r.width <= x - 8 || r.y + r.height <= y - 8)
+        return r;
+    return composia::layout::Rect{x - 8, y - 8, w + 16, h + 16};
+});
+```
+
+For multiple effects, include the dependencies of any other effects reached by
+the enlarged rectangle. Composia does not call the expander again on its result.
+
+The callback runs after layout for partial paint requests. The window keeps
+the original area, rounds out to pixels and clips to the client. Return the
+input unchanged to leave an update alone. Pass `{}` to remove the callback.
+
 `PopupWindow` is an `ElementWindow` for a popup that can reach past its owner's edges, such as
 a menu or a field's suggestions. It is owned by the owner's top-level window, made hidden, and
 shown again and again: `show_at` places it below and to the right of a screen point, flipped to

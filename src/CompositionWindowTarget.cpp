@@ -238,16 +238,16 @@ void CompositionWindowTarget::resize(SIZE pixels, UINT dpi) {
 }
 
 bool CompositionWindowTarget::render(Window& window, const Painter& paint) {
-    return render_at_size(window, window.client_pixels(), paint);
+    const auto requested = window.paint_rect();
+    return render_at_size(window, window.client_pixels(), requested ? &*requested : nullptr, paint);
 }
 
-bool CompositionWindowTarget::render_at_size(Window& window, SIZE pixels, const Painter& paint) {
+bool CompositionWindowTarget::render_at_size(Window& window, SIZE pixels, const RECT* requested, const Painter& paint) {
     THROW_HR_IF(E_INVALIDARG, window.hwnd() != hwnd_);
     if (pixels.cx <= 0 || pixels.cy <= 0 || IsIconic(window.hwnd())) {
         return false;
     }
     auto& application = window.application();
-    const auto requested = window.paint_rect();
     bool painted{};
     application.render([&] {
         const auto dpi = window.dpi();
@@ -260,7 +260,7 @@ bool CompositionWindowTarget::render_at_size(Window& window, SIZE pixels, const 
         if (requested && complete_ && generation_ == graphics.generation() && !graphics.virtual_update_pending()) {
             const RECT whole{0, 0, pixels.cx, pixels.cy};
             RECT area{};
-            if (!IntersectRect(&area, &*requested, &whole)) { return; }
+            if (!IntersectRect(&area, requested, &whole)) { return; }
             if (!EqualRect(&area, &whole)) { update = area; }
         }
         complete_ = false;
