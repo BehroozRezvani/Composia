@@ -34,6 +34,7 @@ public:
         bool alignSelection{};    // Center the opening row on the trigger where space permits.
         std::function<void(ScopedSurfaceDraw&, layout::Size)> paintHost{};
         std::function<void(PopupWindow&)> prepareWindow{};
+        float verticalPadding{};  // More of that space above the first row and below the last.
     };
     void set_popup_presentation(PopupPresentation);
     ~Picker() override;
@@ -50,7 +51,7 @@ public:
     [[nodiscard]] PopupWindow* popup_window() const noexcept { return window_.get(); }
     void set_row_renderer(List::RowRenderer renderer) { list_->set_row_renderer(std::move(renderer)); }
     void set_popup_renderer(Renderer renderer) { list_->set_renderer(std::move(renderer)); }
-    void set_popup_tokens(std::optional<StyleTokens> tokens) { list_->set_tokens(tokens); }
+    void set_popup_tokens(std::optional<StyleTokens> tokens);
     // A dropdown's value changed, or a menu's row was chosen, the same row again included.
     Connection on_selection(std::function<void(List::Index)> f) { return changed_.connect(std::move(f)); }
 protected:
@@ -114,6 +115,8 @@ public:
     void set_row_renderer(List::RowRenderer renderer) { list_->set_row_renderer(std::move(renderer)); }
     void set_tokens(std::optional<StyleTokens>);
     void set_width(float width);
+    // Space above the first row and below the last in DIPs, beyond maxHeight. The next show uses it.
+    void set_vertical_padding(float padding);
     [[nodiscard]] PopupWindow* popup_window() const noexcept { return window_.get(); }
     // After the menu closed, before the chosen row's command runs.
     Connection on_activate(std::function<void(std::size_t)> f) { return activated_.connect(std::move(f)); }
@@ -125,7 +128,7 @@ private:
     std::shared_ptr<StyleScope> scope_;
     std::unique_ptr<PopupWindow> window_;
     std::optional<StyleTokens> tokens_;
-    float maxHeight_, width_;
+    float maxHeight_, width_, padding_{};
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     Signal<std::size_t> activated_;
     Signal<PopupWindow::CloseReason> closed_;
@@ -149,6 +152,8 @@ public:
     [[nodiscard]] PopupWindow* popup_window() const noexcept { return window_.get(); }
     void set_row_renderer(List::RowRenderer renderer) { list_->set_row_renderer(std::move(renderer)); }
     void set_tokens(std::optional<StyleTokens>);
+    // Space above the first row and below the last in DIPs, beyond maxPopupHeight. The next answer uses it.
+    void set_vertical_padding(float padding);
     // After the suggestion replaces the text. The editor keeps focus and undo history.
     Connection on_accept(std::function<void(std::size_t)> f) { return accepted_.connect(std::move(f)); }
 private:
@@ -162,8 +167,9 @@ private:
     std::shared_ptr<TextBox> editor_;
     Query query_;
     std::shared_ptr<List> list_;
+    std::shared_ptr<Element> frame_;   // Around the list in the popup.
     std::unique_ptr<PopupWindow> window_;
-    float maxHeight_;
+    float maxHeight_, padding_{};
     std::wstring text_;
     std::size_t generation_{};
     Lifetime lifetime_;

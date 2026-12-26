@@ -953,6 +953,37 @@ void popup_presentation() {
     require(picker->open() && list.viewport_bounds().x == 5 && list.viewport_bounds().y == 5,
             "The frame went outside the host");
     picker->close();
+    // Space above and below the rows only, on either side of the trigger and in a host that is too small for all of it.
+    const auto padded = [&](float y, layout::Rect expected) {
+        picker->set_offset({20, y});
+        tree.update_layout();
+        require(picker->open() && list.viewport_bounds() == expected && list.parent()->viewport_bounds() ==
+                    layout::Rect{expected.x, expected.y - 4, expected.width, expected.height + 8},
+                "The space above and below the rows is wrong");
+        picker->close();
+    };
+    picker->set_popup_presentation({.verticalPadding = 4});
+    padded(100, {20, 136, 120, 60});
+    padded(180, {20, 116, 120, 60});
+    tree.set_viewport({160, 70});
+    padded(0, {20, 36, 120, 30});
+    tree.set_viewport({160, 240});
+    picker->set_popup_presentation({.padding = 5, .verticalPadding = 3});
+    picker->set_offset({20, 100});
+    tree.update_layout();
+    require(picker->open() && list.viewport_bounds().x == 25 && list.viewport_bounds().y == 140, "The two kinds of space did not add up");
+    picker->set_popup_presentation({.minimumRowHeight = 30, .padding = 5, .alignSelection = true, .verticalPadding = 3});
+    require(picker->open() && list.viewport_bounds().y == 71, "The space moved the opening selection away from the trigger");
+    for (const float wrong : {-1.f, INFINITY}) {
+        require(testing::throws<std::invalid_argument>([&] { picker->set_popup_presentation({.verticalPadding = wrong}); }),
+                "A popup accepted an impossible space");
+    }
+    (void)tree.take_dirty_bounds();
+    const auto around = list.parent()->viewport_bounds();
+    picker->set_popup_tokens(ui::StyleTokens{.background = 0x102030});
+    require(tree.take_dirty_bounds() == around, "New colors left the space around the rows as it was");
+    picker->close();
+    picker->set_popup_presentation({.minimumRowHeight = 30, .padding = 5, .alignSelection = true});
     picker->set_items({1000, [](std::size_t i) { return std::to_wstring(i); }});
     picker->set_selected(500);
     require(picker->open() && list.scroll_offset() == 499 * 30, "A distant selection did not open in view");

@@ -746,6 +746,19 @@ int auto_suggest(const testing::Options& options) {
     SendMessageW(popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(8, 8));
     SendMessageW(popup, WM_LBUTTONUP, 0, MAKELPARAM(8, 8));
     require(editor->text() == L"London" && chosen == std::vector<std::size_t>{1, 0}, "Click missed the suggestion");
+    require(testing::throws<std::invalid_argument>([&] { suggest->set_vertical_padding(-1); }), "Suggestions accepted an impossible space");
+    suggest->set_vertical_padding(5);
+    edit(L"Lo");
+    replies.back()({L"London", L"Lodz"});
+    THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(popup, &popupBox));
+    const auto open = suggest->popup().viewport_bounds();
+    require(open.y == 5 && std::abs(open.height - 48) <= 1 && std::abs(popupBox.bottom - popupBox.top - std::lround(58 * window.scale())) <= 1,
+        "Suggestions did not leave space around their rows");
+    suggest->set_vertical_padding(20000);
+    edit(L"Li");
+    replies.back()({L"Lisbon", L"Lima"});
+    require(suggest->expanded() && std::abs(suggest->popup().viewport_bounds().height - 48) <= 1, "The space pushed the rows out of the suggestions");
+    suggest->set_vertical_padding(0);
     edit(L"Lu");
     require(window.focus_element(*other), "Could not leave the editor");
     replies.back()({L"Luton"});
@@ -906,15 +919,15 @@ int dropdown_window(const testing::Options& options) {
         bool prepared{};
         dropdown->set_popup_presentation({.padding = 5, .alignSelection = true, .prepareWindow = [&](PopupWindow& w) {
             prepared = &w == popup && !w.is_open();
-        }});
+        }, .verticalPadding = 3});
         dropdown->set_selected(0);
         require(dropdown->open() && prepared, "The detached popup was not prepared before opening");
         GetWindowRect(popup->hwnd(), &placed);
         const auto list = dropdown->popup().viewport_bounds();
         require(std::abs(placed.right - placed.left - std::ceil((box.width + 10) * scale)) <= 1 &&
-                std::abs(placed.bottom - placed.top - std::ceil(70 * scale)) <= 1 &&
-                std::abs(placed.top + 15 * scale - origin.y - (box.y + box.height / 2) * scale) <= 1 &&
-                list.x == 5 && list.y == 5 && GetFocus() == window.hwnd(), "Detached popup frame or alignment");
+                std::abs(placed.bottom - placed.top - std::ceil(76 * scale)) <= 1 &&
+                std::abs(placed.top + 18 * scale - origin.y - (box.y + box.height / 2) * scale) <= 1 &&
+                list.x == 5 && list.y == 8 && GetFocus() == window.hwnd(), "Detached popup frame or alignment");
         dropdown->close();
 
         // Removing the trigger while it is open closes it.
@@ -1032,6 +1045,49 @@ int context_menu(const testing::Options& options) {
         require(menu.list().current() == 1, "A keyboard request did not make the first enabled command current");
         SendMessageW(menu.popup_window()->hwnd(), WM_KEYDOWN, VK_ESCAPE, 0);
         require(!menu.is_open() && closes.back() == PopupWindow::CloseReason::escape, "Escape did not close the menu");
+
+        // Space above and below the rows comes on top of them, and takes no press.
+        for (const float wrong : {-1.f, INFINITY}) {
+            require(testing::throws<std::invalid_argument>([&] { menu.set_vertical_padding(wrong); }), "A menu accepted an impossible space");
+        }
+        menu.set_vertical_padding(6);
+        unavailable->enabled.set(true);
+        require(menu.show(window, {10, 20}), "The padded menu did not show");
+        GetWindowRect(popup->hwnd(), &placed);
+        require(menu.list().viewport_bounds() == layout::Rect{0, 6, 120, 60} && placed.left == at.x && placed.top == at.y &&
+            std::abs(placed.bottom - placed.top - std::ceil(72 * window.scale())) <= 1, "The menu did not leave space around its rows");
+        const auto press = [&](float y) {
+            const auto point = MAKELPARAM(std::lround(20 * popup->scale()), std::lround(y * popup->scale()));
+            SendMessageW(popup->hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, point);
+            SendMessageW(popup->hwnd(), WM_LBUTTONUP, 0, point);
+        };
+        press(3);
+        press(6 + 60 + 3);
+        require(menu.is_open() && copies == 1, "The space around the rows chose one");
+        press(6 + 57);
+        require(!menu.is_open() && copies == 2 && order.at(order.size() - 2) == L"chosen 2", "The last row did not take a press");
+
+        // More than there is room for leaves at least half of the popup to the rows, or all that they need.
+        const auto roomy = [&](const PopupWindow& shown, const ui::List& list, float rows, const char* message) {
+            const float height = shown.client_bounds().height;
+            const auto box = list.viewport_bounds();
+            require(shown.is_open() && std::abs(box.height - std::min(rows, height / 2)) <= 1 &&
+                std::abs(box.y - (height - box.height) / 2) <= 1, message);
+        };
+        menu.set_vertical_padding(20000);
+        require(menu.show(window, {10, 20}), "The menu with too much space did not show");
+        roomy(*popup, menu.list(), 60, "The space pushed the rows out of a menu");
+        menu.close();
+        menu.set_vertical_padding(6);
+        require(menu.show(window, {10, 20}) && menu.list().viewport_bounds() == layout::Rect{0, 6, 120, 60}, "A menu kept the space of a shorter one");
+        menu.close();
+        auto many = std::make_shared<ui::Menu>(L"Many", ui::Items{1000, [](std::size_t i) { return std::to_wstring(i); }}, 20.f, 20000.f);
+        many->set_popup_presentation({.verticalPadding = 20000});
+        root->add(many);
+        flush(window);
+        require(window.focus_element(*many) && many->open(), "The long menu did not open");
+        roomy(*many->popup_window(), many->popup(), 20000, "The space pushed the rows out of a long menu");
+        many->close();
     }
     app.close();
     return 0;

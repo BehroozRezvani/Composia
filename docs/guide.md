@@ -639,7 +639,9 @@ space, clips it to the host and dismisses it on outside press, focus loss or Tab
 The trigger exposes ExpandCollapse and a relationship to the open list.
 
 A look can use `Picker::set_popup_presentation` before opening. The list keeps the trigger's
-width and gains `padding` outside it where space permits. `minimumRowHeight` affects default
+width and gains `padding` outside it where space permits. `verticalPadding` adds to that above
+and below the rows without making the popup wider. `ContextMenu` and `AutoSuggest` have a
+`set_vertical_padding` for the same. Height limits count the rows only. `minimumRowHeight` affects default
 rows only. Separators and explicit `Items::height` values keep their own sizes. Set
 `alignSelection` to open over the trigger with the current row centered on it. Previewing
 another row leaves the popup in place. Use `paintHost` to draw the frame behind the list in a
