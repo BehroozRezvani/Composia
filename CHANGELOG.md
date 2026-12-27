@@ -13,6 +13,9 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Added
 
+- `Window::Options::border` and `PopupWindow::Options::border` let the app
+  hide the system outline. Resizable custom frames now leave it to Windows
+  by default. Set `Window::Border::none` to keep the previous appearance.
 - `ElementWindow::set_damage_expander` lets effects include neighbouring
   pixels in a partial paint before the drawing surface opens.
 - `Toggle::set_drag_travel` enables horizontal drag and flick gestures.

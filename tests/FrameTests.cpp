@@ -9,6 +9,18 @@ using namespace composia;
 using testing::require;
 
 namespace {
+void check_frame(HWND hwnd, Window::Border border, DWM_WINDOW_CORNER_PREFERENCE corners) {
+    // Some versions of DWM accept a border colour but cannot read it back.
+    COLORREF color{};
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &color, sizeof(color)))) {
+        require((color == DWMWA_COLOR_NONE) == (border == Window::Border::none), "Unexpected window border preference");
+    }
+    DWM_WINDOW_CORNER_PREFERENCE actual{};
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &actual, sizeof(actual)))) {
+        require(actual == corners, "The corner preference did not reach DWM");
+    }
+}
+
 int frame(const testing::Options& options) {
     Application app{options.warp};
     Window::Options settings;
@@ -19,6 +31,7 @@ int frame(const testing::Options& options) {
     require(testing::rejects(E_INVALIDARG, [&] { standard.set_frame_hit_test({}); }) &&
         testing::rejects(E_INVALIDARG, [&] { standard.set_shape({}); }), "A standard frame accepted a custom region");
     const auto handle = window.hwnd();
+    check_frame(handle, Window::Border::system, DWMWCP_DEFAULT);
     const auto style = GetWindowLongPtrW(handle, GWL_STYLE);
     require((style & WS_THICKFRAME) && (style & WS_MAXIMIZEBOX) && (style & WS_SYSMENU),
         "A resizable frame lost its sizing or system commands");
@@ -95,10 +108,7 @@ int backdrop(const testing::Options& options) {
     settings.shadow = true;
     settings.corners = Window::Corners::round_small;
     ElementWindow window{app, L"Material", 240, 120, std::make_shared<Element>(), settings};
-    DWM_WINDOW_CORNER_PREFERENCE corners{};
-    if (SUCCEEDED(DwmGetWindowAttribute(window.hwnd(), DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners)))) {
-        require(corners == DWMWCP_ROUNDSMALL, "The corner preference did not reach DWM");
-    }
+    check_frame(window.hwnd(), Window::Border::system, DWMWCP_ROUNDSMALL);
     const auto check = [&](Window::Backdrop backdrop, DWM_SYSTEMBACKDROP_TYPE expected) {
         const bool applied = window.set_backdrop(backdrop);
         DWM_SYSTEMBACKDROP_TYPE actual{};
@@ -113,6 +123,10 @@ int backdrop(const testing::Options& options) {
     settings.frame = Window::Frame::standard;
     require(testing::rejects(E_INVALIDARG, [&] { Window pane{app, L"Pane", 40, 20, settings, window.hwnd()}; }),
         "A child accepted top-level frame effects");
+    Window::Options hidden;
+    hidden.border = Window::Border::none;
+    require(testing::rejects(E_INVALIDARG, [&] { Window pane{app, L"Pane", 40, 20, hidden, window.hwnd()}; }),
+        "A child accepted a border preference");
     require(testing::rejects(E_INVALIDARG, [&] { (void)child.set_backdrop(Window::Backdrop::mica); }),
         "A child accepted a system backdrop");
     THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd()));
@@ -132,8 +146,11 @@ int transparent(const testing::Options& options) {
     for (auto kind : {Window::Frame::borderless, Window::Frame::resizable_borderless}) {
         Window::Options settings;
         settings.frame = kind;
+        settings.border = Window::Border::none;
+        settings.corners = Window::Corners::round;
         ElementWindow window{app, L"Swatch", 240, 100, std::make_shared<Swatch>(), settings};
         const auto handle = window.hwnd();
+        check_frame(handle, Window::Border::none, DWMWCP_ROUND);
         require(GetWindowLongPtrW(handle, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP, "The frame lost composition");
         if (kind == Window::Frame::borderless) {
             const auto style = GetWindowLongPtrW(handle, GWL_STYLE);

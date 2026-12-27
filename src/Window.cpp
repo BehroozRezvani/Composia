@@ -126,7 +126,7 @@ Window::Window(Application& application, std::wstring_view title, int widthDip, 
     : application_(application), topLevel_(parent == nullptr),
       unredirected_(options.content == Content::composition || (options.extendedStyle & WS_EX_NOREDIRECTIONBITMAP) != 0) {
     application_.verify_thread();
-    THROW_HR_IF(E_INVALIDARG, parent && (options.corners != Corners::system || options.shadow));
+    THROW_HR_IF(E_INVALIDARG, parent && (options.corners != Corners::system || options.shadow || options.border != Border::system));
     if (options.frame != Frame::standard) {
         THROW_HR_IF(E_INVALIDARG, parent || options.style);
         frame_ = std::make_unique<CustomFrame>();
@@ -167,7 +167,7 @@ Window::Window(Application& application, std::wstring_view title, int widthDip, 
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
         rethrow_callback_error();
     }
-    if (frame_ && frame_->resizable) {
+    if (options.border == Border::none) {
         const COLORREF color = DWMWA_COLOR_NONE;
         (void)DwmSetWindowAttribute(handle, DWMWA_BORDER_COLOR, &color, sizeof(color));
     }

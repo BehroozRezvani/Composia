@@ -52,6 +52,7 @@ public:
         // button there does not open it again on release. Off, the press goes on, and the button
         // can ask closed_by_anchor_press whether to open it again.
         bool consumeAnchorPress{true};
+        Border border{Border::system};
     };
 
     // `owner` is any window in the top-level window that will own the popup; `name` is the popup

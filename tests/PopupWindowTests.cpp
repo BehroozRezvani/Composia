@@ -129,6 +129,7 @@ int showing(const testing::Options& options) {
         PopupWindow::Options settings;
         settings.activation = PopupWindow::Activation::keep_owner_focus;
         settings.background = 0x204060;
+        settings.border = Window::Border::none;
         auto choices = block(120, 80);
         PopupWindow popup{owner, choices, L"Choices", settings};
         require(!popup.is_open() && !IsWindowVisible(popup.hwnd()), "A popup was shown when it was made");

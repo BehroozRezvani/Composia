@@ -43,6 +43,7 @@ public:
     enum class Content { native, composition };
     enum class Frame { standard, borderless, resizable_borderless };
     enum class Corners { round, round_small, square, system };
+    enum class Border { system, none };
     enum class Backdrop { none, mica, acrylic };
     // How a window is made beyond its size, given at creation: Windows takes some of it only then
     // (an owner, WS_EX_NOREDIRECTIONBITMAP), and a change later redraws the frame.
@@ -63,6 +64,8 @@ public:
         // Requests to the desktop compositor for a top-level window. Windows can ignore them.
         Corners corners{Corners::system};
         bool shadow{};
+        // The thin outer line is independent of the caption and resize edges.
+        Border border{Border::system};
     };
     // Composition windows get their required redirection style at creation. Use a shared
     // CompositionWindowTarget to host resizable panes; native controls keep their own HWNDs.

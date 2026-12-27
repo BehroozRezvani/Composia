@@ -274,6 +274,7 @@ Window::Options popup_options(const Window& owner, const PopupWindow::Options& p
         (popup.activation == PopupWindow::Activation::keep_owner_focus ? WS_EX_NOACTIVATE | WS_EX_TOPMOST : 0);
     options.owner = GetAncestor(owner.hwnd(), GA_ROOT);
     options.corners = popup.corners;
+    options.border = popup.border;
     options.shadow = true;
     return options;
 }

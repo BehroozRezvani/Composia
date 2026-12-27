@@ -132,6 +132,7 @@ draw the whole window, including its title bar. The size is still in DIPs.
 ```cpp
 composia::Window::Options options;
 options.frame = composia::Window::Frame::resizable_borderless;
+options.corners = composia::Window::Corners::round;
 composia::ElementWindow window{app, L"Player", 640, 360, root, options};
 window.set_frame_hit_test([](composia::layout::Point p) {
     return p.y < 36 ? HTCAPTION : HTCLIENT;
@@ -190,9 +191,14 @@ directly instead. No pixel readback is involved.
 
 ### Corners, shadows and backdrops
 
-Set `Window::Options::corners` to `Window::Corners::round`, `round_small` or
-`square` and `shadow` to true to request a shadow. Windows decides which requests
-it can honor. A shaped, snapped or maximized window can have square corners.
+`Window::Options` leaves the outline and corners to Windows by default, even
+with a custom title bar. Set `border` to `Window::Border::none` to hide the
+outline without changing the resize edges. Use `Window::Border::system` for
+the system outline. `PopupWindow::Options` accepts the same border choices.
+
+Set `corners` to `Window::Corners::round`, `round_small`, `square` or `system`.
+Set `shadow` to true to request a shadow. Windows can keep shaped, snapped
+or maximized windows square.
 
 On Windows 11 build 22621 or later, request a backdrop behind the whole composition
 window. Leave the canvas clear where the material should show. A window with a native
