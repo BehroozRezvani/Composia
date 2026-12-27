@@ -92,11 +92,12 @@ private:
     Signal<List::Index> changed_;
     Connection selection_, activation_;
 };
-// A menu of commands at a point, in a popup window that takes the keyboard: for a context menu
-// request. A request from the keyboard makes the first enabled command current; one from the
-// pointer leaves no row current, as Windows' menus do. Choosing a row closes the menu, raises
-// on_activate, then runs the row's command. Keep it and show it again; it must not be destroyed
-// from its own handlers except through Application::retire, which ~ContextMenu uses.
+// A menu of commands in a popup window that takes the keyboard: at a point for a context menu
+// request, or below the button that opens it. A request from the keyboard makes the first enabled
+// command current; one from the pointer leaves no row current, as Windows' menus do. Choosing a
+// row closes the menu, raises on_activate, then runs the row's command. Keep it and show it again;
+// it must not be destroyed from its own handlers except through Application::retire, which
+// ~ContextMenu uses.
 class ContextMenu {
 public:
     ContextMenu(std::wstring name, Items, float rowHeight = 32, float maxHeight = 384, float width = 200);
@@ -108,6 +109,12 @@ public:
     // Where a context menu request on `source` asks: its position in the source, which for the
     // keyboard is the focused element's lower-left corner.
     bool show(ElementWindow& owner, const Element& source, const ContextMenuEvent& request);
+    // Below the visible part of an element, such as a button, or above it when there is more room
+    // there. A press on the element closes the menu and reaches nothing, so the button does not open
+    // it again on release. It counts as a request from the keyboard while the owner shows the focus.
+    // False if nothing of the element is visible in the owner as of its last layout.
+    bool show_below(ElementWindow& owner, const Element& anchor);
+    // Also ends a showing that a handler calls it from.
     void close();
     [[nodiscard]] bool is_open() const noexcept { return window_ && window_->is_open(); }
     void set_items(Items items) { list_->set_items(std::move(items)); }
@@ -123,6 +130,7 @@ public:
     Connection on_closed(std::function<void(PopupWindow::CloseReason)> f) { return closed_.connect(std::move(f)); }
 private:
     bool show_at(ElementWindow& owner, layout::Point viewport, bool keyboard);
+    bool present(ElementWindow& owner, bool keyboard, const std::function<bool(PopupWindow&, layout::Size)>& place);
     void release() noexcept;
     std::shared_ptr<List> list_;
     std::shared_ptr<StyleScope> scope_;

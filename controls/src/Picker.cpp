@@ -314,6 +314,25 @@ bool ContextMenu::show(ElementWindow& owner, const Element& source, const Contex
     return show_at(owner, {box.x + request.position.x, box.y + request.position.y}, request.keyboard);
 }
 bool ContextMenu::show_at(ElementWindow& owner, layout::Point viewport, bool keyboard) {
+    return present(owner, keyboard, [&](PopupWindow& popup, layout::Size size) {
+        const float scale = owner.scale();
+        POINT at{std::lround(viewport.x * scale), std::lround(viewport.y * scale)};
+        ClientToScreen(owner.hwnd(), &at);
+        popup.show_at(at, size);
+        return true;
+    });
+}
+bool ContextMenu::show_below(ElementWindow& owner, const Element& anchor) {
+    const auto bounds = owner.screen_bounds(anchor, true);
+    if (IsRectEmpty(&bounds)) { return false; }
+    // A handler can remove the button before the popup is placed.
+    std::shared_ptr<const Element> keep;
+    if (const auto* parent = anchor.parent()) {
+        keep = *std::ranges::find_if(parent->children(), [&](const auto& child) { return child.get() == &anchor; });
+    }
+    return present(owner, owner.focus_visible(), [&](PopupWindow& popup, layout::Size size) { return popup.show_below(owner, anchor, size); });
+}
+bool ContextMenu::present(ElementWindow& owner, bool keyboard, const std::function<bool(PopupWindow&, layout::Size)>& place) {
     if (!list_->items().count || !owner.hwnd()) { return false; }
     // Handlers and the contents of rows can close this menu, show it again or release it meanwhile.
     const auto list = list_;
@@ -346,10 +365,7 @@ bool ContextMenu::show_at(ElementWindow& owner, layout::Point viewport, bool key
     list_->replace_items(list_->items(), std::nullopt);
     if (superseded()) { return shown(); }
     list_->set_scroll_offset(0);
-    const float scale = owner.scale();
-    POINT at{std::lround(viewport.x * scale), std::lround(viewport.y * scale)};
-    ClientToScreen(owner.hwnd(), &at);
-    window_->show_at(at, {width_, height + 2 * padding_});
+    if (!place(*window_, {width_, height + 2 * padding_})) { close(); return false; }
     if (superseded() || !is_open()) { return shown(); }
     window_->focus_element(*list_);
     if (superseded() || !is_open()) { return shown(); }

@@ -987,6 +987,92 @@ int menu_window(const testing::Options& options) {
     return 0;
 }
 
+// A menu that a button opens goes below the button, and a second click there only closes it.
+int menu_below(const testing::Options& options) {
+    testing::reset_keyboard();
+    Application app(options.warp);
+    namespace ui = composia::controls;
+    {
+        auto root = std::make_shared<Element>(ElementLayout{.kind = ElementLayout::Kind::stack, .padding = {30, 10, 60, 10}});
+        std::function<void()> show;
+        auto more = std::make_shared<ui::Button>(L"More", [&] { show(); });
+        more->set_preferred_size({0, 30});
+        root->add(more);
+        ElementWindow window(app, L"Menu below", 240, 160, root);
+        window.show(SW_SHOWNORMAL);
+        flush(window);
+        ui::ContextMenu menu(L"Options", ui::Items::strings({L"Pin", L"Resize"}), 20, 200, 120);
+        std::vector<PopupWindow::CloseReason> closes;
+        const auto closed = menu.on_closed([&](PopupWindow::CloseReason reason) { closes.push_back(reason); });
+        unsigned shows{};
+        show = [&] { ++shows; require(menu.show_below(window, *more), "The menu did not show below its button"); };
+        const auto click = [&](float x, float y) {
+            const auto point = MAKELPARAM(std::lround(x * window.scale()), std::lround(y * window.scale()));
+            for (const auto message : {WM_LBUTTONDOWN, WM_LBUTTONUP}) {
+                THROW_IF_WIN32_BOOL_FALSE(PostMessageW(window.hwnd(), message, message == WM_LBUTTONDOWN ? MK_LBUTTON : 0, point));
+            }
+            // Both messages are through once a call posted after them ran, and what they posted after another.
+            bool done{};
+            app.post([&] { app.post([&] { done = true; }); });
+            require(pump_until([&] { return done; }), "The click was not handled");
+        };
+        click(50, 20);
+        require(shows == 1 && menu.is_open() && !menu.list().current(), "A click did not open the menu without a current row");
+        RECT placed{};
+        THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(menu.popup_window()->hwnd(), &placed));
+        const auto button = window.screen_bounds(*more);
+        require(placed.left == button.left && std::abs(placed.top - button.bottom - 4 * window.scale()) <= 1,
+            "The menu was not below its button");
+        click(50, 20);
+        require(shows == 1 && !menu.is_open() && closes == std::vector{PopupWindow::CloseReason::anchor_press},
+            "A second click on the button did not close the menu for good");
+        click(50, 20);
+        require(shows == 2 && menu.is_open(), "A third click did not open the menu again");
+        click(10, 150);
+        require(!menu.is_open() && closes.back() == PopupWindow::CloseReason::outside_press, "A press elsewhere did not close the menu");
+
+        require(window.focus_element(*more), "The button did not take the focus");
+        SendMessageW(window.hwnd(), WM_KEYDOWN, VK_SPACE, 0);
+        SendMessageW(window.hwnd(), WM_KEYUP, VK_SPACE, 0);
+        require(shows == 3 && menu.is_open() && menu.list().current() == 0, "A key did not open the menu on its first row");
+        menu.close();
+        // The rows of the last showing go first, and the content of one takes the button away.
+        struct Last final : Element {
+            std::function<void()> gone;
+            ~Last() override { if (gone) { gone(); } }
+        };
+        std::function<void()> gone = [&] { root->remove(*more); };
+        ui::Items drawn{1, [](std::size_t) { return std::wstring{L"Row"}; }};
+        drawn.content = [&](std::size_t) {
+            auto content = std::make_shared<Last>();
+            content->gone = std::exchange(gone, {});
+            return content;
+        };
+        ui::ContextMenu brief(L"Brief", drawn, 20, 200, 120);
+        require(brief.show_below(window, *more), "The menu with drawn rows did not show");
+        flush(*brief.popup_window());
+        require(!brief.show_below(window, *more) && !brief.is_open() && !more->parent(), "A menu showed below a button that was removed");
+        // Nobody else keeps this one.
+        root->add(std::make_shared<ui::Button>(L"Lone", [] {}));
+        auto& lone = *root->children().back();
+        lone.set_preferred_size({0, 30});
+        flush(window);
+        gone = [&] { root->remove(lone); };
+        ui::ContextMenu last(L"Last", drawn, 20, 200, 120);
+        require(last.show_below(window, lone), "The menu below the lone button did not show");
+        flush(*last.popup_window());
+        require(!last.show_below(window, lone) && !last.is_open() && root->children().empty(), "A menu showed below a button that is gone");
+        root->add(more);
+        flush(window);
+        more->set_collapsed(true);
+        flush(window);
+        require(!menu.show_below(window, *more) && !menu.is_open(), "A menu showed below a button that is not there");
+        window.rethrow_callback_error();
+    }
+    app.close();
+    return 0;
+}
+
 // A context menu shows at a point, makes the first enabled command current for the keyboard,
 // and closes before raising a choice and running its command.
 int context_menu(const testing::Options& options) {
@@ -1404,7 +1490,7 @@ int fixture(const testing::Options& options) {
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"interaction", interaction}, {"fixture", fixture}, {"tokens", tokens}, {"scrollbar-drawing", scrollbar},
         {"separator-drawing", separator_drawing}, {"menu-states", menu_states},
-        {"dropdown-window", dropdown_window}, {"menu-window", menu_window}, {"context-menu", context_menu},
+        {"dropdown-window", dropdown_window}, {"menu-window", menu_window}, {"context-menu", context_menu}, {"menu-below", menu_below},
         {"auto-suggest", auto_suggest}, {"caption-button", caption_button},
         {"overlay", overlay}, {"live-rows", live_rows}, {"selection-providers", selection_providers}, {"row-drag", row_drag}});
 }
