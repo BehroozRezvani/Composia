@@ -563,6 +563,10 @@ void ScrollView::set_scrollbar_renderer(ScrollbarRenderer renderer) {
     scrollbarRenderer_ = std::move(renderer);
     invalidate();
 }
+void ScrollView::set_overlay_renderer(Renderer renderer) {
+    overlayRenderer_ = renderer ? std::make_unique<Renderer>(std::move(renderer)) : nullptr;
+    invalidate();
+}
 void ScrollView::set_bar_hovered(bool value) {
     if (barHovered_ != value) { barHovered_ = value; invalidate(); }
 }
@@ -612,6 +616,10 @@ void ScrollView::on_capture_lost() noexcept {
     Control::on_capture_lost();
 }
 void ScrollView::paint_over(ScopedSurfaceDraw& draw) {
+    paint_scrollbar(draw);
+    if (overlayRenderer_) { (*overlayRenderer_)(draw, *this, state(), tokens()); }
+}
+void ScrollView::paint_scrollbar(ScopedSurfaceDraw& draw) {
     const auto t = thumb();
     if (!t) { return; }
     const auto tokens = this->tokens();

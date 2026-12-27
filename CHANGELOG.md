@@ -13,6 +13,8 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Added
 
+- `ScrollView::set_overlay_renderer` draws viewport cues above the content
+  and scrollbar of a scroll view or list, including when the scrollbar is hidden.
 - `Window::Options::border` and `PopupWindow::Options::border` let the app
   hide the system outline. Resizable custom frames now leave it to Windows
   by default. Set `Window::Border::none` to keep the previous appearance.

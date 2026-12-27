@@ -1208,6 +1208,36 @@ int scrollbar(const testing::Options& options) {
         flush(window);
         require(!drawn->dragging && !drawn->hovered, "A drag ending outside left the thumb hovered");
     }
+    // A viewport cue belongs above opaque content even when there is no thumb.
+    view->set_tokens(ui::StyleTokens{.focus = 0x20c040});
+    view->set_scroll_offset(0);
+    content->set_preferred_size({200, 80});
+    tree.focus(view.get());
+    SendMessageW(window.hwnd(), WM_KEYDOWN, VK_SHIFT, 0);
+    drawn.reset();
+    view->set_overlay_renderer([](ScopedSurfaceDraw& d, const ui::Control& c, ui::State s, const ui::StyleTokens& t) {
+        if (s.focusVisible) { d.context()->FillRectangle({0, 0, c.bounds().width, 6}, d.solid_brush(t.focus)); }
+    });
+    flush(window);
+    require(view->focus_visible(), "The view did not receive keyboard focus");
+    require(!drawn && testing::matches(pixel(40, 3), 0x20c040), "Fitting content covered the viewport cue");
+    view->set_scrollbar(false);
+    content->set_preferred_size({200, 400});
+    flush(window);
+    require(!drawn && testing::matches(pixel(40, 3), 0x20c040), "Hiding the scrollbar hid the viewport cue");
+    view->set_scrollbar(true);
+    flush(window);
+    require(drawn && testing::matches(pixel(197, 3), 0x20c040) && testing::matches(pixel(197, 14), 0xc03020),
+            "The viewport cue and thumb did not paint in order");
+    tree.focus(nullptr);
+    flush(window);
+    require(testing::matches(pixel(40, 3), 0x204060), "Losing focus left the viewport cue behind");
+    tree.focus(view.get());
+    flush(window);
+    require(testing::matches(pixel(40, 3), 0x20c040), "The viewport cue did not return with focus");
+    view->set_overlay_renderer({});
+    flush(window);
+    require(testing::matches(pixel(40, 3), 0x204060), "Clearing the viewport cue did not repaint the content");
     return 0;
 }
 int overlay(const testing::Options& options) {

@@ -214,6 +214,10 @@ public:
     Connection on_scroll(std::function<void(const ScrollPosition&)> f) { return scrolled_.connect(std::move(f)); }
     // An empty renderer restores the thin bar.
     void set_scrollbar_renderer(ScrollbarRenderer);
+    // Draws on the canvas in viewport DIPs after the children and any scrollbar,
+    // even when the content fits. A hosted visual such as List::set_overlay stays
+    // above the canvas. An empty renderer clears the viewport overlay.
+    void set_overlay_renderer(Renderer);
     // Hides or shows the scrollbar; scrolling by wheel, keyboard and automation is unaffected.
     void set_scrollbar(bool visible);
     [[nodiscard]] bool scrollbar() const noexcept { return scrollbar_; }
@@ -231,7 +235,9 @@ private:
     struct Thumb { float start, length, track; };
     [[nodiscard]] std::optional<Thumb> thumb() const;
     void set_bar_hovered(bool);
+    void paint_scrollbar(ScopedSurfaceDraw&);
     ScrollbarRenderer scrollbarRenderer_;
+    std::unique_ptr<Renderer> overlayRenderer_;
     layout::Axis axis_;
     bool scrollbar_{true}, barHovered_{}, dragging_{};
     float grab_{};

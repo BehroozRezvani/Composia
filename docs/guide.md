@@ -714,6 +714,23 @@ and UI Automation sees a Separator that is not content. It is `List::separatorHe
 unless `Items::height` says otherwise, and draws a line in the border color, or what
 `set_separator_renderer` draws.
 
+Use `set_overlay_renderer` on a `ScrollView` or `List` for cues that stay fixed to
+the viewport. The regular renderer draws behind the content. The overlay draws
+on the same surface after the children and any scrollbar, even if the content fits
+or the scrollbar is hidden. It uses the view's local DIPs and current drawing clip.
+
+```cpp
+view.set_overlay_renderer([](ScopedSurfaceDraw& draw, const ui::Control& control,
+                             ui::State state, const ui::StyleTokens& tokens) {
+    if (!state.focusVisible) { return; }
+    const auto b = control.bounds();
+    draw.context()->DrawRectangle({1, 1, b.width - 1, b.height - 1}, draw.solid_brush(tokens.focus), 2);
+});
+```
+
+Pass `{}` to remove the renderer. This draws on the canvas. A separate
+`HostedVisual`, including one installed with `List::set_overlay`, stays above it.
+
 `on_scroll` on a `ScrollView`, and so a `List`, reports where the view is scrolled to, how far
 it can scroll and how long its viewport is, after each layout that changed one of them: from the
 wheel, the keys, the scrollbar, UI Automation, `set_scroll_offset`, or a change in size. A list
