@@ -71,6 +71,7 @@ private:
     void detach(Window&) noexcept;
     // The Composia top-level window an HWND belongs to, or null.
     [[nodiscard]] Window* top_window(HWND) const noexcept;
+    [[nodiscard]] Window* find(HWND) const noexcept;   // The window with this handle, or null.
     // Shows or hides the focus cue of the top-level window target is in (Window::focus_visible).
     void focus_cue(HWND target, bool visible) noexcept;
     // A key press shows it, a mouse button press hides it.

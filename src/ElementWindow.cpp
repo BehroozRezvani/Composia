@@ -282,13 +282,18 @@ void ElementWindow::paint_at_size(SIZE pixels) {
     }
 }
 
+void ElementWindow::save_focus() {
+    previousFocus_ = tree_.reference(tree_.focused());
+    left_ = showing();
+    tree_.focus(nullptr);
+}
+
 void ElementWindow::on_focus(bool value) {
     if (tree_.releasing_) { return; }
     if (!value) {
         if (tipKeyboard_) { follow_tooltip(nullptr, false); }
         tree_.release_capture();
-        previousFocus_ = tree_.reference(tree_.focused());
-        tree_.focus(nullptr);
+        if (!std::exchange(focusSaved_, false)) { save_focus(); }
         if (!focused()) { ElementAutomation::focus_changed(*this); }
     }
     else if (auto current = tree_.reference(tree_.focused())) {
@@ -298,8 +303,17 @@ void ElementWindow::on_focus(bool value) {
         if (current->focused()) { ElementAutomation::focus_changed(*this); }
     }
     else if (!pointerFocus_) {
-        auto previous = previousFocus_.lock();
-        if (!key_down(VK_TAB) && previous && tree_.focus(previous.get())) { return; }
+        // Tab enters from a window beside or inside this one. It can also still be down after Alt+Tab.
+        const auto source = focus_source();
+        const bool entered = key_down(VK_TAB) && source && source != hwnd() && GetAncestor(source, GA_ROOT) == GetAncestor(hwnd(), GA_ROOT);
+        if (!entered) {
+            auto previous = previousFocus_.lock();
+            if (previous && tree_.focus(previous.get())) { return; }
+            // Nothing had the focus, or what had it cannot take it back. The next key must not
+            // press another button. Shown again since, as a popup or a dialog that is kept, the window
+            // starts over.
+            if (left_ == showing()) { return; }
+        }
         tree_.move_focus(key_down(VK_SHIFT));
     }
 }
@@ -444,7 +458,12 @@ void ElementWindow::on_focus_visible(bool) {
 }
 
 void ElementWindow::on_enabled(bool enabled) {
-    if (!enabled) { tree_.release_capture(); tree_.focus(nullptr); }
+    focusSaved_ = false;
+    if (!enabled) {
+        tree_.release_capture();
+        // A window inside the one that is disabled hears of it before it loses the focus.
+        if (tree_.focused()) { focusSaved_ = true; save_focus(); }
+    }
     if (hwnd()) { invalidate(); }
     if (automation_) { automation_->geometryDirty = true; tree_.schedule(); }
 }

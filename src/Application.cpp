@@ -299,6 +299,11 @@ Window* Application::top_window(HWND hwnd) const noexcept {
     return found == windows_.end() ? nullptr : *found;
 }
 
+Window* Application::find(HWND hwnd) const noexcept {
+    const auto found = std::ranges::find_if(windows_, [hwnd](const Window* window) { return window->hwnd() == hwnd; });
+    return !hwnd || found == windows_.end() ? nullptr : *found;
+}
+
 void Application::focus_cue(HWND target, bool visible) noexcept {
     auto* top = top_window(target);
     if (!top || top->focusVisible_ == visible) { return; }

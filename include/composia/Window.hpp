@@ -191,6 +191,10 @@ public:
     void group_resizes(const std::function<void()>& change);
 
 protected:
+    // The window that this one last got the focus from. Null when it came from another application.
+    [[nodiscard]] HWND focus_source() const noexcept { return focusSource_; }
+    // Another number each time this window or one around it is shown.
+    [[nodiscard]] unsigned showing() const noexcept;
     Window(Application&, std::wstring_view, int widthDip, int heightDip, HWND parent, DWORD extendedStyle, bool doubleClicks);
     Window(Application&, std::wstring_view, int widthDip, int heightDip, HWND parent, const Options&, bool doubleClicks);
     [[nodiscard]] HWND require_hwnd() const;
@@ -244,7 +248,8 @@ private:
     std::exception_ptr callbackError_;
     IRawElementProviderSimple* automationProvider_{};
     std::optional<RECT> paintRect_;
-    HWND lastFocus_{};
+    HWND lastFocus_{}, focusSource_{};
+    unsigned showings_{};
     bool hovered_{}, tracking_{}, captured_{}, reportedEnabled_{true}, destroyNotified_{};
     bool paintPending_{}, painting_{};
     bool synchronized_{};

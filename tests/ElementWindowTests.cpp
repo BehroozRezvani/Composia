@@ -832,6 +832,165 @@ int focus_keeping(const testing::Options& options) {
     return 0;
 }
 
+// What a window that is activated again does with its focus. Without a key, a window that was left with
+// nothing focused must not give the next Space to its first button.
+int focus_returning(const testing::Options& options) {
+    testing::reset_keyboard();
+    Application app{options.warp};
+    {
+        auto root = std::make_shared<Element>(ElementLayout{Kind::stack});
+        auto first = std::make_shared<Tile>(0x203040), second = std::make_shared<Tile>(0x406080);
+        for (const auto& tile : {first, second}) {
+            tile->set_preferred_size({100, 20});
+            tile->set_focusable(true);
+            root->add(tile);
+        }
+        ElementWindow window{app, L"Focus that returns", 200, 120, root};
+        Window other{app, L"Another window", 120, 80};
+        other.show(SW_SHOWNOACTIVATE);
+        const auto leave_and_return = [&] {
+            other.focus();
+            require(!window.focused() && !window.elements().focused(), "A window without the focus kept a focused element");
+            window.focus();
+            require(window.focused(), "The window did not get the focus back");
+        };
+        window.show(SW_SHOWNORMAL);
+        flush(window);
+        require(window.focused() && first->focused(), "A new window did not focus its first element");
+        window.focus_element(*second);
+        leave_and_return();
+        require(second->focused(), "The focused element did not get the focus back");
+
+        window.elements().focus(nullptr);
+        leave_and_return();
+        require(!window.elements().focused(), "A window left with nothing focused came back with a focused element");
+        SendMessageW(window.hwnd(), WM_KEYDOWN, VK_SPACE, 0);
+        require(!first->lastKey && !second->lastKey, "A key reached an element without the focus");
+        leave_and_return();
+        require(!window.elements().focused(), "Only the first return kept the focus empty");
+        // Tab still finds a tab stop. It can also be down when Alt+Tab returns to the window, which asks for none.
+        const auto with_tab_down = [&](const auto& act) {
+            BYTE keys[256]{};
+            THROW_IF_WIN32_BOOL_FALSE(GetKeyboardState(keys));
+            keys[VK_TAB] = 0x80;
+            THROW_IF_WIN32_BOOL_FALSE(SetKeyboardState(keys));
+            act();
+            testing::reset_keyboard();
+        };
+        with_tab_down(leave_and_return);
+        require(!window.elements().focused(), "Alt+Tab to the window focused an element");
+        window.focus_element(*second);
+        with_tab_down(leave_and_return);
+        require(second->focused(), "Alt+Tab to the window moved the focus");
+        window.elements().focus(nullptr);
+        leave_and_return();
+        SendMessageW(window.hwnd(), WM_KEYDOWN, VK_TAB, 0);
+        require(first->focused(), "Tab after an empty return found no element");
+
+        window.elements().focus(nullptr);
+        window.show(SW_MINIMIZE);
+        window.show(SW_RESTORE);
+        window.focus();
+        require(window.focused() && !window.elements().focused(), "A minimized window came back with a focused element");
+
+        // Shown again it starts over, also the way a popup is shown.
+        require(window.focus_element(*second), "Focus the second element");
+        window.show(SW_HIDE);
+        window.show(SW_SHOWNORMAL);
+        window.focus();
+        require(second->focused(), "A window shown again forgot its focused element");
+        for (const bool popup : {false, true}) {
+            window.elements().focus(nullptr);
+            window.show(SW_HIDE);
+            if (!popup) { window.show(SW_SHOWNORMAL); }
+            else {
+                THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(window.hwnd(), nullptr, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_SHOWWINDOW));
+            }
+            window.focus();
+            require(first->focused(), "A window shown again did not start with its first element");
+        }
+
+        // Also one that is hidden in the background.
+        window.elements().focus(nullptr);
+        other.focus();
+        window.show(SW_HIDE);
+        window.show(SW_SHOWNOACTIVATE);
+        window.focus();
+        require(first->focused(), "A window hidden in the background did not start over");
+
+        // A dialog disables its owner first, which takes the focus away as well.
+        ElementWindow pane{app, L"Pane", 100, 40, [] {
+            auto content = std::make_shared<Element>(ElementLayout{Kind::stack});
+            for (int i = 0; i < 2; ++i) {
+                content->add(std::make_shared<Tile>(0x608040));
+                content->children().back()->set_preferred_size({50, 20});
+                content->children().back()->set_focusable(true);
+            }
+            return content;
+        }(), window.hwnd()};
+        flush(pane);
+        auto& choice = *pane.elements().root().children().back();
+        for (auto* owner : {&window, &pane}) {
+            auto& item = owner == &window ? static_cast<Element&>(*second) : choice;
+            require(owner->focus_element(item), "Focus the element that opens a dialog");
+            window.set_enabled(false);
+            require(!owner->elements().focused(), "A disabled window kept a focused element");
+            other.focus();
+            window.set_enabled(true);
+            SetActiveWindow(window.hwnd());
+            require(owner->focused() && item.focused(), "The focus did not return after a dialog");
+        }
+        // A pane that was hidden with its window starts over as well, although it stayed visible itself.
+        pane.elements().focus(nullptr);
+        window.show(SW_HIDE);
+        other.focus();
+        window.show(SW_SHOWNORMAL);
+        SetActiveWindow(window.hwnd());
+        require(pane.focused() && pane.elements().root().children().front()->focused(), "A pane shown again did not start with its first element");
+        pane.elements().focus(nullptr);
+        other.focus();
+        window.show(SW_HIDE);
+        window.show(SW_SHOWNOACTIVATE);
+        pane.focus();
+        require(pane.elements().root().children().front()->focused(), "A pane hidden in the background did not start over");
+        {
+            // A page between the window and the pane, as of tabs.
+            Window page{app, L"Page", 120, 60, window.hwnd()};
+            auto content = std::make_shared<Tile>(0x608040);
+            content->set_focusable(true);
+            ElementWindow inside{app, L"Pane on a page", 100, 40, content, page.hwnd()};
+            flush(inside);
+            require(inside.focus_element(*content), "Focus an element on the page");
+            inside.elements().focus(nullptr);
+            other.focus();
+            page.show(SW_HIDE);
+            page.show(SW_SHOWNOACTIVATE);
+            inside.focus();
+            require(content->focused(), "A pane on a page that was hidden did not start over");
+        }
+
+        // Tab from a window inside asks for a tab stop.
+        window.focus_element(*second);
+        SetFocus(pane.hwnd());
+        with_tab_down([&] { SetFocus(window.hwnd()); });
+        require(first->focused(), "Tab into the window did not start with its first element");
+
+        // What had the focus cannot take it back. The window does not choose another in its place.
+        for (const bool gone : {false, true}) {
+            require(window.focus_element(*second), "Focus the element that cannot take the focus back");
+            other.focus();
+            if (gone) { root->remove(*second); } else { second->set_enabled(false); }
+            window.focus();
+            require(window.focused() && !window.elements().focused(), "The window replaced an element that cannot take the focus back");
+            second->set_enabled(true);
+        }
+        window.rethrow_callback_error();
+    }
+    app.close();
+    return 0;
+}
+
 // SetMenu and GetMenuItemCount also succeed when a composition-only HWND has nowhere to paint
 // its native menu. Check the actual label pixels in the frame.
 bool menu_labels_visible(HWND hwnd) {
@@ -898,6 +1057,7 @@ int native_menu(const testing::Options& options) {
 
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"pixels", pixels}, {"lifetime", lifetime}, {"navigation", navigation}, {"hosted", hosted}, {"focus-keeping", focus_keeping},
+        {"focus-returning", focus_returning},
         {"tooltips", tooltips}, {"visuals", visuals}, {"snapshot", snapshot}, {"hosted-teardown", hosted_teardown},
         {"focus-cues", focus_cues}, {"layout-draws", layout_draws}, {"layout-closes", layout_closes}, {"native-menu", native_menu}});
 }

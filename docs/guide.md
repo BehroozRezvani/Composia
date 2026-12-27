@@ -491,6 +491,13 @@ focus. Call `window.focus_element(element)` to give a drawn control both Windows
 keyboard focus. Disabling a retained ancestor clears focus inside it and takes the subtree
 out of pointer interaction and Tab traversal.
 
+A window gives its first focus to the first tab stop. When it is activated again, the focus
+returns to the element that had it, also when it was hidden meanwhile. If nothing had it, or
+that element is gone or disabled, nothing has the focus until Tab, a press or `focus_element`.
+Only a window that was hidden then uses its first tab stop, as on its first showing. With
+nothing focused, keys reach the window's `on_key_preview`, but no element. Tab from a window
+beside or inside it enters at the first tab stop, Shift+Tab at the last.
+
 A window shows keyboard focus from a key press until a press of a mouse button, as the web's
 `:focus-visible` does: `focus_visible()` on the window, on an element (focused and shown), and
 in a control's `State` and the windowed `Button`'s say when to draw a focus ring, and

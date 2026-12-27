@@ -473,6 +473,14 @@ void Window::remember_focus(HWND focus) noexcept {
     if (focus && hwnd_ && (focus == hwnd_.get() || IsChild(hwnd_.get(), focus))) { lastFocus_ = focus; }
 }
 
+unsigned Window::showing() const noexcept {
+    unsigned count{};
+    for (auto hwnd = hwnd_.get(); hwnd; hwnd = GetAncestor(hwnd, GA_PARENT)) {
+        if (const auto* window = application_.find(hwnd)) { count += window->showings_; }
+    }
+    return count;
+}
+
 // Default activation focuses the top-level window itself. Instead, the window inside it that had
 // the focus before deactivation gets it back, as the dialog manager does.
 bool Window::restore_focus() {
@@ -532,6 +540,7 @@ void Window::track(UINT message, WPARAM wparam, LPARAM lparam) {
         break;
     case WM_SETFOCUS:
     case WM_KILLFOCUS:
+        if (message == WM_SETFOCUS) { focusSource_ = reinterpret_cast<HWND>(wparam); }
         on_focus(message == WM_SETFOCUS);
         if (*alive && hwnd_) { focusChanged_.emit(message == WM_SETFOCUS); }
         break;
@@ -556,6 +565,9 @@ void Window::track(UINT message, WPARAM wparam, LPARAM lparam) {
         propagate_enabled();
         break;
     case WM_WINDOWPOSCHANGING:
+        // ShowWindow comes here too. A minimized window is still visible in this sense.
+        if ((reinterpret_cast<const WINDOWPOS*>(lparam)->flags & SWP_SHOWWINDOW) &&
+            !(GetWindowLongPtrW(hwnd_.get(), GWL_STYLE) & WS_VISIBLE)) { ++showings_; }
         // A handler that chooses a size while one is prepared runs again once Windows has applied that.
         if (!(reinterpret_cast<const WINDOWPOS*>(lparam)->flags & SWP_NOSIZE)) { next_.reset(); prepared_.reset(); }
         break;
