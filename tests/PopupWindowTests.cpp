@@ -60,6 +60,13 @@ std::shared_ptr<Element> block(float width, float height) {
 int placement(const testing::Options&) {
     using detail::PopupRequest;
     using detail::place_popup;
+    for (const float scale : {1.f, 1.25f, 1.5f, 1.75f, 2.f, 2.25f, 3.f}) {
+        for (LONG pixel = 0; pixel < 4000; ++pixel) {
+            const auto dips = static_cast<float>(pixel) / scale;
+            require(detail::first_pixel(dips, scale) == pixel && detail::first_pixel(dips + .01f, scale) == pixel + 1,
+                "An edge between pixels was not where presses find it");
+        }
+    }
     const RECT work{0, 0, 1000, 800};
     PopupRequest at;
     at.point = {100, 100};
@@ -453,6 +460,36 @@ int anchor(const testing::Options& options) {
             require(pump_until([&] { return !popup.is_open(); }) && reasons.back() == Reason::anchor_press &&
                 popup.closed_by_anchor_press() && stage.a->downs == 0, "The anchor press reached the trigger or was misclassified");
         }
+
+        // Below an element, a press is on the anchor up to the last pixel that reaches the element. Here
+        // that is one more than its rounded rectangle has, and then the first one of its neighbour.
+        const auto last = std::lround(30 * stage.owner->scale());
+        const auto edge = MAKELPARAM(5, last);
+        for (const float part : {.25f, 0.f}) {
+            stage.a->set_preferred_size({100, (last + part) / stage.owner->scale()});
+            flush(*stage.owner);
+            stage.a->downs = stage.b->downs = 0;
+            require(popup.show_below(*stage.owner, *stage.a, {100, 60}), "The popup did not show below an element");
+            RECT placed{};
+            THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(popup.hwnd(), &placed));
+            const auto bounds = stage.owner->screen_bounds(*stage.a);
+            require(placed.left == bounds.left && std::abs(placed.top - bounds.bottom - 4 * stage.owner->scale()) <= 1,
+                "The popup was not below its element");
+            stage.click(stage.owner->hwnd(), edge);
+            require(pump_until([&] { return !popup.is_open(); }) && stage.a->downs == 0, "A press at the edge of the anchor did not close the popup");
+            require(reasons.back() == (part ? Reason::anchor_press : Reason::outside_press) && stage.b->downs == (part ? 0u : 1u),
+                "The anchor ended somewhere else than its element");
+            stage.click(stage.owner->hwnd(), edge);
+            require(pump_until([&] { return stage.a->downs + stage.b->downs == (part ? 1u : 2u); }) && stage.a->downs == (part ? 1u : 0u),
+                "The pixel did not press the element it was meant for");
+        }
+        stage.a->set_collapsed(true);
+        flush(*stage.owner);
+        require(!popup.show_below(*stage.owner, *stage.a, {100, 60}) && !popup.is_open(), "A popup showed below a collapsed element");
+        stage.a->set_collapsed(false);
+        stage.a->set_preferred_size({100, 30});
+        flush(*stage.owner);
+        stage.a->downs = stage.b->downs = 0;
 
         // Without consuming it, the button sees the press and can tell the popup closed for it.
         auto passing = keeping();

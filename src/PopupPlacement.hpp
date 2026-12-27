@@ -24,6 +24,10 @@ struct PopupRequest {
 // or there is no more room above, else above it, shortened to the room on that side.
 [[nodiscard]] RECT place_popup(const PopupRequest&) noexcept;
 
+// The first pixel at or after a position in DIPs, as Window::to_dips converts pixels: a press on the
+// one before is not there yet.
+[[nodiscard]] LONG first_pixel(float dips, float scale) noexcept;
+
 // Whether this thread's popup hooks are installed: while a popup is open, and the message hook
 // alone while a popup holds closed_by_anchor_press. For tests.
 [[nodiscard]] bool popup_hooks_installed(bool sentMessages) noexcept;

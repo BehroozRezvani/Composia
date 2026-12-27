@@ -240,6 +240,14 @@ LRESULT CALLBACK sent_hook(int code, WPARAM sentByThread, LPARAM data) noexcept 
 }
 
 namespace detail {
+LONG first_pixel(float dips, float scale) noexcept {
+    auto pixel = static_cast<LONG>(std::ceil(dips * scale));
+    // The product here and the division of to_dips can round apart by a pixel.
+    if (static_cast<float>(pixel - 1) / scale >= dips) { --pixel; }
+    if (static_cast<float>(pixel) / scale < dips) { ++pixel; }
+    return pixel;
+}
+
 bool popup_hooks_installed(bool sentMessages) noexcept { return PopupTracker::get().hooked(sentMessages); }
 }
 
@@ -371,7 +379,21 @@ void PopupWindow::show_at(POINT screen, layout::Size size) {
     place(detail::place_popup(request));
 }
 
-void PopupWindow::show_below(const RECT& anchor, layout::Size size, Below below) {
+void PopupWindow::show_below(const RECT& anchor, layout::Size size, Below below) { show_below(anchor, anchor, size, below); }
+
+bool PopupWindow::show_below(const ElementWindow& window, const Element& anchor, layout::Size size, Below below) {
+    const auto bounds = window.screen_bounds(anchor, true);
+    if (IsRectEmpty(&bounds)) { return false; }
+    // A pixel presses the element that its top-left corner is in.
+    const auto box = anchor.viewport_bounds(true);
+    const auto first = [factor = window.scale()](float dips) { return detail::first_pixel(dips, factor); };
+    RECT pressed{first(box.x), first(box.y), first(box.x + box.width), first(box.y + box.height)};
+    MapWindowPoints(window.hwnd(), nullptr, reinterpret_cast<POINT*>(&pressed), 2);
+    show_below(bounds, pressed, size, below);
+    return true;
+}
+
+void PopupWindow::show_below(const RECT& anchor, const RECT& pressed, layout::Size size, Below below) {
     const POINT at{anchor.left, anchor.bottom};
     detail::PopupRequest request;
     request.anchor = anchor;
@@ -381,7 +403,7 @@ void PopupWindow::show_below(const RECT& anchor, layout::Size size, Below below)
     request.work = work_area(at);
     request.dpi = dpi_at(at);
     if (below == Below::trailing_inside_owner) { request.ownerArea = owner_area(at); }
-    anchor_ = anchor;
+    anchor_ = pressed;
     place(detail::place_popup(request));
 }
 

@@ -68,6 +68,10 @@ public:
     // Shows it below a screen rectangle, such as a button, or above it when there is more room
     // there; it is shortened to the room on that side.
     void show_below(const RECT& anchor, layout::Size size, Below = Below::leading);
+    // Shows it below the visible part of an element, such as a button. The place is rounded to
+    // pixels, but a press is one on the anchor exactly where it reaches the element. False if
+    // nothing of the element is visible in its window as of the last layout.
+    bool show_below(const ElementWindow& window, const Element& anchor, layout::Size size, Below = Below::leading);
     // Center the popup horizontally on a screen rectangle. Align the point y DIPs
     // from its top with the rectangle's vertical center, within the monitor work area.
     void show_aligned(const RECT& anchor, layout::Size size, float y);
@@ -98,6 +102,7 @@ private:
     friend class PopupTracker;
     using Window::show;   // Showing goes through show_at and show_below.
     PopupWindow(Window& owner, std::shared_ptr<Surface> root, std::wstring_view name, const Options&);
+    void show_below(const RECT& anchor, const RECT& pressed, layout::Size size, Below);
     void place(RECT bounds);
     void finish_close(CloseReason) noexcept;
     // Closes after the current message, for this showing only; a stronger reason replaces a
@@ -119,7 +124,7 @@ private:
     Lifetime lifetime_;
     std::uint64_t presentation_{};
     std::optional<CloseReason> pending_;
-    std::optional<RECT> anchor_;      // On the screen, while shown below it.
+    std::optional<RECT> anchor_;      // Where a press is on it, on the screen, while shown below it.
     RECT ownerRect_{};                // The owner's place when shown, to notice it moving.
     bool open_{}, placing_{}, closing_{}, anchorPressed_{};
     Signal<CloseReason> closed_;

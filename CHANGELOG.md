@@ -13,6 +13,8 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Added
 
+- `PopupWindow::show_below` also takes an element. A press then counts as one on the anchor
+  exactly where it reaches the element, also where that ends inside a pixel, as at 125 % scaling.
 - `ElementWindow::screen_bounds` gives an element's rectangle in screen pixels, for a popup
   or a drag.
 - `Element::set_hit_testable(false)` lets the pointer through a container that only arranges
