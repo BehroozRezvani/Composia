@@ -1088,6 +1088,59 @@ int context_menu(const testing::Options& options) {
         require(window.focus_element(*many) && many->open(), "The long menu did not open");
         roomy(*many->popup_window(), many->popup(), 20000, "The space pushed the rows out of a long menu");
         many->close();
+
+        // The window loses the focus while a menu shows. A handler of that can replace the menu or release it.
+        std::function<void()> act;
+        const auto left = window.on_focus_changed([&](bool focused) {
+            if (!focused) { if (const auto once = std::exchange(act, {})) { once(); } }
+        });
+        require(window.focus_element(*source), "The source did not take the focus back");
+        act = [&] { menu.close(); require(menu.show(window, {30, 40}), "The menu did not show again"); };
+        require(menu.show(window, *source, ContextMenuEvent{{0, 32}, true}) && menu.is_open() && !menu.list().current(),
+            "A menu that was shown again from a handler got the first row of the one before");
+        menu.close();
+        auto brief = std::make_unique<ui::ContextMenu>(L"Brief", items, 20.f, 200.f, 120.f);
+        require(window.focus_element(*source), "The source did not take the focus back");
+        act = [&] { brief.reset(); };
+        require(!brief->show(window, {10, 20}) && !brief, "A menu that a handler released still showed");
+        flush(window);
+        // Showing a menu again drops the rows it had, and the content of one can release the menu.
+        struct Last final : Element {
+            std::function<void()> gone;
+            ~Last() override { if (gone) { gone(); } }
+        };
+        ui::Items drawn{2, [](std::size_t) { return std::wstring{L"Row"}; }};
+        std::function<void()> gone;
+        drawn.content = [&](std::size_t i) {
+            auto content = std::make_shared<Last>();
+            content->set_preferred_size({40, 20});
+            if (i == 0) { content->gone = std::exchange(gone, {}); }
+            return content;
+        };
+        gone = [&] { brief.reset(); };
+        brief = std::make_unique<ui::ContextMenu>(L"Brief", drawn, 20.f, 200.f, 120.f);
+        require(brief->show(window, {10, 20}), "The menu with drawn rows did not show");
+        flush(*brief->popup_window());
+        brief->close();
+        require(!brief->show(window, {10, 20}) && !brief, "A menu that a row released still showed");
+        flush(window);
+        // The same content can close the menu, which must not open after that.
+        brief = std::make_unique<ui::ContextMenu>(L"Brief", drawn, 20.f, 200.f, 120.f);
+        gone = [&] { brief->close(); };
+        require(brief->show(window, {10, 20}), "The menu with drawn rows did not show again");
+        flush(*brief->popup_window());
+        require(!brief->show(window, {30, 40}) && !brief->is_open(), "A menu that a row closed opened after that");
+        require(brief->show(window, {10, 20}), "A closed menu did not show any more");
+        brief.reset();
+        flush(window);
+        // A menu moves to another window. Closing it there activates the first, whose handler releases it.
+        ElementWindow another(app, L"Another owner", 160, 120, std::make_shared<Element>());
+        another.show(SW_SHOWNORMAL);
+        brief = std::make_unique<ui::ContextMenu>(L"Brief", items, 20.f, 200.f, 120.f);
+        require(window.focus_element(*source) && brief->show(window, {10, 20}), "The menu to move did not show");
+        const auto back = window.on_focus_changed([&](bool focused) { if (focused) { brief.reset(); } });
+        require(!brief->show(another, {10, 20}) && !brief, "A menu that was released while it moved still showed");
+        flush(window);
     }
     app.close();
     return 0;

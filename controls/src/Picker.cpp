@@ -285,15 +285,17 @@ ContextMenu::~ContextMenu() {
 }
 void ContextMenu::release() noexcept {
     if (!window_) { return; }
+    // Closing runs handlers of the owner, which can show this menu again or release it.
+    const auto list = list_;
+    const auto scope = std::exchange(scope_, nullptr);
+    auto window = std::exchange(window_, nullptr);
     try {
         windowClosed_.disconnect();
-        if (window_->is_open()) { window_->close(); }
-        if (scope_ && list_->parent() == scope_.get()) { scope_->remove(*list_); }
-        auto& application = window_->application();
-        application.retire(std::move(window_));
+        if (window->is_open()) { window->close(); }
+        if (scope && list->parent() == scope.get()) { scope->remove(*list); }
+        auto& application = window->application();
+        application.retire(std::move(window));
     } catch (...) { LOG_CAUGHT_EXCEPTION(); }
-    window_.reset();
-    scope_.reset();
 }
 void ContextMenu::set_width(float width) {
     if (!std::isfinite(width) || width <= 0) { throw std::invalid_argument("Expected a positive menu width"); }
@@ -313,7 +315,14 @@ bool ContextMenu::show(ElementWindow& owner, const Element& source, const Contex
 }
 bool ContextMenu::show_at(ElementWindow& owner, layout::Point viewport, bool keyboard) {
     if (!list_->items().count || !owner.hwnd()) { return false; }
+    // Handlers and the contents of rows can close this menu, show it again or release it meanwhile.
+    const auto list = list_;
+    const auto alive = alive_;
+    const auto showing = ++showing_;
+    const auto superseded = [&] { return !*alive || showing != showing_; };
+    const auto shown = [&] { return *alive && is_open(); };
     if (window_ && (!window_->hwnd() || window_->owner_hwnd() != GetAncestor(owner.hwnd(), GA_ROOT))) { release(); }
+    if (superseded()) { return shown(); }
     const auto palette = tokens_.value_or(StyleTokens{});
     if (!window_) {
         scope_ = std::make_shared<PopupFrame>(palette);
@@ -335,17 +344,20 @@ bool ContextMenu::show_at(ElementWindow& owner, layout::Point viewport, bool key
     static_cast<PopupFrame&>(*scope_).fit(0, padding_, height);
     // A fresh start: no row current, at the top.
     list_->replace_items(list_->items(), std::nullopt);
+    if (superseded()) { return shown(); }
     list_->set_scroll_offset(0);
     const float scale = owner.scale();
     POINT at{std::lround(viewport.x * scale), std::lround(viewport.y * scale)};
     ClientToScreen(owner.hwnd(), &at);
     window_->show_at(at, {width_, height + 2 * padding_});
-    if (!window_ || !window_->is_open()) { return false; }
+    if (superseded() || !is_open()) { return shown(); }
     window_->focus_element(*list_);
+    if (superseded() || !is_open()) { return shown(); }
     if (keyboard) { list_->navigate({VK_HOME, true}); }
     return true;
 }
 void ContextMenu::close() {
+    ++showing_;   // Also one that is still preparing its popup.
     if (window_) { window_->close(); }
 }
 PopupHost* Picker::host() const noexcept {

@@ -2,6 +2,7 @@
 #include <composia/List.hpp>
 #include <composia/Lifetime.hpp>
 #include <composia/PopupWindow.hpp>
+#include <cstdint>
 
 namespace composia::controls {
 
@@ -128,6 +129,7 @@ private:
     std::unique_ptr<PopupWindow> window_;
     std::optional<StyleTokens> tokens_;
     float maxHeight_, width_, padding_{};
+    std::uint64_t showing_{};
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     Signal<std::size_t> activated_;
     Signal<PopupWindow::CloseReason> closed_;
