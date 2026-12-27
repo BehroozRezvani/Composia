@@ -48,6 +48,7 @@ bool ElementTree::pointer(PointerEvent event) {
     // Layout can refresh hover itself. Resolve this event's hit just once, after layout.
     const auto revision = hoverRevision_;
     pointerAt_.reset();
+    repeats_ = 0;
     auto* hit = hit_test(event.position);
     if (revision != hoverRevision_) { return false; }
     pointerAt_ = event.position;

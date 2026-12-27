@@ -589,6 +589,71 @@ int hover(const testing::Options&) {
     tree.update_layout();
     require(!second->hovered() && !root->hovered(), "Hover came back after the pointer left");
 
+    {
+        // The new hover changes the layout once more, and nobody else asks for the update that shows it.
+        auto panel = std::make_shared<Probe>(ElementLayout{ElementLayout::Kind::stack});
+        auto top = leaf(100, 40), next = leaf(100, 40);
+        panel->add(top);
+        panel->add(next);
+        int updates{};
+        ElementTree quiet(panel, [&] { ++updates; });
+        quiet.set_viewport({100, 100});
+        quiet.pointer({Kind::move, {10, 10}});
+        (void)quiet.take_dirty_bounds();
+        next->hoverChanged = [&](bool inside) { if (inside) { next->set_preferred_size({100, 60}); } };
+        updates = 0;
+        top->set_collapsed(true);
+        (void)quiet.take_dirty_bounds();
+        require(next->hovered() && next->bounds().height == 40 && updates == 2, "A change by a hover handler waited for no update");
+        (void)quiet.take_dirty_bounds();
+        require(next->bounds().height == 60 && updates == 2, "The update did not apply the change, or asked for more");
+
+        // An element that moves away from the pointer that hovers it, and comes back without it.
+        next->hoverChanged = [&](bool inside) { panel->set_layout({.kind = ElementLayout::Kind::stack, .padding = {0, inside ? 50.f : 0.f, 0, 0}}); };
+        const auto drain = [&] {
+            int count{};
+            for (; updates && count < 1000; ++count) {
+                updates = 0;
+                (void)quiet.take_dirty_bounds();
+                quiet.update_layout();   // As a window does for what it hosts.
+            }
+            return count;
+        };
+        quiet.pointer({Kind::move, {10, 90}});
+        (void)drain();
+        quiet.pointer({Kind::move, {10, 10}});
+        updates = 1;
+        require(drain() < 40, "A handler that undoes its own cause kept the tree updating");
+        // The next change by the hover of a still pointer gets its update again.
+        next->hoverChanged = {};
+        panel->set_layout({.kind = ElementLayout::Kind::stack});
+        top->set_collapsed(false);
+        quiet.pointer({Kind::move, {10, 10}});
+        (void)drain();
+        require(top->hovered(), "The hover did not go back to the first element");
+        next->hoverChanged = [&](bool inside) { if (inside) { next->set_preferred_size({100, 30}); } };
+        updates = 0;
+        top->set_collapsed(true);
+        (void)quiet.take_dirty_bounds();
+        require(next->hovered() && updates == 2, "The tree stopped asking for updates for good");
+    }
+
+    {
+        // Below a pointer at rest, a layout that never settles must not start another one to find the hover.
+        struct Restless final : Element {
+            Restless() { observe_layout(); }
+            void on_layout_updated() override { set_preferred_size({100, bounds().height == 10 ? 20.f : 10.f}); }
+        };
+        auto panel = std::make_shared<Probe>(ElementLayout{ElementLayout::Kind::stack});
+        panel->add(std::make_shared<Restless>());
+        ElementTree restless(panel);
+        restless.set_viewport({100, 100});
+        restless.pointer({Kind::move, {10, 5}});
+        (void)restless.take_dirty_bounds();
+        restless.pointer({Kind::move, {10, 90}});
+        require(panel->hovered(), "A pointer event did not find the hover of a layout that does not settle");
+    }
+
     second->hoverChanged = [&](bool inside) { if (!inside) { root->remove(*second); } };
     tree.pointer({Kind::move, {10, 10}});
     tree.pointer_leave();

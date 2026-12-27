@@ -447,6 +447,11 @@ void ElementTree::set_viewport(Size value) {
     root_->mark_layout(true);
 }
 
+namespace {
+// Layouts in a row that only handlers of the hover asked for.
+constexpr unsigned maximumRepeats = 16;
+}
+
 void ElementTree::update_layout() {
     root_->check_mutation();
     if (updatingLayout_ || (!root_->arrangeDirty_ && layoutCallbacks_.empty())) { return; }
@@ -480,21 +485,33 @@ void ElementTree::update_layout() {
             }
         }
     }
+    const bool settled = !root_->arrangeDirty_;
     // A focus move a layout hook asked for, now that the bounds it reveals are final.
     if (const auto pending = std::exchange(pendingFocus_, {}).lock()) { (void)focus(pending.get()); }
     // Content that appeared, went or moved under a still pointer (rows replaced, a scroll) takes
     // the hover where the pointer rests, as if it had moved there.
-    if (pointerAt_) { update_hover(hit_test(*pointerAt_)); }
+    // An element that moves away from the pointer when it is hovered, and back when it is not, would
+    // do so for ever. The hover then waits for the pointer to move.
+    const bool follows = pointerAt_ && settled && repeats_ < maximumRepeats;
+    if (follows) { update_hover(hit_test(*pointerAt_)); }
     if (focused_ && !focused_->reveal(false)) {
         auto old = reference(std::exchange(focused_, nullptr));
         old->on_focus_changed(false);
         if (window_ && window_->focused()) { ElementAutomation::focus_changed(*window_); }
+    }
+    changedSince_ = settled && root_->arrangeDirty_;
+    if (!changedSince_) {
+        if (follows || !pointerAt_) { repeats_ = 0; }
+    } else if (++repeats_ == maximumRepeats) {
+        detail::log(LogLevel::warning, "event=layout_unsettled detail=hover_handlers_kept_changing_the_layout");
     }
 }
 
 std::optional<Rect> ElementTree::take_dirty_bounds() {
     update_layout();
     scheduled_ = false;
+    // A handler of the hover or the focus changed the layout again, which this update no longer covers.
+    if (std::exchange(changedSince_, false) && repeats_ <= maximumRepeats) { schedule(); }
     return std::exchange(dirty_, std::nullopt);
 }
 

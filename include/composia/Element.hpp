@@ -306,6 +306,8 @@ private:
     std::optional<std::uint32_t> background_;
     std::optional<layout::Rect> dirty_;
     bool scheduled_{}, traversing_{};
+    bool changedSince_{};   // The layout, after the last pass had settled.
+    unsigned repeats_{};    // Such changes in a row, without a pointer event.
     bool releasing_{};   // The window is letting go of the tree; elements are detaching.
 };
 
