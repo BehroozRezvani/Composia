@@ -153,7 +153,8 @@ other content and animate a decoration with a hosted visual.
 The frame hit test receives client DIPs. Windows moves the window from `HTCAPTION`.
 A resizable frame keeps the system menu, double-click to maximize, sizing commands
 and Snap. Its edges and corners take precedence at the current DPI, except when
-maximized. Leave room inside those edges for controls.
+maximized or without `WS_THICKFRAME`, which an application can take away for full
+screen. Leave room inside those edges for controls.
 
 For a title bar with controls, give just its empty space to Windows. Here `bar`
 is the background element and `maximize` is a retained button inside it.

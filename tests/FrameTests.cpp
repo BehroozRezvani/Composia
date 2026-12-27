@@ -85,6 +85,17 @@ int frame(const testing::Options& options) {
     require(shape_follows_client(), "The maximized window clipped the wrong part of its client area");
     window.show(SW_RESTORE);
     require(!IsZoomed(handle) && hit(0, 0) == HTTOPLEFT && shape_follows_client(), "Restoring lost the resize border or shape");
+
+    // Full screen removes the sizing style. The outer pixels belong to the content until it returns.
+    const auto resizable = GetWindowLongPtrW(handle, GWL_STYLE);
+    SetWindowLongPtrW(handle, GWL_STYLE, resizable & ~WS_THICKFRAME);
+    window.set_frame_hit_test([](layout::Point p) { return p.x < 40 ? HTCAPTION : HTCLIENT; });
+    const auto full = window.client_pixels();
+    require(hit(0, 0) == HTCAPTION && hit(0, full.cy - 1) == HTCAPTION && hit(full.cx - 1, 0) == HTCLIENT &&
+        hit(full.cx - 1, full.cy / 2) == HTCLIENT && hit(full.cx / 2, full.cy - 1) == HTCLIENT && hit(-1, 0) == HTNOWHERE,
+        "A window without the sizing style kept its resize edges");
+    SetWindowLongPtrW(handle, GWL_STYLE, resizable);
+    require(hit(0, 0) == HTTOPLEFT, "The sizing style did not bring the resize edges back");
     window.rethrow_callback_error();
 
     require(testing::rejects(E_INVALIDARG, [&] { Window child{app, L"Child", 64, 64, settings, handle}; }),

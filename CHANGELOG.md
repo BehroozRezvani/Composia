@@ -242,6 +242,8 @@ an intermediate checkout should assign the wheel fields by name.
   repaint. `CompositionWindowTarget` now replaces the drawing surface when the
   pixel size changes. Use `brush()` for a stable reference or reacquire `surface()`
   after a resize.
+- A resizable custom frame kept its resize edges after the application removed `WS_THICKFRAME`
+  for full screen, and they took the pointer at the edges of the screen.
 - A handler of the layout can close its own window. The update, the resize or the paint that ran
   the layout went on with a window that was gone, and reported an error.
 - Keyboard entry gives a multiple-selection list a current row without changing selection.

@@ -167,7 +167,8 @@ public:
 
     // For either borderless frame. Given a client point in DIPs, return HTCAPTION for dragging
     // or HTCLIENT for ordinary input. Return HTMAXBUTTON over a resizable ElementWindow's own
-    // maximize/restore button to offer Snap Layouts. The resize edges take precedence.
+    // maximize/restore button to offer Snap Layouts. The resize edges take precedence
+    // while the window has WS_THICKFRAME and is not maximized.
     using FrameHitTest = std::function<LRESULT(layout::Point)>;
     void set_frame_hit_test(FrameHitTest);
     // The union of the rectangles in client DIPs clips a borderless window and lets clicks

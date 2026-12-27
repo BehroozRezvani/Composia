@@ -16,7 +16,8 @@ LRESULT Window::frame_hit(HWND handle, LPARAM position) const {
     RECT box{};
     THROW_IF_WIN32_BOOL_FALSE(GetClientRect(handle, &box));
     if (!PtInRect(&box, point)) { return HTNOWHERE; }
-    if (frame_->resizable && !IsZoomed(handle)) {
+    // Full screen takes the sizing style away from a window, and the edges with it.
+    if (frame_->resizable && (GetWindowLongPtrW(handle, GWL_STYLE) & WS_THICKFRAME) && !IsZoomed(handle)) {
         const auto dots = dpi();
         const auto extra = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dots);
         const auto width = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dots) + extra;
