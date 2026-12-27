@@ -42,7 +42,6 @@ function projectLinks(markdown: string, path: string) {
         'benchmarks/README.md': '/docs/benchmarks/',
         'examples/clock/README.md': '/docs/examples/#composia-clock',
         'examples/lens/README.md': '/docs/examples/#composia-lens',
-        'examples/atlas/README.md': '/docs/examples/#composia-atlas',
         'README.md#using-composia': '/docs/installation/',
       }
       const [name, hash] = file.split('#')
@@ -83,7 +82,6 @@ const replacements: Record<string, string> = {
   ].join('\n'),
   clock: example('clock'),
   lens: example('lens'),
-  atlas: example('atlas'),
 }
 const start = read('website/src/lib/docs/start.md').split(/^# /m).slice(1)
 const firstPages = start.map((body, i) => {

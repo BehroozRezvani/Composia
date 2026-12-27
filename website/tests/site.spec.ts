@@ -302,7 +302,7 @@ test('documentation redirects, example images and static resources', async ({ pa
   }
   await page.goto(sitePath('/docs/examples/#composia-clock'))
   const examples = page.locator('.doc img')
-  await expect(examples).toHaveCount(3)
+  await expect(examples).toHaveCount(2)
   for (const image of await examples.all()) {
     await image.scrollIntoViewIfNeeded()
     await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)

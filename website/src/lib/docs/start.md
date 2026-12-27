@@ -25,7 +25,7 @@ You can reach the underlying HWND, COM interfaces and C++/WinRT objects directly
 
 `Composia::UI` provides windows, drawing surfaces, input, retained elements, text editing and accessibility. It also includes a window-based `Button` with a default painter. Its only external dependencies are the WIL and C++/WinRT headers.
 
-`Composia::Controls` adds commands, observable state, controls and virtual lists. Linking this optional target also links UI. Supply renderers for the controls you use. [Atlas](/docs/examples/#composia-atlas) shows how to paint list rows and buttons.
+`Composia::Controls` adds commands, observable state, controls and virtual lists. Linking this optional target also links UI. Supply renderers for the controls you use.
 
 ## Which version is this?
 
@@ -195,10 +195,10 @@ Layout coordinates use DIPs, with 96 DIPs to an inch. Window surfaces use physic
 
 # Examples
 
-Three native applications show how to combine the public APIs in a working program.
+Two native applications show how to combine the public APIs in a working program.
 
 Build the [Release preset](/docs/installation/) with examples enabled. Clock uses
-UI alone. The others also need the optional controls target. Run the commands
+UI alone. Lens also needs the optional controls target. Run the commands
 below from the repository root.
 
 ## Composia Clock
@@ -208,7 +208,3 @@ below from the repository root.
 ## Composia Lens
 
 {{lens}}
-
-## Composia Atlas
-
-{{atlas}}

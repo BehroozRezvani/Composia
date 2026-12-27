@@ -193,21 +193,14 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Changed
 
-- The native examples are now Clock, Lens and Atlas. Clock uses UI alone. The
-  others also use Controls. The first window fits in the README.
+- The native examples are now Clock and Lens. Clock uses UI alone. Lens
+  also uses Controls. The first window fits in the README.
 - The editor has moved to its own repository, BeEditor.
+- The map viewer and its tests have moved to the Atlas repository.
 - The clock example has hands, laps and an alarm beside its timer, and Composition draws the
   parts that move. Running times carry on while it is closed.
 - The lens example follows the pointer across monitors, measures in pixels, saves frames as
   PNG and exports the colors it keeps.
-- Atlas shows OpenStreetMap street tiles down to house numbers and includes a
-  Natural Earth map for offline use. Search every town in the world as you type or paste coordinates,
-  plan a trip by dragging its stops, save it as GPX and open directions between two stops in a
-  browser. Bookmarks and the trip are kept between runs. Atlas also draws a map of its own from
-  OpenFreeMap's vector tiles, dark in the dark theme. Download the area in view to use that map
-  without a connection, or the street names of a whole country to find any street in it.
-  Click two points for the way on foot or by bicycle, which Valhalla finds on your computer.
-
 - A list with `Items::level` counts siblings when UI Automation or an application asks for
   a row's position or set size. Use `Element::position_in_set()` to read both. Such rows
   leave the two fields in `ElementAccessibility` at zero.
