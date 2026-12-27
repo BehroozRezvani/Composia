@@ -773,9 +773,9 @@ void List::set_overlay(std::shared_ptr<HostedVisual> overlay) {
     if (overlay) {
         validate_child(overlay.get());
         // The visual spans the document. Its frame moves independently of the rows and
-        // stays behind them for hit testing. Composition paints the visual above both.
+        // leaves the pointer to them.
         frame = std::make_shared<Element>();
-        frame->set_z_index(-1);
+        frame->set_hit_testable(false);
         frame->set_offset({0, -static_cast<float>(origin_)});
         frame->add(overlay);
         content_->add(frame);
