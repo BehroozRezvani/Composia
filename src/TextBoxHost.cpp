@@ -43,18 +43,58 @@ void TextBox::Host::fill_format() {
     format.cbSize = sizeof(format);
     format.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR | CFM_CHARSET | CFM_WEIGHT | CFM_ITALIC;
     format.wWeight = static_cast<WORD>(o.fontWeight);
-    format.dwEffects = o.italic ? CFE_ITALIC : 0;
+    // The automatic color of rich text follows the options, and stays out of its RTF.
+    format.dwEffects = (o.italic ? CFE_ITALIC : 0) | (o.richText ? CFE_AUTOCOLOR : 0);
     format.yHeight = rounded(o.fontSize * 15); // DIPs to twips
     format.crTextColor = o.foreground;
     format.bCharSet = DEFAULT_CHARSET;
     wcscpy_s(format.szFaceName, o.fontFamily.c_str());
 }
 
-void TextBox::Host::restyle() {
+void TextBox::Host::apply_format() {
+    THROW_IF_FAILED(engine->OnTxPropertyBitsChange(TXTBIT_CHARFORMATCHANGE, TXTBIT_CHARFORMATCHANGE));
+}
+
+void TextBox::Host::clear() {
+    THROW_IF_FAILED(engine->TxSetText(L""));
+    apply_format();
+}
+
+void TextBox::Host::replace_document(const std::function<void()>& fill) {
+    const wil::com_ptr<Host> self = this;
+    Replaced heard;
+    {
+        replacing = &heard;
+        const auto done = wil::scope_exit([&] { replacing = nullptr; });
+        fill();
+        send(EM_EMPTYUNDOBUFFER);
+        box->mark_saved();
+    }
+    box->invalidate();
+    if (heard.text) { notify_edit(EN_CHANGE); }
+    if (heard.selection) { notify_edit(EN_SELCHANGE); }
+}
+
+LONG TextBox::Host::length() const {
+    GETTEXTLENGTHEX query{GTL_PRECISE | GTL_NUMCHARS, 1200};
+    return static_cast<LONG>(send(EM_GETTEXTLENGTHEX, reinterpret_cast<WPARAM>(&query)));
+}
+
+std::wstring TextBox::Host::text() const {
+    wil::unique_bstr value;
+    THROW_IF_FAILED(engine->TxGetText(value.put()));
+    std::wstring_view all{value.get(), SysStringLen(value.get())};
+    if (box->options().richText && all.ends_with(L'\r')) { all.remove_suffix(1); }   // Ends every rich document.
+    return std::wstring{all};
+}
+
+void TextBox::Host::restyle(bool font) {
     fill_format();
     if (!engine) { return; }
-    THROW_IF_FAILED(engine->OnTxPropertyBitsChange(TXTBIT_CHARFORMATCHANGE | TXTBIT_VIEWINSETCHANGE,
-        TXTBIT_CHARFORMATCHANGE | TXTBIT_VIEWINSETCHANGE));
+    // Rich text keeps the fonts it has. An empty document takes a new one for what comes, but keeps
+    // what the user chose for it when only the colors change.
+    if (!box->options().richText || (font && !length() && !send(EM_CANUNDO))) { apply_format(); }
+    THROW_IF_FAILED(engine->OnTxPropertyBitsChange(TXTBIT_VIEWINSETCHANGE, TXTBIT_VIEWINSETCHANGE));
 }
 
 void TextBox::Host::initialize() {
@@ -63,7 +103,14 @@ void TextBox::Host::initialize() {
     wil::com_ptr<IUnknown> unknown;
     THROW_IF_FAILED(rich_edit().create(nullptr, this, unknown.put()));
     THROW_IF_FAILED(unknown->QueryInterface(rich_edit().services, engine.put_void()));
-    send(EM_SETTEXTMODE, TM_PLAINTEXT | TM_MULTILEVELUNDO | TM_MULTICODEPAGE);
+    const bool rich = box->options().richText;
+    send(EM_SETTEXTMODE, (rich ? TM_RICHTEXT : TM_PLAINTEXT) | TM_MULTILEVELUNDO | TM_MULTICODEPAGE);
+    if (rich) {
+        send(EM_SETTYPOGRAPHYOPTIONS, TO_ADVANCEDTYPOGRAPHY, TO_ADVANCEDTYPOGRAPHY);    // Justified text needs it.
+        // Reading a link to another program's object could sign in to the server it names (CVE-2023-36563).
+        constexpr UINT disableLinkConversion = WM_USER + 404;     // EM_SETDISABLEOLELINKCONVERSION, which older SDKs lack.
+        send(disableLinkConversion, 0, TRUE);
+    }
     send(EM_SETEDITSTYLE, SES_LOGICALCARET, SES_LOGICALCARET);
     send(EM_SETEDITSTYLEEX, SES_EX_USEMOUSEWPARAM, SES_EX_USEMOUSEWPARAM);
     send(EM_SETEVENTMASK, 0, ENM_CHANGE | ENM_SELCHANGE | ENM_SCROLL);
@@ -354,6 +401,7 @@ HRESULT TextBox::Host::TxGetWindowStyles(DWORD* style, DWORD* ex) {
 HRESULT TextBox::Host::TxGetPropertyBits(DWORD mask, DWORD* bits) {
     DWORD flags = TXTBIT_D2DDWRITE | TXTBIT_HIDESELECTION | TXTBIT_SAVESELECTION | TXTBIT_DISABLEDRAG;
     if (box && box->options().multiline) { flags |= TXTBIT_MULTILINE | (box->options().wordWrap ? TXTBIT_WORDWRAP : 0); }
+    if (box && box->options().richText) { flags |= TXTBIT_RICHTEXT; }
     if (box && box->options().readOnly) { flags |= TXTBIT_READONLY; }
     if (box && box->options().passwordChar) { flags |= TXTBIT_USEPASSWORD; }
     *bits = flags & mask;
@@ -362,7 +410,10 @@ HRESULT TextBox::Host::TxGetPropertyBits(DWORD mask, DWORD* bits) {
 HRESULT TextBox::Host::TxNotify(DWORD code, void*) {
     wil::com_ptr<Host> self = this;
     if (code == EN_CHANGE || code == EN_SELCHANGE || code == EN_VSCROLL || code == EN_HSCROLL) { invalidate(); }
-    if (code == EN_CHANGE || code == EN_SELCHANGE) { notify_edit(code); }
+    if (code == EN_CHANGE || code == EN_SELCHANGE) {
+        if (replacing) { (code == EN_CHANGE ? replacing->text : replacing->selection) = true; }
+        else { notify_edit(code); }
+    }
     // Rich Edit is still in the middle of the change. Report it from the message loop, once.
     const auto report = [&](bool Host::* pending, Signal<> TextBox::* signal) {
         if (!box || this->*pending || !box->host_window()) { return; }

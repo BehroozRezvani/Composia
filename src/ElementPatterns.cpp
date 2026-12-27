@@ -246,12 +246,9 @@ void Element::notify_selection_changed() {
 bool Element::select_item(SelectionAction action) {
     check_mutation();
     auto* owner = ElementAutomation::selection_owner(*this);
-    if (!accessibility_ || !accessibility_->selected || !owner) {
+    // Callers that act for the user check enabled() first.
+    if (!enabled_when_shown() || !accessibility_ || !accessibility_->selected || !owner) {
         return false;
-    }
-    // Unlike enabled(), this passes over collapsed elements. Callers that act for the user check enabled() first.
-    for (auto* p = this; p; p = p->parent_) {
-        if (!p->enabled_ || !p->available_) { return false; }
     }
     const auto& group = *owner->accessibility_->selection;
     const auto keepOwner = tree_ ? tree_->reference(owner) : nullptr;

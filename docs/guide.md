@@ -427,8 +427,8 @@ Use `findBar->set_collapsed(true)` to hide a subtree without removing it. Its sl
 gap and Tab stops disappear. Collapse clears focus and capture, and hides the subtree
 from UI Automation navigation. `collapsed()` reports the element's own flag. Showing
 a parent leaves independently collapsed children hidden. Code can still set what is
-inside, such as a radio group's choice, before showing it. Use `set_clip` instead to
-keep the reserved space.
+inside, such as the choice in a radio group or a list, before showing it. Use
+`set_clip` instead to keep the reserved space.
 
 In a flex row with a long label and a button, `button->set_flex_shrink(false)` lets
 the label shrink first. If reserved items alone exceed the available length, they
@@ -880,8 +880,21 @@ editors coalesce text change callbacks on the application thread, and so does
 `on_selection_changed`, which a status bar can use to follow the caret. `set_read_only(true)`
 keeps selection and copying available.
 
+With `Options::richText` each part of the text has a format of its own. `rtf()` and
+`set_rtf` read and replace the document with its fonts, paragraphs, lists, tables and
+pictures, and the clipboard carries them. Rich Edit does the formatting, as undoable edits:
+
+```cpp
+CHARFORMAT2W bold{};
+bold.cbSize = sizeof(bold);
+bold.dwMask = bold.dwEffects = CFM_BOLD;
+body->send(EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&bold));
+```
+
 The default painter uses the font, padding and colors in `Options`. `set_style` changes
 them for the whole document without an undo step, including the font weight and italics.
+Rich text keeps its own fonts. There the options give what a new document starts with, and
+text without a color of its own follows `foreground`.
 A custom painter
 can draw its own chrome, then call `draw_text` for the shaped glyphs, selection and IME
 decorations, and `draw_caret` for the blinking insertion point. `caret_bounds()` and

@@ -225,6 +225,12 @@ void Element::enabled_changed() {
     if (tree_ && tree_->focused_ && !tree_->focused_->enabled()) { tree_->focus(nullptr); }
     invalidate();
 }
+bool Element::enabled_when_shown() const noexcept {
+    for (auto* p = this; p; p = p->parent_) {
+        if (!p->enabled_ || !p->available_) { return false; }
+    }
+    return true;
+}
 bool Element::interactive() const noexcept {
     auto* w = host_window();
     return enabled() && (!w || w->enabled());
