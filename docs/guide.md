@@ -460,7 +460,11 @@ padded element without children is as large as its padding, and a scroll viewpor
 content inside it.
 
 `set_offset` translates a whole subtree after layout. Every ancestor clips both drawing
-and hit-testing. Hover follows the pointer, and after each layout the tree finds the element
+and hit-testing. An element takes the pointer in its whole area, also where it paints
+nothing. Call `set_hit_testable(false)` on a container that only arranges content over
+other elements, so that the pointer reaches them wherever its children are not.
+
+Hover follows the pointer, and after each layout the tree finds the element
 under the pointer's resting place again, so content that appears, goes or moves under a still
 pointer, as when rows are replaced or a view scrolls, is hovered without the pointer moving. Pointer and key events bubble up the original path until a handler
 returns true. Pointer positions are relative to each recipient.

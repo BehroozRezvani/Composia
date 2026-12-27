@@ -13,6 +13,8 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Added
 
+- `Element::set_hit_testable(false)` lets the pointer through a container that only arranges
+  content over other elements. Its children still take the pointer.
 - `ScrollView::set_overlay_renderer` draws viewport cues above the content
   and scrollbar of a scroll view or list, including when the scrollbar is hidden.
 - `Window::Options::border` and `PopupWindow::Options::border` let the app

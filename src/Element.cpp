@@ -181,6 +181,13 @@ void Element::set_focusable(bool value) {
     if (!value && focused()) { tree_->focus(nullptr); }
 }
 
+void Element::set_hit_testable(bool value) {
+    check_mutation();
+    if (hitTestable_ == value) { return; }
+    hitTestable_ = value;
+    mark_layout(false);   // The hover of a still pointer follows with the next layout.
+}
+
 bool Element::enabled() const noexcept {
     for (auto* p = this; p; p = p->parent_) {
         if (!p->enabled_ || !p->available_ || p->collapsed_) { return false; }
@@ -372,9 +379,10 @@ Element* Element::hit(Point local) {
     for (auto* child : visible_children({local.x, local.y, 0, 0}, true) | std::views::reverse) {
         if (child->hostsVisual_ || child->detaching_) { continue; }
         const auto box = child->bounds_;
-        if (child->local_clip().contains(local.x - box.x, local.y - box.y)) { return child->hit({local.x - box.x, local.y - box.y}); }
+        if (!child->local_clip().contains(local.x - box.x, local.y - box.y)) { continue; }
+        if (auto* found = child->hit({local.x - box.x, local.y - box.y})) { return found; }
     }
-    return this;
+    return hitTestable_ ? this : nullptr;
 }
 
 void Element::draw(ScopedSurfaceDraw& surface, Point origin, Rect clip) {

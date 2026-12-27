@@ -567,6 +567,71 @@ int context_menu(const testing::Options&) {
 }
 }
 
+// A container that arranges a notice over other content leaves the pointer to that content.
+int passing(const testing::Options&) {
+    using Kind = PointerEvent::Kind;
+    using Layout = ElementLayout;
+    auto root = std::make_shared<Probe>();
+    auto below = leaf(100, 100), notice = leaf(30, 40);
+    auto layer = std::make_shared<Probe>(Layout{Layout::Kind::stack});
+    auto row = std::make_shared<Probe>(Layout{Layout::Kind::stack, layout::Axis::horizontal});
+    below->set_cursor(Cursor::hand);
+    layer->add(row);
+    row->add(notice);
+    row->set_offset({0, 10});
+    root->add(below);
+    root->add(layer);
+    ElementTree tree(root);
+    tree.set_viewport({100, 100});
+    tree.pointer({Kind::move, {60, 20}});
+    require(row->hovered() && !below->hovered() && tree.cursor_at({60, 20}) == Cursor::arrow, "A container was not hit in its own area");
+
+    layer->set_hit_testable(false);
+    row->set_hit_testable(false);
+    tree.update_layout();
+    require(below->hovered() && !layer->hovered() && !row->hovered(), "The hover of a still pointer did not pass through");
+    require(tree.hit_test({60, 20}) == below.get() && tree.hit_test({60, 90}) == below.get() &&
+        tree.cursor_at({60, 20}) == Cursor::hand, "The pointer did not pass through nested containers");
+    require(tree.hit_test({10, 20}) == notice.get(), "A child inside took no pointer input");
+    std::vector<int> calls;
+    notice->pointer = [&](const auto&) { calls.push_back(1); return false; };
+    layer->pointer = [&](const auto&) { calls.push_back(2); return true; };
+    below->pointer = [&](const auto&) { calls.push_back(3); return true; };
+    require(tree.pointer({Kind::down, {10, 20}, PointerEvent::Button::left}) && calls == std::vector<int>{1, 2} &&
+        notice->hovered() && layer->hovered() && !below->hovered(), "The input of a child did not bubble through its container");
+    require(tree.pointer({Kind::down, {60, 20}, PointerEvent::Button::left}) && calls == std::vector<int>{1, 2, 3},
+        "A press did not reach the content below");
+
+    notice->set_hit_testable(false);
+    below->set_hit_testable(false);
+    require(tree.hit_test({10, 20}) == root.get(), "The last container was not hit");
+    root->set_hit_testable(false);
+    tree.update_layout();
+    require(!tree.hit_test({10, 20}) && !root->hovered() && !tree.pointer({Kind::down, {10, 20}, PointerEvent::Button::left}),
+        "A tree without a hit still took input");
+    row->set_hit_testable(true);
+    tree.update_layout();
+    require(row->hovered() && layer->hovered() && tree.hit_test({10, 5}) == nullptr, "The container did not take the pointer again");
+
+    // One layer after the other steps aside for a pointer that rests over them.
+    auto pile = std::make_shared<Probe>();
+    std::vector<std::shared_ptr<Probe>> layers;
+    for (int i = 0; i < 3; ++i) { layers.push_back(leaf(100, 100)); pile->add(layers.back()); }
+    int updates{};
+    ElementTree quiet(pile, [&] { ++updates; });
+    quiet.set_viewport({100, 100});
+    quiet.pointer({Kind::move, {50, 50}});
+    (void)quiet.take_dirty_bounds();
+    layers[1]->hoverChanged = [&](bool inside) { if (inside) { layers[1]->set_hit_testable(false); } };
+    updates = 0;
+    layers[2]->set_hit_testable(false);
+    (void)quiet.take_dirty_bounds();
+    require(layers[1]->hovered() && updates == 2, "A layer that steps aside under the pointer waited for no update");
+    (void)quiet.take_dirty_bounds();
+    require(layers[0]->hovered() && !layers[1]->hovered(), "The hover stayed with a layer that stepped aside");
+    return 0;
+}
+
 int hover(const testing::Options&) {
     using Kind = PointerEvent::Kind;
     auto root = std::make_shared<Probe>(ElementLayout{ElementLayout::Kind::stack});
@@ -849,5 +914,5 @@ int collapsed(const testing::Options&) {
 
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"layout", arrangement}, {"alignment", alignment}, {"routing", routing}, {"clipping", clipping}, {"cursors", cursors}, {"layout-hooks", layout_hooks}, {"damage", damage},
-        {"context-menu", context_menu}, {"hover", hover}, {"collapsed", collapsed}});
+        {"context-menu", context_menu}, {"hover", hover}, {"passing", passing}, {"collapsed", collapsed}});
 }

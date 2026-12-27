@@ -74,6 +74,14 @@ public:
     // toolbar button that should not take the keyboard from a list: the press leaves the focus
     // where it was. The keyboard still reaches the element.
     void set_focus_on_press(bool value) noexcept { focusOnPress_ = value; }
+    // False lets the pointer through this element to what lies under it, as a container that only
+    // arranges content above other elements should. Its children still take the pointer where they
+    // are, and their input bubbles through it. claims_pointer still wins. Hover, the cursor, tooltips,
+    // context menus and UI Automation's hit test follow. The flag is local to this element. A
+    // HostedVisual in a container lets the pointer through whatever its flag. Do not let the flag
+    // follow the element's own hover, which it ends.
+    void set_hit_testable(bool);
+    [[nodiscard]] bool hit_testable() const noexcept { return hitTestable_; }
     void set_enabled(bool);
     [[nodiscard]] bool enabled() const noexcept; // False under a disabled or collapsed ancestor, or when collapsed.
     [[nodiscard]] bool interactive() const noexcept; // Also checks the host HWND.
@@ -222,7 +230,7 @@ private:
     double scrollOffset_{}, scrollLimit_{};
     int z_{};
     bool measureDirty_{true}, arrangeDirty_{true}, orderDirty_{true}, orderedBands_{}, focusable_{}, enabled_{true}, detaching_{};
-    bool focusOnPress_{true};
+    bool focusOnPress_{true}, hitTestable_{true};
     std::optional<Cursor> cursor_;
     std::optional<layout::Align> align_;
     bool hostsWindow_{}, hostsVisual_{};
@@ -249,6 +257,7 @@ public:
     // Paints an area of the viewport into the whole surface, with the area's top-left corner at
     // the surface's origin: a picture of part of the tree, such as for a snapshot.
     void paint(ScopedSurfaceDraw&, layout::Rect area);
+    // Null outside the viewport, and where neither the root nor a descendant is hit testable.
     [[nodiscard]] Element* hit_test(layout::Point);
     // Whether a left press at a point (viewport DIPs) leaves the focus where it is: the element the
     // press would focus keeps out of it (Element::set_focus_on_press).
