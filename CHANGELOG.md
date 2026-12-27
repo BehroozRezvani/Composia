@@ -255,6 +255,8 @@ an intermediate checkout should assign the wheel fields by name.
 - Tab started over from the top of the window after the focused element, or a native field in a
   `HostedWindow`, had been disabled, collapsed, removed or clipped away. It now goes on from
   where the element was. The window no longer focuses another element in place of the field.
+- A popup below a rectangle or an element that lies above or below the monitor's work area was
+  placed off the screen as well.
 - A `ContextMenu` that a handler closed, showed again or released while it was opening went on
   with the first showing.
 - A hover or focus handler that changed the layout, called at the end of an update, could leave

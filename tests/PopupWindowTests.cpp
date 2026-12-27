@@ -87,6 +87,12 @@ int placement(const testing::Options&) {
     require(same(place_popup(below), {100, 134, 300, 284}), "A popup was not below its anchor, past the gap");
     below.anchor = RECT{100, 700, 180, 730};
     require(same(place_popup(below), {100, 546, 300, 696}), "A popup with no room below did not go above");
+    below.anchor = RECT{100, 900, 180, 930};
+    require(same(place_popup(below), {100, 646, 300, 796}), "A popup followed its anchor off the bottom of the screen");
+    below.anchor = RECT{100, -60, 180, -30};
+    require(same(place_popup(below), {100, 4, 300, 154}), "A popup followed its anchor off the top of the screen");
+    below.anchor = RECT{100, 790, 180, 820};
+    require(same(place_popup(below), {100, 636, 300, 786}), "A popup covered an anchor at the edge of the screen");
     below.anchor = RECT{100, 300, 180, 330};
     below.size = {200, 900};
     require(same(place_popup(below), {100, 334, 300, 800}), "A popup with no room either side was not shortened below");

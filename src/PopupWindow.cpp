@@ -43,10 +43,13 @@ RECT place_popup(const PopupRequest& request) noexcept {
     }
     const LONG gap = pixels(request.gap);
     const LONG x = clampX(request.below == Below::trailing_inside_owner ? anchor.right - width : anchor.left);
-    const LONG below = std::max(0L, area.bottom - anchor.bottom - gap), above = std::max(0L, anchor.top - gap - area.top);
+    // An anchor above or below the work area, as in a window that reaches past the screen, counts as at its edge.
+    const LONG top = inside ? anchor.top : std::clamp(anchor.top, area.top, std::max(area.top, area.bottom));
+    const LONG bottom = inside ? anchor.bottom : std::clamp(anchor.bottom, area.top, std::max(area.top, area.bottom));
+    const LONG below = std::max(0L, area.bottom - bottom - gap), above = std::max(0L, top - gap - area.top);
     const bool down = height <= below || below >= above;
     height = std::min(height, down ? below : above);
-    LONG y = down ? anchor.bottom + gap : anchor.top - gap - height;
+    LONG y = down ? bottom + gap : top - gap - height;
     if (inside) { y = clampY(y); }
     return {x, y, x + width, y + height};
 }
