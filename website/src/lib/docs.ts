@@ -41,7 +41,6 @@ function projectLinks(markdown: string, path: string) {
         'docs/releases.md': '/docs/releases/',
         'benchmarks/README.md': '/docs/benchmarks/',
         'examples/clock/README.md': '/docs/examples/#composia-clock',
-        'examples/editor/README.md': '/docs/examples/#composia-editor',
         'examples/lens/README.md': '/docs/examples/#composia-lens',
         'examples/atlas/README.md': '/docs/examples/#composia-atlas',
         'README.md#using-composia': '/docs/installation/',
@@ -83,7 +82,6 @@ const replacements: Record<string, string> = {
     ),
   ].join('\n'),
   clock: example('clock'),
-  editor: example('editor'),
   lens: example('lens'),
   atlas: example('atlas'),
 }

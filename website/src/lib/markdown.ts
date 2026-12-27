@@ -4,11 +4,10 @@ import { createHighlighter } from 'shiki'
 import { sections } from './sections'
 import type { DocPage } from './docs'
 import clock from '../../../examples/clock/clock.png'
-import editor from '../../../examples/editor/editor.png'
 import lens from '../../../examples/lens/lens.png'
 import atlas from '../../../examples/atlas/atlas.png'
 
-const examples = { clock, editor, lens, atlas }
+const examples = { clock, lens, atlas }
 
 const tokenColors = new Set([
   'color:#005cc5;--shiki-dark:#79b8ff',
