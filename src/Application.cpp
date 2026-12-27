@@ -7,6 +7,7 @@
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <stdexcept>
 #include <utility>
 
@@ -155,7 +156,7 @@ namespace {
 // then appear together. The limit is for a display that is off. Windows 10 has no such clock. The
 // library stays loaded, as the compositor needs it as well.
 void await_frame() noexcept {
-    static const auto wait = reinterpret_cast<decltype(&DCompositionWaitForCompositorClock)>(GetProcAddress(
+    static const auto wait = std::bit_cast<decltype(&DCompositionWaitForCompositorClock)>(GetProcAddress(
         LoadLibraryExW(L"dcomp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32), "DCompositionWaitForCompositorClock"));
     if (wait) { wait(0, nullptr, 20); }
     detail::frame_awaited();
