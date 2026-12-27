@@ -328,7 +328,8 @@ shown again and again: `show_at` places it below and to the right of a screen po
 stay on the monitor's work area, and `show_below` places it under a screen rectangle, or above it
 when there is more room there, shortened to fit, starting at the rectangle's left edge, as wide
 as it (`Below::match_width`), or ending at its right edge inside the owner's window
-(`Below::trailing_inside_owner`). Sizes are DIPs at the target monitor's DPI. The popup paints
+(`Below::trailing_inside_owner`). `ElementWindow::screen_bounds(element, true)` gives the
+rectangle of the visible part of an element. Sizes are DIPs at the target monitor's DPI. The popup paints
 `Options::background` under its content, rounds its corners and casts a shadow on Windows 11,
 and `set_dark` gives it the dark frame.
 

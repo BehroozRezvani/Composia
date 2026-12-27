@@ -13,6 +13,8 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Added
 
+- `ElementWindow::screen_bounds` gives an element's rectangle in screen pixels, for a popup
+  or a drag.
 - `Element::set_hit_testable(false)` lets the pointer through a container that only arranges
   content over other elements. Its children still take the pointer.
 - `ScrollView::set_overlay_renderer` draws viewport cues above the content

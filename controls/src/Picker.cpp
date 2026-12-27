@@ -393,17 +393,6 @@ bool Picker::open() {
     if (*alive) { update_host_layout(); }
     return *alive && expanded();
 }
-namespace {
-RECT screen_rect(const ElementWindow& owner, const Element& anchor) {
-    const auto box = anchor.viewport_bounds(true);
-    const float scale = owner.scale();
-    RECT rect{std::lround(box.x * scale), std::lround(box.y * scale), std::lround((box.x + box.width) * scale),
-        std::lround((box.y + box.height) * scale)};
-    MapWindowPoints(owner.hwnd(), nullptr, reinterpret_cast<POINT*>(&rect), 2);
-    return rect;
-}
-}
-RECT Picker::screen_anchor(const ElementWindow& owner) const { return screen_rect(owner, *this); }
 bool Picker::open_window(ElementWindow& owner) {
     const auto alive = alive_;
     const auto style = presentation_;
@@ -441,7 +430,7 @@ bool Picker::open_window(ElementWindow& owner) {
     list_->set_offset({});
     scope_->add(list_);
     list_->cueWindow_ = &owner;
-    anchor_ = screen_anchor(owner);
+    anchor_ = owner.screen_bounds(*this, true);
     const layout::Size size{box.width + 2 * pad, height + 2 * edge};
     if (align) { window_->show_aligned(anchor_, size, edge + center); }
     else { window_->show_below(anchor_, size, pad ? PopupWindow::Below::leading : PopupWindow::Below::match_width); }
@@ -462,7 +451,7 @@ void Picker::on_layout_updated() {
     auto* owner = host_window();
     const auto box = viewport_bounds(true);
     if (!owner || !interactive() || box.width <= 0 || box.height <= 0) { close(); return; }
-    const auto anchor = screen_anchor(*owner);
+    const auto anchor = owner->screen_bounds(*this, true);
     if (!EqualRect(&anchor, &anchor_)) { close(); }
 }
 void Picker::close() {
@@ -644,7 +633,7 @@ void AutoSuggest::present(std::vector<std::wstring> labels) {
     const auto generation = generation_;
     owner_.elements().update_layout();
     if (!alive() || generation_ != generation || !editing() || editor_->composing() || text_ != editor_->text()) { return; }
-    const auto anchor = screen_rect(owner_, *editor_);
+    const auto anchor = owner_.screen_bounds(*editor_, true);
     if (IsRectEmpty(&anchor)) { return; }
     if (window_ && (!window_->hwnd() || window_->owner_hwnd() != GetAncestor(owner_.hwnd(), GA_ROOT))) {
         closed_.disconnect();

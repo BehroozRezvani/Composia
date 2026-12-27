@@ -75,7 +75,6 @@ private:
     void window_closed() noexcept;
     // Lets the popup window go after the current message, as one of its handlers may be running.
     void release_window() noexcept;
-    [[nodiscard]] RECT screen_anchor(const ElementWindow& owner) const;
     std::shared_ptr<List> list_;
     std::unique_ptr<PopupWindow> window_;
     std::shared_ptr<StyleScope> scope_;   // The list's tokens inside the popup window.

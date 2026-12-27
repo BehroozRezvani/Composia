@@ -192,6 +192,18 @@ void ElementWindow::hand_focus_to_hosted_window() {
     if (auto* hosted = dynamic_cast<HostedWindow*>(tree_.focused()); hosted && focused()) { hosted->take_focus(); }
 }
 
+RECT ElementWindow::screen_bounds(const Element& element, bool clipped) const {
+    const auto* top = &element;
+    while (top->parent()) { top = top->parent(); }
+    if (!hwnd() || top != &tree_.root()) { return {}; }
+    const auto box = element.viewport_bounds(clipped);
+    const auto factor = scale();
+    RECT bounds{std::lround(box.x * factor), std::lround(box.y * factor),
+        std::lround((box.x + box.width) * factor), std::lround((box.y + box.height) * factor)};
+    MapWindowPoints(hwnd(), nullptr, reinterpret_cast<POINT*>(&bounds), 2);
+    return bounds;
+}
+
 composition::SpriteVisual ElementWindow::snapshot(layout::Rect area) {
     if (!std::isfinite(area.x) || !std::isfinite(area.y) || !std::isfinite(area.width) || !std::isfinite(area.height) ||
         area.width <= 0 || area.height <= 0) {

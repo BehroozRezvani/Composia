@@ -151,6 +151,22 @@ int pixels(const testing::Options& options) {
         };
         require(testing::matches(pixel(2, 2), back->color) && testing::matches(pixel(10, 10), front->color) &&
             pixel(42, 10).a == 0 && testing::matches(pixel(50, 10), side->color), "Local transforms, stacking or ancestor clip");
+        // The same places on the screen, for a popup or a drag.
+        const auto on_screen = [&](float left, float top, float right, float bottom) {
+            const auto px = [&](float dips) { return static_cast<LONG>(std::lround(dips * window.scale())); };
+            RECT box{px(left), px(top), px(right), px(bottom)};
+            MapWindowPoints(window.hwnd(), nullptr, reinterpret_cast<POINT*>(&box), 2);
+            return box;
+        };
+        const auto whole = window.screen_bounds(*front), seen = window.screen_bounds(*front, true);
+        const auto expected = on_screen(5, 5, 45, 105), clipped = on_screen(5, 5, 40, 100);
+        require(EqualRect(&whole, &expected) && EqualRect(&seen, &clipped), "An element was not where the screen shows it");
+        const auto elsewhere = std::make_shared<Tile>(0x203040);
+        ElementTree otherTree{elsewhere};
+        otherTree.set_viewport({50, 50});
+        otherTree.update_layout();
+        const auto stranger = window.screen_bounds(*elsewhere);
+        require(elsewhere->bounds().width == 50 && IsRectEmpty(&stranger), "An element outside the window had a place on the screen");
 
         const auto before = side->paints;
         front->color = 0xEEC000;

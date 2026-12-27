@@ -40,6 +40,10 @@ public:
     using DamageExpander = std::function<layout::Rect(layout::Rect)>;
     void set_damage_expander(DamageExpander);
     [[nodiscard]] ElementTree& elements() noexcept { return tree_; }
+    // An element's viewport_bounds in screen pixels, as PopupWindow::show_below takes them, with each
+    // edge rounded on its own. As of the last layout: after a change, call update_layout first.
+    // Empty for an element that is not in this window's tree.
+    [[nodiscard]] RECT screen_bounds(const Element&, bool clipped = false) const;
     // A picture of an area of the tree (viewport DIPs) as it draws now: a sprite of the area's
     // size with a surface of its own, painted once. It holds the tree's own drawing, not hosted
     // windows or visuals, and does not follow later changes. Place it in a HostedVisual and
