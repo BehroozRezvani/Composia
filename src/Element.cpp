@@ -110,11 +110,20 @@ void Element::remove(Element& child) {
     child.invalidate();
     if (tree_) {
         for (auto* p = tree_->focused_; p; p = p->parent_) {
-            if (p == &child) { tree_->focus(nullptr); break; }
+            if (p == &child) { tree_->lose_focus(); break; }
         }
     }
     if (tree_ && child.hover_) { tree_->leave_hover(this); }
     child.attach(nullptr);
+    if (tree_) {
+        // The place where the focus was lost goes with the child. What comes before it stays. A hosted window
+        // records its own while it detaches.
+        auto& lost = tree_->lostFocus_;
+        const auto at = lost.at.lock();
+        for (auto* p = at.get(); p; p = p->parent_) {
+            if (p == &child) { lost = {tree_->reference(child.adjacent(true)), true}; break; }
+        }
+    }
     child.parent_ = nullptr;
     const auto index = child.siblingIndex_; // A leave handler may have edited earlier siblings.
     children_.erase(children_.begin() + index);
@@ -178,7 +187,7 @@ void Element::set_focusable(bool value) {
     focusable_ = value;
     ElementAutomation::geometry_changed(*this);
     if (tree_) { tree_->schedule(); }
-    if (!value && focused()) { tree_->focus(nullptr); }
+    if (!value && focused()) { tree_->lose_focus(); }
 }
 
 void Element::set_hit_testable(bool value) {
@@ -229,7 +238,7 @@ void Element::enabled_changed() {
     if (tree_ && tree_->captured_ && !tree_->captured_->enabled()) { tree_->release_capture(); }
     ElementAutomation::geometry_changed(*this);
     if (tree_) { tree_->schedule(); }
-    if (tree_ && tree_->focused_ && !tree_->focused_->enabled()) { tree_->focus(nullptr); }
+    if (tree_ && tree_->focused_ && !tree_->focused_->enabled()) { tree_->lose_focus(); }
     invalidate();
 }
 bool Element::enabled_when_shown() const noexcept {
@@ -502,11 +511,7 @@ void ElementTree::update_layout() {
     // do so for ever. The hover then waits for the pointer to move.
     const bool follows = pointerAt_ && settled && repeats_ < maximumRepeats;
     if (follows) { update_hover(hit_test(*pointerAt_)); }
-    if (focused_ && !focused_->reveal(false)) {
-        auto old = reference(std::exchange(focused_, nullptr));
-        old->on_focus_changed(false);
-        if (window_ && window_->focused()) { ElementAutomation::focus_changed(*window_); }
-    }
+    if (focused_ && !focused_->reveal(false)) { lose_focus(); }
     changedSince_ = settled && root_->arrangeDirty_;
     if (!changedSince_) {
         if (follows || !pointerAt_) { repeats_ = 0; }

@@ -167,7 +167,10 @@ bool ElementWindow::focus_element(Element& element) {
     if (!hwnd() || !enabled() || !takes_focus() || !tree_.focus(&element)) { return false; }
     if (auto* hosted = dynamic_cast<HostedWindow*>(&element)) {
         tree_.place_windows();
-        return hosted->take_focus();
+        if (!hosted->take_focus()) { return false; }
+        // From another hosted window the focus passed this one by, which would not hear of its loss.
+        if (tree_.focused() == &element) { save_focus(); }
+        return true;
     }
     focus();
     return focused() && tree_.focused() == &element;
@@ -297,10 +300,20 @@ void ElementWindow::paint_at_size(SIZE pixels) {
 void ElementWindow::save_focus() {
     previousFocus_ = tree_.reference(tree_.focused());
     left_ = showing();
-    tree_.focus(nullptr);
+    // Until the return this is also where the focus was lost. Without one, an earlier place stays.
+    if (tree_.focused()) { tree_.lose_focus(); }
+}
+
+void ElementWindow::lose_hosted_focus(HostedWindow& hosted) noexcept {
+    if (tree_.focused()) { return; }   // Already chosen, as by Tab, which scrolled the hosted window away.
+    // Not to be focused again: one that was scrolled away would scroll back.
+    previousFocus_.reset();
+    left_ = showing();
+    tree_.lostFocus_ = {tree_.reference(&hosted)};
 }
 
 void ElementWindow::on_focus(bool value) {
+    const bool handedBack = std::exchange(handedBack_, false);
     if (tree_.releasing_) { return; }
     if (!value) {
         if (tipKeyboard_) { follow_tooltip(nullptr, false); }
@@ -317,7 +330,8 @@ void ElementWindow::on_focus(bool value) {
     else if (!pointerFocus_) {
         // Tab enters from a window beside or inside this one. It can also still be down after Alt+Tab.
         const auto source = focus_source();
-        const bool entered = key_down(VK_TAB) && source && source != hwnd() && GetAncestor(source, GA_ROOT) == GetAncestor(hwnd(), GA_ROOT);
+        const bool entered = key_down(VK_TAB) && !handedBack && source && source != hwnd() &&
+            GetAncestor(source, GA_ROOT) == GetAncestor(hwnd(), GA_ROOT);
         if (!entered) {
             auto previous = previousFocus_.lock();
             if (previous && tree_.focus(previous.get())) { return; }
@@ -326,6 +340,7 @@ void ElementWindow::on_focus(bool value) {
             // starts over.
             if (left_ == showing()) { return; }
         }
+        tree_.lostFocus_ = {};   // From outside, Tab enters at an end.
         tree_.move_focus(key_down(VK_SHIFT));
     }
 }

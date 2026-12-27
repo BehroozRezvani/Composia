@@ -403,8 +403,9 @@ int hosted(const testing::Options& options) {
         const auto tab = [&](HWND from, bool backwards = false) {
             BYTE keys[256]{};
             GetKeyboardState(keys);
-            const auto shift = keys[VK_SHIFT];
+            const auto shift = keys[VK_SHIFT], key = keys[VK_TAB];
             keys[VK_SHIFT] = backwards ? 0x80 : 0;
+            keys[VK_TAB] = 0x80;
             SetKeyboardState(keys);
             MSG message{};
             message.hwnd = from;
@@ -414,6 +415,7 @@ int hosted(const testing::Options& options) {
                 (SendMessageW(from, WM_GETDLGCODE, VK_TAB, reinterpret_cast<LPARAM>(&message)) & DLGC_WANTTAB);
             if (wanted || !IsDialogMessageW(window.hwnd(), &message)) { DispatchMessageW(&message); }
             keys[VK_SHIFT] = shift;
+            keys[VK_TAB] = key;
             SetKeyboardState(keys);
             flush(window);
         };
@@ -427,6 +429,136 @@ int hosted(const testing::Options& options) {
         tab(edit.hwnd(), true);
         require(window.focused() && before->focused(), "Shift+Tab from the hosted window skipped the previous element");
         require(window.focus_element(*host) && GetFocus() == edit.hwnd(), "focus_element did not focus the hosted window");
+
+        // A native field that can no longer have the focus leaves it to nobody, and Tab goes on from there.
+        // A press can have given it the focus directly, from an element after it.
+        // In the background it would have the focus again when the window is activated.
+        Window other{app, L"Another window", 120, 80};
+        other.show(SW_SHOWNOACTIVATE);
+        for (const auto lose : {0, 1, 2, 3}) {
+            for (const auto [pressed, background] : {std::pair{false, false}, {true, false}, {false, true}, {true, true}}) {
+                require(window.focus_element(pressed ? static_cast<Element&>(*after) : *host), "Focus before the loss");
+                if (pressed) { SetFocus(edit.hwnd()); }
+                require(GetFocus() == edit.hwnd(), "The hosted window did not get the focus");
+                if (background) { other.focus(); }
+                const auto index = std::ranges::find(content->children(), host) - content->children().begin();
+                if (lose == 0) { host->set_enabled(false); }
+                if (lose == 1) { host->set_collapsed(true); }
+                if (lose == 2) { content->remove(*host); }
+                if (lose == 3) { scroll->set_scroll_offset(80); }
+                flush(window);
+                if (background) { SetActiveWindow(window.hwnd()); }
+                require(window.focused() && !window.elements().focused(), "Another element replaced a hosted window that was lost");
+                require(lose != 3 || (scroll->scroll_offset() == 80 && !shown()), "A focused hosted window scrolled back");
+                tab(window.hwnd());
+                require(after->focused(), "Tab did not go on from a hosted window that was lost");
+                host->set_enabled(true);
+                host->set_collapsed(false);
+                if (lose == 2) { content->insert(static_cast<std::size_t>(index), host); }
+                scroll->set_scroll_offset(0);
+                flush(window);
+            }
+        }
+        {
+            // Tab and a press move the focus between two hosted windows, and the window around them hears of neither.
+            NativeControl second{window, L"EDIT", WS_TABSTOP | WS_VISIBLE | ES_AUTOHSCROLL};
+            const auto next = std::make_shared<HostedWindow>(second.hwnd());
+            next->set_preferred_size({120, 40});
+            content->insert(static_cast<std::size_t>(std::ranges::find(content->children(), host) - content->children().begin() + 1), next);
+            flush(window);
+            require(window.focus_element(*host), "Focus the first of two hosted windows");
+            tab(edit.hwnd());
+            require(GetFocus() == second.hwnd(), "Tab did not reach the second hosted window");
+            SetFocus(edit.hwnd());
+            host->set_enabled(false);
+            flush(window);
+            require(window.focused() && !window.elements().focused(), "The second hosted window replaced the first one");
+            tab(window.hwnd());
+            require(GetFocus() == second.hwnd(), "Tab did not go on from the first of two hosted windows");
+            // With room for one of them, Tab scrolls the other out of view, which hands the focus back meanwhile.
+            host->set_enabled(true);
+            before->set_focusable(false);   // The first of the two is now the first tab stop.
+            spacer->set_collapsed(true);
+            scroll->set_layout({ElementLayout::Kind::scroll, layout::Axis::vertical, 0, 1, 40.f});
+            flush(window);
+            require(window.focus_element(*host) && GetFocus() == edit.hwnd() && !scroll->scroll_offset(), "Focus the first of two fields");
+            tab(edit.hwnd());
+            require(GetFocus() == second.hwnd() && scroll->scroll_offset() > 0 && IsWindowVisible(second.hwnd()) && !shown(),
+                "Tab did not reach the hosted window that it scrolled into view");
+            scroll->set_layout({ElementLayout::Kind::scroll, layout::Axis::vertical, 0, 1, 100.f});
+            before->set_focusable(true);
+            spacer->set_collapsed(false);
+            content->remove(*next);
+            flush(window);
+        }
+        {
+            // In a pane, that gets the focus back instead of the window around it, and Tab goes on there.
+            Window frame{app, L"Frame", 240, 160};
+            const auto fields = std::make_shared<Element>(ElementLayout{Kind::stack});
+            ElementWindow pane{app, L"Pane", 200, 120, fields, frame.hwnd()};
+            const auto start = std::make_shared<Tile>(0x203040), end = std::make_shared<Tile>(0x406080);
+            for (const auto& item : {start, end}) {
+                item->set_preferred_size({100, 20});
+                item->set_focusable(true);
+                fields->add(item);
+            }
+            frame.show(SW_SHOWNORMAL);
+            enum class Lose { disabled, wrapper_disabled, removed, destroyed, destroyed_in_front, disabled_with_tab };
+            for (const auto lose : {Lose::disabled, Lose::wrapper_disabled, Lose::removed, Lose::destroyed, Lose::destroyed_in_front, Lose::disabled_with_tab}) {
+                std::optional<Window> wrapper;
+                if (lose == Lose::wrapper_disabled) { wrapper.emplace(app, L"Wrapper", 100, 20, pane.hwnd()); }
+                NativeControl field{wrapper ? *wrapper : pane, L"EDIT", WS_TABSTOP | WS_VISIBLE | ES_AUTOHSCROLL};
+                const auto middle = std::make_shared<HostedWindow>(wrapper ? wrapper->hwnd() : field.hwnd());
+                middle->set_preferred_size({100, 20});
+                fields->insert(1, middle);
+                flush(pane);
+                // A press moves the focus from the element after the field straight into it.
+                require(pane.focus_element(*end), "Focus an element in the pane");
+                SetFocus(field.hwnd());
+                const bool background = lose <= Lose::destroyed;
+                if (background) { other.focus(); }
+                BYTE keys[256]{};
+                GetKeyboardState(keys);
+                keys[VK_TAB] = lose == Lose::disabled_with_tab ? 0x80 : 0;
+                SetKeyboardState(keys);
+                if (lose == Lose::removed) { fields->remove(*middle); }
+                if (lose == Lose::disabled || lose == Lose::wrapper_disabled || lose == Lose::disabled_with_tab) { middle->set_enabled(false); }
+                else { THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(field.hwnd())); }
+                flush(pane);
+                if (lose != Lose::removed) { fields->remove(*middle); }
+                flush(pane);
+                keys[VK_TAB] = 0;
+                SetKeyboardState(keys);
+                if (background) { SetActiveWindow(frame.hwnd()); }
+                require(pane.focused() && !pane.elements().focused(), "The pane did not get the focus of its field back, or gave it to another element");
+                SendMessageW(pane.hwnd(), WM_KEYDOWN, VK_TAB, 0);
+                require(end->focused(), "Tab did not go on in the pane");
+            }
+            // Tab leaves a native control whose focus is in a window inside it through the pane, here its own only stop.
+            NativeControl box{pane, L"COMBOBOX", WS_TABSTOP | WS_VISIBLE | CBS_DROPDOWN};
+            const auto middle = std::make_shared<HostedWindow>(box.hwnd());
+            middle->set_preferred_size({100, 20});
+            fields->insert(1, middle);
+            flush(pane);
+            for (const bool backwards : {false, true}) {
+                require(pane.focus_element(*middle) && IsChild(box.hwnd(), GetFocus()), "Focus the edit inside a combo box");
+                BYTE keys[256]{};
+                GetKeyboardState(keys);
+                keys[VK_TAB] = 0x80;
+                keys[VK_SHIFT] = backwards ? 0x80 : 0;
+                SetKeyboardState(keys);
+                MSG message{};
+                message.hwnd = GetFocus();
+                message.message = WM_KEYDOWN;
+                message.wParam = VK_TAB;
+                require(IsDialogMessageW(frame.hwnd(), &message), "The dialog manager did not take Tab");
+                flush(pane);
+                testing::reset_keyboard();
+                require((backwards ? end : start)->focused(), "Tab did not leave a combo box");
+            }
+            window.focus();
+        }
+        require(window.focus_element(*host) && GetFocus() == edit.hwnd(), "Return to the hosted window");
 
         after->set_focusable(false);
         tab(edit.hwnd());
@@ -992,15 +1124,38 @@ int focus_returning(const testing::Options& options) {
         with_tab_down([&] { SetFocus(window.hwnd()); });
         require(first->focused(), "Tab into the window did not start with its first element");
 
-        // What had the focus cannot take it back. The window does not choose another in its place.
+        // What had the focus cannot take it back. The window does not choose another in its place, but
+        // Tab goes on from there.
+        const auto third = std::make_shared<Tile>(0x608040);
+        third->set_preferred_size({100, 20});
+        third->set_focusable(true);
+        root->add(third);
         for (const bool gone : {false, true}) {
             require(window.focus_element(*second), "Focus the element that cannot take the focus back");
             other.focus();
             if (gone) { root->remove(*second); } else { second->set_enabled(false); }
             window.focus();
             require(window.focused() && !window.elements().focused(), "The window replaced an element that cannot take the focus back");
+            SendMessageW(window.hwnd(), WM_KEYDOWN, VK_TAB, 0);
+            require(third->focused(), "Tab did not go on from an element that was lost in the background");
             second->set_enabled(true);
         }
+
+        // The place where the focus was lost outlasts a visit to another window, unless Tab comes from there.
+        root->insert(1, second);
+        const auto lose = [&] {
+            second->set_enabled(true);
+            require(window.focus_element(*second), "Focus the element that is disabled next");
+            second->set_enabled(false);
+        };
+        lose();
+        leave_and_return();
+        SendMessageW(window.hwnd(), WM_KEYDOWN, VK_TAB, 0);
+        require(third->focused(), "Another window made Tab start over");
+        lose();
+        SetFocus(pane.hwnd());
+        with_tab_down([&] { SetFocus(window.hwnd()); });
+        require(first->focused(), "Tab from a window inside did not enter at the first element");
         window.rethrow_callback_error();
     }
     app.close();

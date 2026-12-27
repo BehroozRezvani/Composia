@@ -18,7 +18,8 @@ class Window;
 // it, the window takes the keyboard focus. Tab and Shift+Tab in the window continue with the
 // elements after and before it, unless the window asks for Tab itself through WM_GETDLGCODE.
 // A window that moves focus out by other means, such as a browser raising MoveFocusRequested,
-// or whose focus rests in a window inside it, calls leave().
+// or whose focus rests in a window inside it, calls leave(). A window that is hidden or disabled
+// while it has the focus leaves it to nobody, and Tab goes on from its element.
 class HostedWindow final : public Element {
 public:
     // The window must be a child of the hosting ElementWindow when the tree places it; another
@@ -42,6 +43,8 @@ private:
     void place(ElementWindow& host);
     bool take_focus();
     void hide() noexcept;
+    void lose_focus() noexcept;
+    void hand_back_focus() noexcept;
     void on_detaching() noexcept override;
 
     HWND window_{};

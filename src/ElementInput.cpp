@@ -198,13 +198,24 @@ bool ElementTree::focus(Element* element) {
         if (!element->reveal(false)) { return false; }
         element->reveal(true);
     }
-    if (focused_ == element) { return true; }
-    const auto previous = reference(focused_);
+    lostFocus_ = {};
+    change_focus(element);
+    return focused_ == element;
+}
+
+void ElementTree::change_focus(Element* element) {
+    if (focused_ == element) { return; }
+    const auto previous = reference(focused_), next = reference(element);
     focused_ = element;
     if (previous) { previous->invalidate(); previous->on_focus_changed(false); }
     if (next && focused_ == element) { next->invalidate(); next->on_focus_changed(true); }
     if (window_ && window_->focused()) { ElementAutomation::focus_changed(*window_); }
-    return focused_ == element;
+}
+
+// The focused element can no longer have the focus. Its handler may already choose another.
+void ElementTree::lose_focus() {
+    lostFocus_ = {reference(focused_)};
+    change_focus(nullptr);
 }
 
 Element* Element::last_descendant() noexcept {
@@ -231,14 +242,24 @@ Element* Element::adjacent(bool backwards) noexcept {
     return nullptr;
 }
 
-Element* ElementTree::next_focus(bool backwards, bool wrap) { return next_focus_from(focused_, backwards, wrap); }
+Element* ElementTree::next_focus(bool backwards, bool wrap) {
+    // Handlers of the layout can take away the element to start from, so it is chosen afterwards.
+    update_layout();
+    if (const auto lost = focused_ ? nullptr : lostFocus_.at.lock(); lost && lost->tree_ == this) {
+        return find_focus(lost.get(), backwards, wrap, backwards && lostFocus_.after);
+    }
+    return find_focus(focused_, backwards, wrap, false);
+}
 
 Element* ElementTree::next_focus_from(Element* from, bool backwards, bool wrap) {
     const auto keepFrom = reference(from);
     update_layout();
-    if (from && from->tree_ != this) { return nullptr; }
+    return from && from->tree_ != this ? nullptr : find_focus(from, backwards, wrap, false);
+}
+
+Element* ElementTree::find_focus(Element* from, bool backwards, bool wrap, bool inclusive) {
     const auto first = [&] { return backwards ? root_->last_descendant() : root_.get(); };
-    auto* candidate = from ? from->adjacent(backwards) : first();
+    auto* candidate = !from ? first() : inclusive ? from : from->adjacent(backwards);
     for (;;) {
         if (!candidate) {
             if (!wrap || !from) { return nullptr; }

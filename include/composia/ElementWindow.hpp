@@ -83,6 +83,7 @@ private:
     // its tree hosts; null when there is none.
     [[nodiscard]] HWND outside_tab_stop(bool backwards) const;
     void hand_focus_to_hosted_window();
+    void lose_hosted_focus(HostedWindow&) noexcept;   // It has the keyboard, and hands it back.
     void save_focus();   // Remember the focused element for the return, and clear the focus.
     // Starts the tooltip delay for an element, or hides the tooltip when it changes.
     void follow_tooltip(Element* source, bool keyboard);
@@ -97,6 +98,7 @@ private:
     std::weak_ptr<Element> previousFocus_;
     std::optional<unsigned> left_;   // The showing in which it last lost the focus.
     bool focusSaved_{};   // By disabling the window, ahead of losing the focus.
+    bool handedBack_{};   // The next focus comes from a hosted window that cannot keep it, not by Tab.
     wil::unique_hwnd tooltip_;
     Timer tipDelay_{application(), [this] { show_tooltip(); }};
     std::weak_ptr<Element> tipSource_;

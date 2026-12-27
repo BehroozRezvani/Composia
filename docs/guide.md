@@ -496,6 +496,10 @@ focus. Call `window.focus_element(element)` to give a drawn control both Windows
 keyboard focus. Disabling a retained ancestor clears focus inside it and takes the subtree
 out of pointer interaction and Tab traversal.
 
+When the focused element is disabled, collapsed, removed or clipped away, nothing has the
+focus until the application chooses, as it knows best what follows. Tab and Shift+Tab go on
+from where the element was. `focus(nullptr)` starts over from the first tab stop.
+
 A window gives its first focus to the first tab stop. When it is activated again, the focus
 returns to the element that had it, also when it was hidden meanwhile. If nothing had it, or
 that element is gone or disabled, nothing has the focus until Tab, a press or `focus_element`.

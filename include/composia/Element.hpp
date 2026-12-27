@@ -273,7 +273,10 @@ public:
     // Offers a context menu request to the element at a viewport position, or without one to the
     // focused element, then to their ancestors until one handles it.
     bool context_menu(std::optional<layout::Point> position);
-    bool focus(Element*);                      // nullptr clears focus.
+    // nullptr clears focus, and Tab starts at the first stop again. When the focused element is
+    // disabled, collapsed, removed, clipped away or no longer focusable, nothing has the focus and
+    // Tab goes on from where it was.
+    bool focus(Element*);
     [[nodiscard]] Element* focused() const noexcept { return focused_; }
     [[nodiscard]] Element* next_focus(bool backwards = false, bool wrap = true);
     bool move_focus(bool backwards = false, bool wrap = true);
@@ -286,6 +289,10 @@ private:
     friend struct ElementProvider;
     void release_window() noexcept;
     Element* next_focus_from(Element*, bool backwards, bool wrap);
+    // By the layout as it is, starting with the element itself if inclusive.
+    Element* find_focus(Element* from, bool backwards, bool wrap, bool inclusive);
+    void change_focus(Element*);
+    void lose_focus();
     // Moves each hosted window and visual to its element's place in the window, after layout.
     void place_windows();
     std::shared_ptr<Element> reference(Element*) const noexcept;
@@ -300,6 +307,9 @@ private:
     std::function<void()> requestUpdate_;
     std::vector<Recipient> route_;
     Element* focused_{};
+    // Where the focused element was when it could no longer have the focus: at an element that is
+    // still in the tree, or after the one that came before it.
+    struct LostFocus { std::weak_ptr<Element> at; bool after{}; } lostFocus_;
     Element* hovered_{};
     std::size_t hoverRevision_{};
     bool pressFocus_{true};   // A left press focuses the focusable element under it.

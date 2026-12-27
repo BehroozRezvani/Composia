@@ -252,6 +252,9 @@ an intermediate checkout should assign the wheel fields by name.
   after a resize.
 - A resizable custom frame kept its resize edges after the application removed `WS_THICKFRAME`
   for full screen, and they took the pointer at the edges of the screen.
+- Tab started over from the top of the window after the focused element, or a native field in a
+  `HostedWindow`, had been disabled, collapsed, removed or clipped away. It now goes on from
+  where the element was. The window no longer focuses another element in place of the field.
 - A `ContextMenu` that a handler closed, showed again or released while it was opening went on
   with the first showing.
 - A hover or focus handler that changed the layout, called at the end of an update, could leave

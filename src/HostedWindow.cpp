@@ -62,7 +62,12 @@ LRESULT CALLBACK HostedWindow::subclass(HWND hwnd, UINT message, WPARAM wparam, 
         // The character that follows a Tab the tree handled.
         if (wparam == L'\t' && std::exchange(self->tabbing_, false)) { return 0; }
         break;
+    case WM_WINDOWPOSCHANGING:
+        // Hidden by someone else, or about to be destroyed: before Windows moves the focus.
+        if (reinterpret_cast<const WINDOWPOS*>(lparam)->flags & SWP_HIDEWINDOW) { self->hand_back_focus(); }
+        break;
     case WM_NCDESTROY:
+        self->lose_focus();
         RemoveWindowSubclass(hwnd, subclass, subclassId);
         self->window_ = nullptr;
         break;
@@ -77,7 +82,7 @@ void HostedWindow::place(ElementWindow& host) {
     }
     const bool enable = enabled();
     if ((IsWindowEnabled(window_) != FALSE) != enable) {
-        if (!enable && holds_focus(window_)) { SetFocus(host.hwnd()); }
+        if (!enable) { hand_back_focus(); }
         EnableWindow(window_, enable);
     }
     const auto box = viewport_bounds(), visible = viewport_bounds(true);
@@ -114,9 +119,24 @@ bool HostedWindow::take_focus() {
     return holds_focus(window_);
 }
 
+void HostedWindow::lose_focus() noexcept {
+    // The host may still remember the element that had the focus before a press in this window. In
+    // the background this window would have the focus again when the one around it is activated.
+    auto* host = host_window();
+    const auto focus = host ? host->focus_inside() : nullptr;
+    if (focus && (focus == window_ || IsChild(window_, focus))) { host->lose_hosted_focus(*this); }
+}
+
+void HostedWindow::hand_back_focus() noexcept {
+    lose_focus();
+    if (!holds_focus(window_)) { return; }
+    if (auto* host = host_window()) { host->handedBack_ = true; }
+    SetFocus(GetParent(window_));
+}
+
 void HostedWindow::hide() noexcept {
     if (!window_ || !(GetWindowLongPtrW(window_, GWL_STYLE) & WS_VISIBLE)) { return; }
-    if (holds_focus(window_)) { SetFocus(GetParent(window_)); }
+    hand_back_focus();
     SetWindowPos(window_, nullptr, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 

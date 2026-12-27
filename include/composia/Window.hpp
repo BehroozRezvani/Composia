@@ -191,6 +191,8 @@ public:
     void group_resizes(const std::function<void()>& change);
 
 protected:
+    // The window in this top-level window that has the focus, or gets it back when that is activated.
+    [[nodiscard]] HWND focus_inside() const noexcept;
     // The window that this one last got the focus from. Null when it came from another application.
     [[nodiscard]] HWND focus_source() const noexcept { return focusSource_; }
     // Another number each time this window or one around it is shown.
@@ -248,7 +250,7 @@ private:
     std::exception_ptr callbackError_;
     IRawElementProviderSimple* automationProvider_{};
     std::optional<RECT> paintRect_;
-    HWND lastFocus_{}, focusSource_{};
+    HWND lastFocus_{}, lastPane_{}, focusSource_{};
     unsigned showings_{};
     bool hovered_{}, tracking_{}, captured_{}, reportedEnabled_{true}, destroyNotified_{};
     bool paintPending_{}, painting_{};

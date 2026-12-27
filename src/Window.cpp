@@ -470,7 +470,21 @@ void Window::propagate_enabled() {
 }
 
 void Window::remember_focus(HWND focus) noexcept {
-    if (focus && hwnd_ && (focus == hwnd_.get() || IsChild(hwnd_.get(), focus))) { lastFocus_ = focus; }
+    if (!focus || !hwnd_ || (focus != hwnd_.get() && !IsChild(hwnd_.get(), focus))) { return; }
+    lastFocus_ = focus;
+    lastPane_ = nullptr;
+    if (focus == hwnd_.get()) { return; }
+    // The nearest of our windows around it, while that can be told: a native control can be gone later.
+    for (auto around = GetAncestor(focus, GA_PARENT); around && around != hwnd_.get(); around = GetAncestor(around, GA_PARENT)) {
+        if (application_.find(around)) { lastPane_ = around; return; }
+    }
+}
+
+HWND Window::focus_inside() const noexcept {
+    const auto root = GetAncestor(hwnd_.get(), GA_ROOT);
+    if (const auto focus = GetFocus(); focus && GetAncestor(focus, GA_ROOT) == root) { return focus; }
+    const auto* top = topLevel_ ? this : application_.top_window(hwnd_.get());
+    return top ? top->lastFocus_ : nullptr;
 }
 
 unsigned Window::showing() const noexcept {
@@ -482,13 +496,18 @@ unsigned Window::showing() const noexcept {
 }
 
 // Default activation focuses the top-level window itself. Instead, the window inside it that had
-// the focus before deactivation gets it back, as the dialog manager does.
+// the focus before deactivation gets it back, as the dialog manager does. If a native control can no
+// longer have it, the pane around it does, which knows where to go on.
 bool Window::restore_focus() {
-    const auto target = lastFocus_;
-    if (!target || target == hwnd_.get() || !IsWindow(target) || !IsChild(hwnd_.get(), target) ||
-        !IsWindowVisible(target) || !detail::effectively_enabled(target)) {
-        return false;
+    const auto takes = [this](HWND hwnd) { return IsChild(hwnd_.get(), hwnd) && IsWindowVisible(hwnd) && detail::effectively_enabled(hwnd); };
+    auto target = lastFocus_;
+    if (!target || target == hwnd_.get()) { return false; }
+    if (!takes(target)) {
+        for (target = lastPane_; target && !(application_.find(target) && takes(target)); target = GetAncestor(target, GA_PARENT)) {
+            if (target == hwnd_.get()) { return false; }
+        }
     }
+    if (!target) { return false; }
     SetFocus(target);
     return GetFocus() == target;
 }
@@ -594,7 +613,7 @@ void Window::track(UINT message, WPARAM wparam, LPARAM lparam) {
         break;
     case WM_DESTROY: {
         hovered_ = tracking_ = false;
-        lastFocus_ = nullptr;
+        lastFocus_ = lastPane_ = nullptr;
         if (captured_) {
             captured_ = false;
             ReleaseCapture();

@@ -567,6 +567,110 @@ int context_menu(const testing::Options&) {
 }
 }
 
+// When the focused element can no longer have the focus nothing has it, and Tab goes on from there.
+int losing_focus(const testing::Options&) {
+    struct Fixture {
+        std::shared_ptr<Probe> root = std::make_shared<Probe>(ElementLayout{Kind::stack});
+        std::shared_ptr<Probe> group = std::make_shared<Probe>(ElementLayout{Kind::stack});
+        std::vector<std::shared_ptr<Probe>> stops;
+        ElementTree tree{root};
+        // Stops 0, 1 to 3 in the group, and 4.
+        Fixture() {
+            for (int i = 0; i < 5; ++i) {
+                stops.push_back(leaf(40, 10));
+                stops.back()->set_focusable(true);
+                if (i == 1) { root->add(group); }
+                (i > 0 && i < 4 ? group : root)->add(stops.back());
+            }
+            tree.set_viewport({40, 100});
+        }
+        int focused() const {
+            const auto at = std::ranges::find_if(stops, [](const auto& stop) { return stop->focused(); });
+            return at == stops.end() ? -1 : static_cast<int>(at - stops.begin());
+        }
+        void tab(bool backwards, int expected, const char* message) {
+            (void)tree.key({VK_TAB, true, backwards});
+            require(focused() == expected, message);
+        }
+    };
+    const std::function<void(Fixture&, Probe&)> losses[]{
+        [](Fixture&, Probe& stop) { stop.set_enabled(false); },
+        [](Fixture&, Probe& stop) { stop.set_collapsed(true); },
+        [](Fixture&, Probe& stop) { stop.set_focusable(false); },
+        [](Fixture&, Probe& stop) { stop.parent()->remove(stop); },
+        [](Fixture& f, Probe& stop) { stop.set_clip(layout::Rect{}); f.tree.update_layout(); }};
+    for (const auto& lose : losses) {
+        for (const int from : {0, 1, 2, 3, 4}) {
+            for (const bool backwards : {false, true}) {
+                Fixture f;
+                require(f.tree.focus(f.stops[from].get()), "Focus a stop");
+                lose(f, *f.stops[from]);
+                require(!f.tree.focused(), "The focus moved by itself");
+                require(!f.tree.next_focus(backwards, false) == (from == (backwards ? 0 : 4)),
+                    "The way out of the tree was not at its end");
+                f.tab(backwards, (from + (backwards ? 4 : 1)) % 5, "Tab did not go on from where the focus was lost");
+            }
+        }
+    }
+    {
+        // The place goes with everything around it, and new content takes it.
+        Fixture f;
+        f.tree.focus(f.stops[2].get());
+        for (const int i : {2, 1, 3}) { f.group->remove(*f.stops[i]); }
+        const std::weak_ptr<Probe> gone = f.stops[2];
+        f.stops[2] = leaf(40, 10);
+        require(gone.expired(), "The place where the focus was lost kept a removed element");
+        f.stops[2]->set_focusable(true);
+        f.group->add(f.stops[2]);
+        f.tab(false, 2, "Tab did not find the content that replaced the focused element");
+        f.root->remove(*f.group);
+        f.tab(true, 0, "Shift+Tab did not go back from a group that is gone");
+    }
+    {
+        // A layout hook removes the element after it lost the focus, just as the next stop is looked for.
+        struct Hook final : Element {
+            Hook() { observe_layout(); }
+            std::function<void()> act;
+            void on_layout_updated() override { if (const auto once = std::exchange(act, {})) { once(); } }
+        };
+        Fixture f;
+        auto hook = std::make_shared<Hook>();
+        f.root->add(hook);
+        f.tree.focus(f.stops[2].get());
+        f.stops[2]->set_enabled(false);
+        hook->act = [&] { f.group->remove(*f.stops[2]); };
+        hook->set_preferred_size({40, 5});
+        require(f.tree.next_focus(false, false) == f.stops[3].get(), "A layout hook made Tab lose its place");
+
+        // Now the hook only runs with the layout that a hover handler asks for at the end of another.
+        Fixture g;
+        auto late = std::make_shared<Hook>();
+        g.root->add(late);
+        g.tree.focus(g.stops[2].get());
+        g.stops[2]->set_enabled(false);
+        g.tree.pointer({PointerEvent::Kind::move, {5, 5}});
+        g.stops[1]->hoverChanged = [&](bool inside) {
+            if (!inside) { return; }
+            late->act = [&] { g.group->remove(*g.stops[2]); };
+            late->set_preferred_size({40, 5});
+        };
+        g.stops[0]->set_collapsed(true);
+        require(g.tree.next_focus(false, false) == g.stops[3].get(), "A hover handler made Tab lose its place");
+    }
+    {
+        Fixture f;
+        f.tree.focus(f.stops[2].get());
+        f.stops[2]->set_enabled(false);
+        f.tree.focus(nullptr);
+        f.tab(false, 0, "Clearing the focus did not start over");
+        f.tree.focus(f.stops[3].get());
+        f.stops[3]->set_enabled(false);
+        require(!f.tree.focus(f.stops[2].get()), "A disabled element took the focus");
+        f.tab(false, 4, "A refused focus forgot where the last one was lost");
+    }
+    return 0;
+}
+
 // A container that arranges a notice over other content leaves the pointer to that content.
 int passing(const testing::Options&) {
     using Kind = PointerEvent::Kind;
@@ -914,5 +1018,5 @@ int collapsed(const testing::Options&) {
 
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"layout", arrangement}, {"alignment", alignment}, {"routing", routing}, {"clipping", clipping}, {"cursors", cursors}, {"layout-hooks", layout_hooks}, {"damage", damage},
-        {"context-menu", context_menu}, {"hover", hover}, {"passing", passing}, {"collapsed", collapsed}});
+        {"context-menu", context_menu}, {"hover", hover}, {"passing", passing}, {"losing-focus", losing_focus}, {"collapsed", collapsed}});
 }
