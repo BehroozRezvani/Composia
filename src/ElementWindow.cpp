@@ -18,6 +18,23 @@ UINT update_message() {
     return id;
 }
 
+RECT expanded_damage(RECT area, RECT whole, float scale, const ElementWindow::DamageExpander& expand) {
+    const layout::Rect dirty{area.left / scale, area.top / scale,
+        (area.right - area.left) / scale, (area.bottom - area.top) / scale};
+    const auto r = expand(dirty);
+    if (r == dirty || r.width <= 0 || r.height <= 0) { return area; }
+    const auto right = (static_cast<double>(r.x) + r.width) * scale;
+    const auto bottom = (static_cast<double>(r.y) + r.height) * scale;
+    if (!std::isfinite(right) || !std::isfinite(bottom)) { return whole; }
+    const auto clip = [](double n, LONG limit) { return static_cast<LONG>(std::clamp(n, 0., double(limit))); };
+    const RECT extra{clip(std::floor(double(r.x) * scale), whole.right),
+        clip(std::floor(double(r.y) * scale), whole.bottom),
+        clip(std::ceil(right), whole.right), clip(std::ceil(bottom), whole.bottom)};
+    RECT result{};
+    UnionRect(&result, &area, &extra);
+    return result;
+}
+
 bool key_down(int key) { return (GetKeyState(key) & 0x8000) != 0; }
 
 const wchar_t* system_cursor(Cursor cursor) noexcept {
@@ -206,11 +223,15 @@ void ElementWindow::request_frame() {
     tree_.schedule();
 }
 
+void ElementWindow::set_damage_expander(DamageExpander expand) {
+    expandDamage_ = expand ? std::make_shared<DamageExpander>(std::move(expand)) : nullptr;
+}
+
 void ElementWindow::on_resize() {
     const auto b = client_bounds();
     tree_.set_viewport({b.width, b.height});
     tree_.place_windows();
-    invalidate();
+    if (hwnd()) { invalidate(); }   // A handler of the layout can close it.
 }
 
 void ElementWindow::on_paint() {
@@ -227,12 +248,25 @@ void ElementWindow::paint_at_size(SIZE pixels) {
         const auto factor = scale();
         tree_.set_viewport({static_cast<float>(pixels.cx) / factor, static_cast<float>(pixels.cy) / factor});
         tree_.update_layout();
+        if (!hwnd()) { return; }   // Closed by a handler of the layout.
     }
     const RECT whole{0, 0, pixels.cx, pixels.cy};
-    const auto requested = paint_rect();
+    auto requested = paint_rect();
+    if (requested && expandDamage_ && !EqualRect(&*requested, &whole) && !IsRectEmpty(&whole)) {
+        // The callback may replace itself. Hold this invocation until it returns.
+        const auto handle = hwnd();
+        try {
+            const auto expand = expandDamage_;
+            requested = expanded_damage(*requested, whole, scale(), *expand);
+        } catch (...) {
+            if (IsWindow(handle)) { InvalidateRect(handle, nullptr, FALSE); }
+            throw;
+        }
+        if (!IsWindow(handle)) { return; }
+    }
     bool consumed{};
     try {
-        target_.render_at_size(*this, pixels, [&](ScopedSurfaceDraw& draw, numerics::float2 size) {
+        target_.render_at_size(*this, pixels, requested ? &*requested : nullptr, [&](ScopedSurfaceDraw& draw, numerics::float2 size) {
             tree_.set_viewport({size.x, size.y});
             // A synchronous full paint can beat the posted update. Leave that message
             // queued for any new damage raised during drawing.
@@ -278,9 +312,12 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
     if (message == WM_GETOBJECT && static_cast<LONG>(lparam) == UiaRootObjectId) { ElementAutomation::attach(*this); }
     if (message == update_message()) {
         const bool frame = std::exchange(frameRequested_, false);
-        if (const auto region = tree_.take_dirty_bounds()) { invalidate(*region); }
+        const auto region = tree_.take_dirty_bounds();
+        if (!hwnd()) { return 0; }   // Closed by a handler of the layout.
+        if (region) { invalidate(*region); }
         tree_.place_windows();
-        if (frame && hwnd()) { UpdateWindow(hwnd()); }
+        if (!hwnd()) { return 0; }
+        if (frame) { UpdateWindow(hwnd()); }
         hand_focus_to_hosted_window();
         refresh_tooltip();
         // UIA callbacks can pump another update. Finish publishing the current peer's
@@ -351,6 +388,7 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
     case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL:
         hide_tooltip();
         if (!enabled()) { return std::nullopt; }
+        event.timeMs = static_cast<std::uint32_t>(GetMessageTime());
         event.kind = Kind::wheel;
         event.position = pointer_position_from_screen(lparam);
         event.wheelDelta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam)) / WHEEL_DELTA;
@@ -378,6 +416,7 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
     default: return std::nullopt;
     }
     if (!enabled()) { return std::nullopt; }
+    event.timeMs = static_cast<std::uint32_t>(GetMessageTime());
     event.position = pointer_position(lparam);
     if (event.kind == Kind::down) { hide_tooltip(); }
     // A press takes the keyboard from a window inside this one, unless it lands on an element that

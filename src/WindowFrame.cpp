@@ -91,6 +91,9 @@ void Window::apply_shape() {
             THROW_LAST_ERROR_IF(OffsetRgn(region.get(), origin.x - box.left, origin.y - box.top) == ERROR);
         }
     }
+    // The frame is still the one before while a size is prepared. WM_SIZE follows.
+    frame_->shapePending = next_.has_value();
+    if (next_) { return; }
     // SetWindowRgn can send sizing messages before it returns.
     const auto previous = std::exchange(frame_->shapeMaximized, maximized);
     if (!SetWindowRgn(handle, region.get(), TRUE)) {

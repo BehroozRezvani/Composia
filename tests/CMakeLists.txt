@@ -152,6 +152,12 @@ composia_test_target(composia-frame-tests FrameTests.cpp)
 target_link_libraries(composia-frame-tests PRIVATE dwmapi)
 composia_add_scenarios(composia-frame-tests window WARP SCENARIOS frame transparent backdrop)
 
+# The content of a new size, prepared before Windows applies it.
+composia_test_target(composia-resize-tests ResizeTests.cpp composia-testing)
+target_compile_definitions(composia-resize-tests PRIVATE COMPOSIA_TESTING)
+target_include_directories(composia-resize-tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+composia_add_scenarios(composia-resize-tests resize WARP SCENARIOS content handlers closing updates children plain shape)
+
 # An application window through its whole life in the message loop.
 composia_test_target(composia-smoke-tests SmokeTests.cpp)
 composia_add_scenarios(composia-smoke-tests smoke WARP SCENARIOS lifecycle)
@@ -185,7 +191,7 @@ composia_add_scenarios(composia-animation-tests animation WARP SCENARIOS helpers
 composia_test_target(composia-element-tests ElementTests.cpp)
 composia_add_scenarios(composia-element-tests element CORE SCENARIOS layout alignment routing clipping cursors layout-hooks damage context-menu hover collapsed)
 composia_test_target(composia-element-window-tests ElementWindowTests.cpp)
-composia_add_scenarios(composia-element-window-tests element-window WARP SCENARIOS pixels lifetime navigation snapshot layout-draws native-menu)
+composia_add_scenarios(composia-element-window-tests element-window WARP SCENARIOS pixels lifetime navigation snapshot layout-draws layout-closes native-menu)
 composia_add_scenarios(composia-element-window-tests element-window SCENARIOS hosted hosted-teardown focus-cues focus-keeping tooltips visuals)
 
 # Popups in windows of their own: placement, showing, closing, and their menu events.

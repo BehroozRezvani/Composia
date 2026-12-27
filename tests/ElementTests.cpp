@@ -422,10 +422,15 @@ int routing(const testing::Options&) {
     front->set_focusable(true);
     back->set_focusable(true);
     front->pointer = [&](const auto& e) { calls.push_back(1); return e.position.x != 1 || e.position.y != 2; };
-    panel->pointer = [&](const auto& e) { calls.push_back(2); return e.position.x == 4 && e.position.y == 6; };
+    panel->pointer = [&](const auto& e) {
+        calls.push_back(2);
+        return e.position.x == 4 && e.position.y == 6 && e.timeMs == 1234;
+    };
     root->pointer = [&](const auto&) { calls.push_back(3); return false; };
-    require(tree.pointer({PointerEvent::Kind::down, {16, 11}, PointerEvent::Button::left}) &&
-        calls == std::vector<int>{1, 2} && front->focused(), "Pointer bubbling, local coordinates or focus");
+    PointerEvent press{PointerEvent::Kind::down, {16, 11}, PointerEvent::Button::left};
+    press.timeMs = 1234;
+    require(tree.pointer(press) && calls == std::vector<int>{1, 2} && front->focused(),
+        "Pointer bubbling, message time, local coordinates or focus");
     panel->key = [](const KeyEvent& e) { return e.key == 'A'; };
     require(tree.key({'A', true}), "Key did not bubble to panel");
     require(tree.key({VK_TAB, true}) && back->focused() && tree.key({VK_TAB, true, true}) && front->focused(),

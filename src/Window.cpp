@@ -247,8 +247,10 @@ void Window::set_bounds(layout::Rect bounds) { detail::place(require_hwnd(), bou
 UINT Window::dpi() const noexcept { return GetDpiForWindow(hwnd()); }
 
 SIZE Window::client_pixels() const {
+    const auto handle = require_hwnd();
+    if (next_) { return *next_; }
     RECT rect{};
-    THROW_IF_WIN32_BOOL_FALSE(GetClientRect(require_hwnd(), &rect));
+    THROW_IF_WIN32_BOOL_FALSE(GetClientRect(handle, &rect));
     return {rect.right - rect.left, rect.bottom - rect.top};
 }
 
@@ -337,6 +339,22 @@ bool Window::set_backdrop(Backdrop backdrop) {
     return SUCCEEDED(DwmSetWindowAttribute(handle, DWMWA_SYSTEMBACKDROP_TYPE, &type, sizeof(type)));
 }
 
+void Window::set_synchronized_resize(bool enabled) {
+    (void)require_hwnd();
+    THROW_HR_IF(E_INVALIDARG, !topLevel_ || !unredirected_);
+    synchronized_ = enabled;
+    if (!enabled) { next_.reset(); prepared_.reset(); }
+}
+
+void Window::group_resizes(const std::function<void()>& change) {
+    (void)require_hwnd();
+    if (grouped_) { change(); return; }
+    grouped_ = true;
+    frameAwaited_ = false;
+    const auto done = wil::scope_exit([this, alive = alive_] { if (*alive) { grouped_ = false; } });
+    change();
+}
+
 void Window::set_notification_handler(HWND control, NotificationHandler* handler) {
     if (!handler) {
         if (control) { RemovePropW(control, handlerProperty); }
@@ -375,6 +393,9 @@ LRESULT CALLBACK Window::window_proc(HWND handle, UINT message, WPARAM wparam, L
     LRESULT result{};
     try {
         result = self->dispatch(handle, message, wparam, lparam);
+        if (message == WM_NCCALCSIZE && wparam && *alive) {
+            self->prepare_resize(reinterpret_cast<const NCCALCSIZE_PARAMS*>(lparam)->rgrc[0]);
+        }
     } catch (...) {
         if (*alive) {
             if (!self->callbackError_) {
@@ -382,10 +403,29 @@ LRESULT CALLBACK Window::window_proc(HWND handle, UINT message, WPARAM wparam, L
             }
             self->application_.report_error(self->callbackError_);
         }
-        result = message == WM_NCCREATE ? FALSE : 0;
+        // The result stays 0, or the frame's answer if only preparing the new size failed.
     }
     if (*alive && --self->dispatchDepth_ == 0 && self->retiring_) { self->application_.release_retired(*self); }
     return result;
+}
+
+// Windows gives the window its new frame as soon as WM_NCCALCSIZE returns. Content that is committed
+// by then can reach the screen in the same frame.
+void Window::prepare_resize(const RECT& client) {
+    const auto handle = hwnd_.get();
+    RECT now{};
+    const SIZE next{client.right - client.left, client.bottom - client.top};
+    if (!synchronized_ || !handle || !GetClientRect(handle, &now) || (next.cx == now.right && next.cy == now.bottom)) { return; }
+    next_.reset();
+    prepared_.reset();
+    if (next.cx <= 0 || next.cy <= 0 || !IsWindowVisible(handle) || IsIconic(handle) || !application_.can_prepare(*this)) { return; }
+    const auto alive = alive_;
+    next_ = next;
+    const auto done = wil::scope_exit([&] { if (*alive) { next_.reset(); } });
+    application_.update(*this, [this] { on_resize(); }, !grouped_ || !frameAwaited_);
+    if (!*alive) { return; }
+    frameAwaited_ = true;
+    if (next_ && !paintPending_) { prepared_ = {next, dpi()}; }
 }
 
 void Window::update_hover(bool inside) {
@@ -515,6 +555,10 @@ void Window::track(UINT message, WPARAM wparam, LPARAM lparam) {
     case WM_ENABLE:
         propagate_enabled();
         break;
+    case WM_WINDOWPOSCHANGING:
+        // A handler that chooses a size while one is prepared runs again once Windows has applied that.
+        if (!(reinterpret_cast<const WINDOWPOS*>(lparam)->flags & SWP_NOSIZE)) { next_.reset(); prepared_.reset(); }
+        break;
     case WM_MOVE:
     case WM_DISPLAYCHANGE:
     case WM_SETTINGCHANGE:
@@ -602,15 +646,24 @@ LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam
     case WM_NCPAINT:
         if (frame_) { return 0; }
         return DefWindowProcW(handle, message, wparam, lparam);
-    case WM_SIZE:
+    case WM_SIZE: {
+        const auto prepared = std::exchange(prepared_, std::nullopt);
         if (hwnd_ && wparam != SIZE_MINIMIZED) {
-            if (frame_ && !frame_->shape.empty() && frame_->shapeMaximized != (IsZoomed(handle) != FALSE)) {
+            if (frame_ && (frame_->shapePending ||
+                (!frame_->shape.empty() && frame_->shapeMaximized != (IsZoomed(handle) != FALSE)))) {
                 apply_shape();
                 if (closed()) { return 0; }
+            }
+            const auto [width, height] = client_pixels();
+            if (prepared && prepared->pixels.cx == width && prepared->pixels.cy == height && prepared->dpi == dpi()) {
+                // Windows asks for all of it again.
+                if (!paintPending_) { ValidateRect(handle, nullptr); }
+                return 0;
             }
             on_resize();
         }
         return 0;
+    }
     case WM_DPICHANGED: {
         const auto rect = reinterpret_cast<RECT*>(lparam);
         THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(handle, nullptr, rect->left, rect->top,

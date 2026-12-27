@@ -38,6 +38,9 @@ private:
         draw.context()->FillRectangle({-100, -100, bounds().width + 100, bounds().height + 100}, draw.solid_brush(color));
     }
     bool on_pointer(const PointerEvent& e) override {
+        if (e.kind == PointerEvent::Kind::down || e.kind == PointerEvent::Kind::wheel) {
+            require(e.timeMs == static_cast<std::uint32_t>(GetMessageTime()), "Pointer lost its message time");
+        }
         if (e.kind != PointerEvent::Kind::down) { return false; }
         lastPress = e.position;
         return true;
@@ -105,6 +108,18 @@ int lifetime(const testing::Options& options) {
         require(weak.expired() && !IsWindow(handle), "Window teardown retained its tree or HWND");
         app.commit();
     }
+    auto closing = std::make_unique<ElementWindow>(app, L"Close while expanding", 140, 80,
+        std::make_shared<Tile>(0x408020));
+    closing->show(SW_SHOWNOACTIVATE);
+    flush(*closing);
+    const auto handle = closing->hwnd();
+    closing->set_damage_expander([&](layout::Rect r) {
+        closing.reset();
+        return r;
+    });
+    closing->invalidate({2, 2, 4, 4});
+    UpdateWindow(handle);
+    require(!closing && !IsWindow(handle), "Expanding damage retained a closed window");
     app.close();
     return 0;
 }
@@ -148,6 +163,25 @@ int pixels(const testing::Options& options) {
         require(testing::matches(changed, front->color), "Dirty pixels kept their old color");
         require(testing::matches(preserved, 0x0000FF), "Partial repaint changed preserved pixels");
         require(side->paints == before, "Partial repaint visited a clean sibling");
+        // A change under one element can also affect a neighbouring surface effect.
+        unsigned expanded{};
+        window.set_damage_expander([&](layout::Rect dirty) {
+            require(dirty.contains(10, 10) && !dirty.contains(50, 10), "Damage was not in viewport DIPs");
+            ++expanded;
+            window.set_damage_expander({});
+            return layout::Rect{48, -10, 6, 24};
+        });
+        side->color = 0xCE7070;
+        front->color = 0xD50088;
+        front->invalidate({2, 2, 10, 10});
+        flush(window);
+        require(expanded == 1 && testing::matches(pixel(10, 10), front->color) &&
+            testing::matches(pixel(50, 10), side->color) && testing::matches(pixel(60, 10), 0x00AA00),
+            "Expanded damage dropped the original area or painted outside the union");
+        const auto siblings = side->paints;
+        window.invalidate({6, 6, 5, 5});
+        flush(window);
+        require(side->paints == siblings && expanded == 1, "Removed damage expander still ran");
         const auto count = front->paints;
         app.update(window, [&] { front->invalidate(); });
         flush(window);
@@ -540,6 +574,39 @@ int layout_draws(const testing::Options& options) {
     return 0;
 }
 
+// A handler of the layout closes the window around it. The layout runs with the update message, a resize or the
+// painting, and none of them may go on with the window.
+int layout_closes(const testing::Options& options) {
+    struct Reader final : Element {
+        Reader() { observe_layout(); }
+        std::function<void()> act;
+        void on_layout_updated() override { if (const auto once = std::exchange(act, {})) { once(); } }
+    };
+    enum class By { update, resize, paint };
+    Application app{options.warp};
+    for (const bool hosted : {false, true}) {
+        for (const auto by : {By::update, By::resize, By::paint}) {
+            const auto root = std::make_shared<Reader>();
+            ElementWindow window{app, L"Layout that closes", 200, 120, root};
+            NativeControl edit{window, L"EDIT", WS_TABSTOP | WS_VISIBLE | ES_AUTOHSCROLL};
+            if (hosted) { root->add(std::make_shared<HostedWindow>(edit.hwnd())); }
+            window.show(SW_SHOWNOACTIVATE);
+            flush(window);
+            root->act = [&] { THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd())); };
+            if (by == By::resize) {
+                THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(window.hwnd(), nullptr, 0, 0, 300, 200, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
+            } else {
+                root->add(std::make_shared<Tile>(0x203040));
+                if (by == By::paint) { window.invalidate(); UpdateWindow(window.hwnd()); }
+            }
+            flush(window);
+            require(!window.hwnd(), "The layout did not close the window");
+        }
+    }
+    app.close();
+    return 0;
+}
+
 // A window destroyed while a hosted window inside it has the focus: as the tree is released the
 // hosted window hides and hands the focus back to the window, which must not then walk elements
 // that already left the tree (here the focusable one before it).
@@ -832,5 +899,5 @@ int native_menu(const testing::Options& options) {
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"pixels", pixels}, {"lifetime", lifetime}, {"navigation", navigation}, {"hosted", hosted}, {"focus-keeping", focus_keeping},
         {"tooltips", tooltips}, {"visuals", visuals}, {"snapshot", snapshot}, {"hosted-teardown", hosted_teardown},
-        {"focus-cues", focus_cues}, {"layout-draws", layout_draws}, {"native-menu", native_menu}});
+        {"focus-cues", focus_cues}, {"layout-draws", layout_draws}, {"layout-closes", layout_closes}, {"native-menu", native_menu}});
 }

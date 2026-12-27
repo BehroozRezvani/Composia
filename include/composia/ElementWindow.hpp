@@ -32,6 +32,13 @@ public:
     // Present pending tree damage and the placement of hosted visuals in the same dispatcher
     // update. Requests coalesce; useful when one animation moves painted and hosted content.
     void request_frame();
+    // Before a partial paint, after layout, include pixels that depend on the damage.
+    // The callback receives and returns viewport DIPs. The original damage is always
+    // included. Return the complete expansion, including dependencies of other effects
+    // reached by the update. The result is not expanded again. Observe layout only,
+    // as in a painter. Pass {} to remove the callback.
+    using DamageExpander = std::function<layout::Rect(layout::Rect)>;
+    void set_damage_expander(DamageExpander);
     [[nodiscard]] ElementTree& elements() noexcept { return tree_; }
     // A picture of an area of the tree (viewport DIPs) as it draws now: a sprite of the area's
     // size with a surface of its own, painted once. It holds the tree's own drawing, not hosted
@@ -80,6 +87,7 @@ private:
     winrt::com_ptr<struct ElementAutomation> automation_;
     ElementTree tree_;
     CompositionWindowTarget target_;
+    std::shared_ptr<DamageExpander> expandDamage_;
     bool pointerFocus_{}, frameRequested_{};
     std::weak_ptr<Element> previousFocus_;
     wil::unique_hwnd tooltip_;

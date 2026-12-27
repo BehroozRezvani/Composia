@@ -295,6 +295,26 @@ Pass a parent HWND to place a pane in the tab order beside native controls.
 A subclass whose `takes_focus` returns false keeps out of the keyboard focus, as a popup that
 leaves it with its owner: presses reach its elements but focus neither the window nor them.
 
+When an effect samples neighbouring pixels, repaint the entire effect and its
+source area together. This example covers a button sampling eight DIPs beyond
+its edges.
+
+```cpp
+window.set_damage_expander([button](composia::layout::Rect r) {
+    auto [x, y, w, h] = button->viewport_bounds();
+    if (r.x >= x + w + 8 || r.y >= y + h + 8 || r.x + r.width <= x - 8 || r.y + r.height <= y - 8)
+        return r;
+    return composia::layout::Rect{x - 8, y - 8, w + 16, h + 16};
+});
+```
+
+For multiple effects, include the dependencies of any other effects reached by
+the enlarged rectangle. Composia does not call the expander again on its result.
+
+The callback runs after layout for partial paint requests. The window keeps
+the original area, rounds out to pixels and clips to the client. Return the
+input unchanged to leave an update alone. Pass `{}` to remove the callback.
+
 `PopupWindow` is an `ElementWindow` for a popup that can reach past its owner's edges, such as
 a menu or a field's suggestions. It is owned by the owner's top-level window, made hidden, and
 shown again and again: `show_at` places it below and to the right of a screen point, flipped to
@@ -374,6 +394,11 @@ text, `paint` for drawing in local DIPs, `paint_over` for drawing above the chil
 `on_pointer` or `on_key` for input. `claims_pointer` lets an element take pointer input
 at a point before its children there, as a scrollbar over content does. An
 unbounded measurement axis is positive infinity. Return finite, nonnegative dimensions.
+
+For gestures, subtract successive `PointerEvent::timeMs` values as unsigned
+milliseconds. `ElementWindow` supplies the Windows message time, so a slow
+paint between two moves does not change their recorded interval. Synthetic
+events can supply their own times. Equal times give no velocity sample.
 
 | Container | Placement |
 | --- | --- |
@@ -548,6 +573,19 @@ auto follow = app.on_appearance_changed([&](const composia::Appearance& appearan
 | ContextMenu | A menu of commands at a point, in a `PopupWindow` that takes the keyboard, for a context menu request: `show` at a viewport point, or where a request on an element asks. A keyboard request makes the first enabled command current. A choice closes the menu, raises `on_activate`, then runs the row's command. |
 | Menu | The popup uses menu-item roles, skips disabled commands during navigation and dismisses before executing a choice. Every choice raises `on_selection`, the same row again included. A row whose `Items::staysOpen` is true, such as a checked option, toggles in place and leaves the popup open. |
 
+To draw a toggle as a sliding switch, give it the horizontal distance in
+DIPs between the thumb centers. In the renderer, use the preview during a drag.
+
+```cpp
+night->set_drag_travel(22);
+const float position = night->drag_position().value_or(night->checked() ? 1.f : 0.f);
+```
+
+A tap still toggles. Dragging previews a position between zero and one.
+Releasing chooses the nearer end, or the direction of a quick flick. Escape
+or loss of capture cancels the gesture. Only committed changes reach
+`on_change` and UI Automation. Set travel to zero for click-only operation.
+
 Give a radio group its labels and the index of the initial choice. Each option is a
 control. Its renderer sees the label in `name()` and the choice in `State::selected`.
 Disabling a choice keeps the selection. Tab skips a group with no enabled options.
@@ -601,7 +639,9 @@ space, clips it to the host and dismisses it on outside press, focus loss or Tab
 The trigger exposes ExpandCollapse and a relationship to the open list.
 
 A look can use `Picker::set_popup_presentation` before opening. The list keeps the trigger's
-width and gains `padding` outside it where space permits. `minimumRowHeight` affects default
+width and gains `padding` outside it where space permits. `verticalPadding` adds to that above
+and below the rows without making the popup wider. `ContextMenu` and `AutoSuggest` have a
+`set_vertical_padding` for the same. Height limits count the rows only. `minimumRowHeight` affects default
 rows only. Separators and explicit `Items::height` values keep their own sizes. Set
 `alignSelection` to open over the trigger with the current row centered on it. Previewing
 another row leaves the popup in place. Use `paintHost` to draw the frame behind the list in a

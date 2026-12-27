@@ -89,7 +89,7 @@ public:
     [[nodiscard]] SIZE client_pixels() const;
     [[nodiscard]] bool top_level() const noexcept { return topLevel_; }
     // True while the window handles a message: inside its window procedure, a modal loop one of its
-    // handlers started included. Application::retire waits for this to end.
+    // handlers started included, or while an update paints it. Application::retire waits for this to end.
     [[nodiscard]] bool dispatching() const noexcept { return dispatchDepth_ != 0; }
     // Whether keyboard focus is shown (a focus ring): from a key press anywhere in this window's
     // top-level window until a mouse button is pressed there, as the web's :focus-visible. A child
@@ -171,6 +171,21 @@ public:
     // outside it reach windows underneath. An empty span restores the full window.
     void set_shape(std::span<const layout::Rect>);
 
+    // Off at first. Windows shows a new size before the content for it, so whatever is laid out from
+    // the right or the bottom trails behind that edge. When this is on, a visible top-level window
+    // with composition content prepares its content first, aiming for the same frame on screen.
+    // on_resize and painting then run before Windows applies the size: client_pixels() and
+    // client_bounds() already give it, while GetClientRect and the position on screen are still the
+    // ones before. Each size waits for the compositor to begin a frame, 20 ms at most. Windows 10
+    // has no such clock. The first showing is not prepared, nor is a size that changes inside
+    // Application::update, which paints and commits it at the end as usual. Other windows throw
+    // E_INVALIDARG.
+    void set_synchronized_resize(bool);
+    // Runs a change that passes through several sizes, such as from full screen to a maximized
+    // window. Each is still prepared, but only the first one waits, so all can fit between two
+    // frames. Call it outside Application::update.
+    void group_resizes(const std::function<void()>& change);
+
 protected:
     Window(Application&, std::wstring_view, int widthDip, int heightDip, HWND parent, DWORD extendedStyle, bool doubleClicks);
     Window(Application&, std::wstring_view, int widthDip, int heightDip, HWND parent, const Options&, bool doubleClicks);
@@ -197,6 +212,7 @@ private:
     std::unique_ptr<TextRendering> textRendering_;
     struct CustomFrame {
         bool resizable{}, overMaximize{}, shapeMaximized{};
+        bool shapePending{};   // Set while a size was prepared, whose frame it depends on.
         std::shared_ptr<FrameHitTest> hit;
         std::vector<layout::Rect> shape;
     };
@@ -204,6 +220,7 @@ private:
     LRESULT frame_hit(HWND, LPARAM) const;
     void translate_caption_input(HWND, UINT&, WPARAM&, LPARAM&);
     void apply_shape();
+    void prepare_resize(const RECT& client);
     static LRESULT CALLBACK window_proc(HWND, UINT, WPARAM, LPARAM) noexcept;
     LRESULT dispatch(HWND, UINT, WPARAM, LPARAM);
     void track(UINT, WPARAM, LPARAM);
@@ -226,6 +243,11 @@ private:
     HWND lastFocus_{};
     bool hovered_{}, tracking_{}, captured_{}, reportedEnabled_{true}, destroyNotified_{};
     bool paintPending_{}, painting_{};
+    bool synchronized_{};
+    std::optional<SIZE> next_;    // The client size that is laid out and painted before Windows applies it.
+    struct Prepared { SIZE pixels{}; UINT dpi{}; };
+    std::optional<Prepared> prepared_;   // Painted and committed, for the WM_SIZE that follows.
+    bool grouped_{}, frameAwaited_{};    // In group_resizes, and by a size in it.
     bool retiring_{};             // Application::retire holds it until its dispatch ends.
     unsigned dispatchDepth_{};
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);   // False once destroyed.

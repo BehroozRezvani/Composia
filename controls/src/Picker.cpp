@@ -21,6 +21,32 @@ void style_popup(PopupWindow& window, const StyleTokens& palette) {
     window.set_dark(!light(palette.background));
 }
 
+float checked_padding(float value) {
+    if (!std::isfinite(value) || value < 0) { throw std::invalid_argument("Expected a finite, nonnegative padding"); }
+    return value;
+}
+
+// The space around the rows in a popup window. One that is shortened for lack of room keeps at
+// least half of its height for the rows.
+class PopupFrame final : public StyleScope {
+public:
+    explicit PopupFrame(std::optional<StyleTokens> tokens = std::nullopt) : StyleScope(std::move(tokens)) { observe_layout(); }
+    void fit(float side, float edge, float rows) {
+        side_ = side;
+        edge_ = edge;
+        rows_ = rows;
+        pad(edge);
+    }
+private:
+    void on_layout_updated() override {
+        const float height = bounds().height, spare = (height - rows_) / 2;
+        // The scale of the window can leave a rounding error.
+        pad(spare > edge_ - .01f ? edge_ : std::max(std::min(edge_, height / 4), spare));
+    }
+    void pad(float edge) { set_layout({.padding = {side_, edge, side_, edge}}); }
+    float side_{}, edge_{}, rows_{};
+};
+
 // A row lookup can dispatch more keyboard input before the outer preview finishes.
 auto preview_selection(bool& active) {
     const bool previous = std::exchange(active, true);
@@ -33,7 +59,7 @@ public:
         : Element({ElementLayout::Kind::canvas}), picker_(std::move(picker)) {
         set_z_index(std::numeric_limits<int>::max());
     }
-    float padding{};
+    float padding{}, verticalPadding{};
     bool align{};
     std::optional<float> openingCenter;
 private:
@@ -73,6 +99,7 @@ void PopupHost::present(Picker& picker) {
     auto layer = std::make_shared<PopupLayer>(anchor);
     if (auto style = picker.presentation_) {
         layer->padding = style->padding;
+        layer->verticalPadding = style->verticalPadding;
         layer->align = style->alignSelection;
         auto frame = std::make_shared<Panel>(style->paintHost);
         frame->add(picker.list_);
@@ -113,17 +140,18 @@ void PopupHost::on_layout_updated() {
     const float available = layer.align ? view.height : std::max(above, below);
     // In a small host leave room for the list before reserving space for its frame.
     const float pad = std::min({layer.padding, view.width / 4, available / 4});
+    const float edge = pad + std::min(layer.verticalPadding, available / 4 - pad);
     const float wanted = picker->popup_height();
-    const bool down = below >= wanted + 2 * pad || below >= above;
-    const float height = std::min(wanted, available - 2 * pad);
+    const bool down = below >= wanted + 2 * edge || below >= above;
+    const float height = std::min(wanted, available - 2 * edge);
     if (height <= 0) { dismiss(); return; }
     const float width = std::min(anchor.width, view.width - 2 * pad);
     const auto center = picker->prepare_list({width, height}, layer.align && !layer.openingCenter);
     if (layer.align && !layer.openingCenter) { layer.openingCenter = center; }
-    const layout::Size size{width + 2 * pad, height + 2 * pad};
+    const layout::Size size{width + 2 * pad, height + 2 * edge};
     auto& frame = *layer.children().front();
     if (&frame != picker->list_.get()) {
-        frame.set_layout({.padding = layout::Insets::all(pad)});
+        frame.set_layout({.padding = {pad, edge, pad, edge}});
         frame.set_preferred_size(size);
         picker->list_->set_offset({});
     }
@@ -134,7 +162,7 @@ void PopupHost::on_layout_updated() {
         const auto* window = host_window();
         const float scale = window ? window->scale() : 1;
         x = std::round((anchor.x + (anchor.width - size.width) / 2) * scale) / scale;
-        y = std::round((anchor.y + anchor.height / 2 - pad - *layer.openingCenter) * scale) / scale;
+        y = std::round((anchor.y + anchor.height / 2 - edge - *layer.openingCenter) * scale) / scale;
     }
     frame.set_offset({std::clamp(x - view.x, 0.f, std::max(0.f, view.width - size.width)) + view.x - origin.x,
                       std::clamp(y - view.y, 0.f, std::max(0.f, view.height - size.height)) + view.y - origin.y});
@@ -177,11 +205,17 @@ Picker::Picker(std::wstring name, Items items, bool menu, float rowHeight, std::
 }
 void Picker::set_popup_presentation(PopupPresentation style) {
     if (!std::isfinite(style.minimumRowHeight) || style.minimumRowHeight < 0 ||
-        !std::isfinite(style.padding) || style.padding < 0) {
+        !std::isfinite(style.padding) || style.padding < 0 ||
+        !std::isfinite(style.verticalPadding) || style.verticalPadding < 0) {
         throw std::invalid_argument("Expected finite, nonnegative popup dimensions");
     }
     presentation_ = std::make_shared<PopupPresentation>(std::move(style));
     close();
+}
+void Picker::set_popup_tokens(std::optional<StyleTokens> tokens) {
+    list_->set_tokens(std::move(tokens));
+    // A look can paint the space around the list with them.
+    if (auto* frame = list_->parent()) { frame->invalidate(); }
 }
 float Picker::popup_height() const noexcept {
     auto limit = maxHeight_.value_or(defaultPopupHeight);
@@ -265,6 +299,7 @@ void ContextMenu::set_width(float width) {
     if (!std::isfinite(width) || width <= 0) { throw std::invalid_argument("Expected a positive menu width"); }
     width_ = width;
 }
+void ContextMenu::set_vertical_padding(float padding) { padding_ = checked_padding(padding); }
 void ContextMenu::set_tokens(std::optional<StyleTokens> tokens) {
     tokens_ = std::move(tokens);
     const auto palette = tokens_.value_or(StyleTokens{});
@@ -281,7 +316,7 @@ bool ContextMenu::show_at(ElementWindow& owner, layout::Point viewport, bool key
     if (window_ && (!window_->hwnd() || window_->owner_hwnd() != GetAncestor(owner.hwnd(), GA_ROOT))) { release(); }
     const auto palette = tokens_.value_or(StyleTokens{});
     if (!window_) {
-        scope_ = std::make_shared<StyleScope>(palette);
+        scope_ = std::make_shared<PopupFrame>(palette);
         if (auto* parent = list_->parent()) { parent->remove(*list_); }
         scope_->add(list_);
         PopupWindow::Options options;
@@ -297,13 +332,14 @@ bool ContextMenu::show_at(ElementWindow& owner, layout::Point viewport, bool key
     const float height = static_cast<float>(std::min(double(maxHeight_), list_->top(list_->items().count)));
     list_->set_layout({ElementLayout::Kind::scroll, layout::Axis::vertical, 0, 1, height});
     list_->set_preferred_size({width_, height});
+    static_cast<PopupFrame&>(*scope_).fit(0, padding_, height);
     // A fresh start: no row current, at the top.
     list_->replace_items(list_->items(), std::nullopt);
     list_->set_scroll_offset(0);
     const float scale = owner.scale();
     POINT at{std::lround(viewport.x * scale), std::lround(viewport.y * scale)};
     ClientToScreen(owner.hwnd(), &at);
-    window_->show_at(at, {width_, height});
+    window_->show_at(at, {width_, height + 2 * padding_});
     if (!window_ || !window_->is_open()) { return false; }
     window_->focus_element(*list_);
     if (keyboard) { list_->navigate({VK_HOME, true}); }
@@ -376,7 +412,7 @@ bool Picker::open_window(ElementWindow& owner) {
     if (window_ && (!window_->hwnd() || window_->owner_hwnd() != GetAncestor(owner.hwnd(), GA_ROOT))) { release_window(); }
     const auto palette = tokens();
     if (!window_) {
-        scope_ = std::make_shared<StyleScope>(palette);
+        scope_ = std::make_shared<PopupFrame>(palette);
         PopupWindow::Options options;
         // The trigger keeps the keyboard and drives the list, as it does in a PopupHost.
         options.activation = PopupWindow::Activation::keep_owner_focus;
@@ -398,16 +434,16 @@ bool Picker::open_window(ElementWindow& owner) {
     }
     if (auto* parent = list_->parent()) { parent->remove(*list_); }
     const float height = popup_height();
-    const float pad = style ? style->padding : 0;
+    const float pad = style ? style->padding : 0, edge = pad + (style ? style->verticalPadding : 0);
     const bool align = style && style->alignSelection;
-    scope_->set_layout({.padding = layout::Insets::all(pad)});
+    static_cast<PopupFrame&>(*scope_).fit(pad, edge, height);
     const float center = prepare_list({box.width, height}, align);
     list_->set_offset({});
     scope_->add(list_);
     list_->cueWindow_ = &owner;
     anchor_ = screen_anchor(owner);
-    const layout::Size size{box.width + 2 * pad, height + 2 * pad};
-    if (align) { window_->show_aligned(anchor_, size, pad + center); }
+    const layout::Size size{box.width + 2 * pad, height + 2 * edge};
+    if (align) { window_->show_aligned(anchor_, size, edge + center); }
     else { window_->show_below(anchor_, size, pad ? PopupWindow::Below::leading : PopupWindow::Below::match_width); }
     if (!*alive || !window_ || !window_->is_open()) { return false; }
     set_expanded(true);
@@ -538,6 +574,8 @@ AutoSuggest::AutoSuggest(ElementWindow& owner, std::shared_ptr<TextBox> editor, 
     list_->popupFocus_ = true;
     list_->cueWindow_ = &owner_;
     text_ = editor_->text();
+    frame_ = std::make_shared<PopupFrame>();
+    frame_->add(list_);
     textChanged_ = editor_->on_text_changed([this] { changed(); });
     focus_ = editor_->on_focus([this](bool focused) {
         if (focused) { text_ = editor_->text(); } else { close(); }
@@ -560,6 +598,7 @@ AutoSuggest::~AutoSuggest() {
         owner_.application().retire(std::move(window_));
     } catch (...) { LOG_CAUGHT_EXCEPTION(); }
 }
+void AutoSuggest::set_vertical_padding(float padding) { padding_ = checked_padding(padding); }
 void AutoSuggest::set_tokens(std::optional<StyleTokens> tokens) {
     list_->set_tokens(tokens);
     if (window_) { style_popup(*window_, list_->tokens()); }
@@ -615,17 +654,18 @@ void AutoSuggest::present(std::vector<std::wstring> labels) {
     list_->set_items(Items::strings(std::move(labels)));
     const auto height = static_cast<float>(std::min(double(maxHeight_), list_->top(list_->items().count)));
     list_->set_layout({ElementLayout::Kind::scroll, layout::Axis::vertical, 0, 1, height});
+    static_cast<PopupFrame&>(*frame_).fit(0, padding_, height);
     if (!window_) {
         PopupWindow::Options options;
         options.activation = PopupWindow::Activation::keep_owner_focus;
         options.consumeAnchorPress = false;
-        window_ = std::make_unique<PopupWindow>(owner_, list_, list_->name(), options);
+        window_ = std::make_unique<PopupWindow>(owner_, frame_, list_->name(), options);
         closed_ = window_->on_closed(lifetime_.guard([this](PopupWindow::CloseReason) {
             if (!expanded()) { link_popup(false); }
         }));
         style_popup(*window_, list_->tokens());
     }
-    window_->show_below(anchor, {editor_->bounds().width, height}, PopupWindow::Below::match_width);
+    window_->show_below(anchor, {editor_->bounds().width, height + 2 * padding_}, PopupWindow::Below::match_width);
     if (alive() && expanded()) { link_popup(true); }
 }
 bool AutoSuggest::key(const KeyEvent& e) {

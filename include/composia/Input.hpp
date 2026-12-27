@@ -19,6 +19,7 @@ struct PointerEvent {
     // Keep the 0.3 positional initializer intact. Append new fields here.
     float wheelLines{3};                      // Lines a detent scrolls, as the system is set.
     bool wheelPages{};                        // A detent scrolls a page instead (WHEEL_PAGESCROLL).
+    std::uint32_t timeMs{};                   // Message time in milliseconds. Subtract unsigned, as it wraps.
 };
 
 // The pointer's shape over an element (Element::set_cursor): Windows' standard cursors.
