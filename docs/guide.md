@@ -799,6 +799,11 @@ messages.set_row_renderer(draw_message, [](ScopedSurfaceDraw& draw, std::size_t,
 });
 ```
 
+`set_default_row_height` changes the height of all rows at once, as for another text size, and
+keeps the first visible row where it is. If the rows change, it ends a running `animate_rows`. Leave out
+`Items::height` when all rows are as high: without it and without separators, a list of any
+length finds its rows by arithmetic.
+
 For a batch of changed heights, call `list.refresh_heights({first, end})` with
 an exclusive end. The list reads only those heights. It keeps the first visible
 row and its offset where possible, even if a row above it grows. A change cancels

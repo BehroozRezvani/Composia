@@ -661,9 +661,63 @@ void height_batch() {
         "A height callback applied a stale batch to replacement items");
 }
 
+// One height for all rows: any number of them, and nothing about them is read again.
+void default_height() {
+    using Range = ui::List::RowRange;
+    unsigned labels{};
+    ui::Items items{1'000'000, [&](std::size_t i) { ++labels; return std::to_wstring(i); }};
+    auto list = std::make_shared<ui::List>(L"Mail", items, 20, 100, ui::ListRole::list, ui::ListSelection::multiple);
+    ElementTree tree(list);
+    tree.set_viewport({200, 100});
+    list->select(42);
+    list->select(500'001, SelectionAction::add);
+    list->set_scroll_offset(10'000'005);
+    tree.update_layout();
+    require(list->request_focus(), "List focus");
+    auto* second = tree.hit_test({8, 20});
+    auto changes = list->on_selection([](ui::List::Index) { require(false, "A height change raised selection"); });
+    list->animate_rows({500'003, 500'004}, false, std::chrono::milliseconds{0}, {});
+    labels = 0;
+    list->set_default_row_height(32);
+    tree.update_layout();
+    require(!labels && list->default_row_height() == 32, "A new height read the rows again");
+    require(list->scroll_offset() == 16'000'005 && list->visible_rows() == Range{500'000, 500'004} &&
+        list->row_bounds(500'003).height == 32 && list->scroll_limit() == 31'999'900,
+        "A new height moved the first visible row, or kept a hidden one");
+    require(second && tree.hit_test({8, 30}) == second && list->focused() && list->current() == 500'001 &&
+        std::ranges::equal(list->selected_rows(), std::array{42u, 500'001u}), "A new height replaced a row or changed the selection");
+    const auto refused = [&](float height) {
+        try { list->set_default_row_height(height); } catch (const std::exception&) {
+            return list->default_row_height() == 32 && list->scroll_offset() == 16'000'005;
+        }
+        return false;
+    };
+    require(refused(0) && refused(-1) && refused(std::numeric_limits<float>::quiet_NaN()) && refused(std::numeric_limits<float>::max()),
+        "An impossible height was accepted, or changed the list");
+
+    // Separators keep theirs, and Items::height comes first.
+    changes.disconnect();
+    auto menu = ui::Items::strings({L"A", L"", L"B"});
+    menu.separator = [](std::size_t i) { return i == 1; };
+    list->set_items(menu);
+    list->set_default_row_height(24);
+    tree.update_layout();
+    require(list->row_bounds(0).height == 24 && list->row_bounds(1).height == ui::List::separatorHeight &&
+        list->row_bounds(2).y == 24 + ui::List::separatorHeight, "A new height changed a separator");
+    menu.height = [](std::size_t) { return 40.f; };
+    list->set_items(menu);
+    list->set_default_row_height(28);
+    tree.update_layout();
+    require(list->row_bounds(2).y == 80, "A new height replaced the heights of the items");
+    list->set_items(ui::Items::strings({L"A", L"B"}));
+    tree.update_layout();
+    require(list->row_bounds(1).y == 28, "New rows did not take the height");
+}
+
 int heights(const testing::Options&) {
     incremental_heights();
     height_batch();
+    default_height();
     // A 48 DIP heading over two 24 DIP rows, ten times: each group spans 96 DIPs.
     auto items = ui::Items{30, [](std::size_t i) { return L"Row " + std::to_wstring(i); }};
     items.height = [](std::size_t i) { return i % 3 == 0 ? 48.f : 24.f; };

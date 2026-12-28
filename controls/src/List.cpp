@@ -334,19 +334,38 @@ void List::set_row_renderer(RowRenderer renderer, RowRenderer overlay) {
     invalidate();
 }
 void List::set_default_row_height(float height) {
-    if (height == rowHeight_) { return; }
-    if (!items_.height) {
-        if (separators_.empty()) {
-            Heights::validate_extent(double(items_.count) * height, height);
-        } else {
-            std::vector<float> rows(items_.count, height);
-            for (auto i : separators_) { rows[i] = separatorHeight; }
-            heights_ = std::make_unique<Heights>(std::move(rows));
-        }
+    if (Heights::checked(height) == rowHeight_) { return; }
+    if (items_.height) { rowHeight_ = height; return; }
+    std::unique_ptr<Heights> heights;
+    if (separators_.empty()) {
+        Heights::validate_extent(double(items_.count) * height, height);
+    } else {
+        std::vector<float> rows(items_.count, height);
+        for (auto i : separators_) { rows[i] = separatorHeight; }
+        heights = std::make_unique<Heights>(std::move(rows));
     }
-    rowHeight_ = height;
+    resize_rows([&] {
+        heights_ = std::move(heights);
+        rowHeight_ = height;
+    });
+}
+// Keeps the first visible row where it is.
+void List::resize_rows(const std::function<void()>& change) {
+    const auto first = row_at(scroll_offset());
+    const double inset = first ? scroll_offset() - top(*first) : 0;
+    change();
+    animation_.reset();
+    if (first) {
+        const auto start = top(*first);
+        const auto bottom = top(*first + 1);
+        // If the row shrank past the inset, leave part of it visible even after the canvas
+        // translation rounds to a float.
+        const auto origin = canvas_origin(start);
+        const auto last = std::nextafter(static_cast<float>(bottom - origin), 0.f);
+        set_scroll_offset(std::clamp(start + inset, start, std::max(start, origin + last)));
+    }
     rows_->set_preferred_size({0, static_cast<float>(top(items_.count))});
-    invalidate_measure();
+    invalidate_measure();   // A batch can move rows without changing the total extent.
 }
 void List::set_reserve_scrollbar_gutter(bool reserve) {
     if (reserve == reserveGutter_) { return; }
@@ -760,21 +779,7 @@ bool List::refresh_heights(RowRange range) {
         next.push_back(height);
     }
     if (next.empty()) { return false; }
-    const auto first = row_at(scroll_offset());
-    const double inset = first ? scroll_offset() - top(*first) : 0;
-    heights_->replace(range, next);
-    animation_.reset();
-    if (first) {
-        const auto start = top(*first);
-        const auto bottom = top(*first + 1);
-        // If the row shrank past the inset, leave part of it visible even after the canvas
-        // translation rounds to a float.
-        const auto origin = canvas_origin(start);
-        const auto last = std::nextafter(static_cast<float>(bottom - origin), 0.f);
-        set_scroll_offset(std::clamp(start + inset, start, std::max(start, origin + last)));
-    }
-    rows_->set_preferred_size({0, static_cast<float>(top(items_.count))});
-    invalidate_measure();   // A batch can move rows without changing the total extent.
+    resize_rows([&] { heights_->replace(range, next); });
     return true;
 }
 void List::set_overlay(std::shared_ptr<HostedVisual> overlay) {

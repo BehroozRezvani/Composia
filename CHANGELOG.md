@@ -15,6 +15,8 @@ an intermediate checkout should assign the wheel fields by name.
 
 - `Window::set_minimum_size` sets the smallest client size in DIPs, in place of an answer to
   `WM_GETMINMAXINFO`. That one counts the frame, in pixels of a DPI that changes.
+- `List::set_default_row_height` changes the height of all rows without an `Items::height` that
+  returns the same for each.
 - `ContextMenu::show_below` opens a menu below a button. A press on the button then closes the
   menu for good. A menu shown at a point under the button closed and opened again.
 - `PopupWindow::Below::leading_or_beside` places a popup beside its anchor rather than shorten it
