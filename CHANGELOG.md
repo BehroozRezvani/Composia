@@ -19,6 +19,9 @@ an intermediate checkout should assign the wheel fields by name.
   returns the same for each.
 - `Slider::on_commit` reports the value once a drag has ended, by release or by losing the
   capture, and after a change by keys or UI Automation.
+- `Window::on_key_unhandled` gives shortcuts on plain keys what the focused element, an editor or
+  a control inside the window left. An application no longer has to know which control uses which
+  keys.
 - `ContextMenu::set_measure` lets a look give a menu the width and row height that its text needs.
 - `ContextMenu::show_below` opens a menu below a button. A press on the button then closes the
   menu for good. A menu shown at a point under the button closed and opened again.
@@ -271,6 +274,7 @@ an intermediate checkout should assign the wheel fields by name.
   placed off the screen as well.
 - A `Slider` had already stopped counting as pressed when `on_change` reported where the button went
   up. It now stays pressed through that step too, so `state().pressed` tells every step of a drag.
+- Holding Space or Enter down on a windowed `Button` went on to default processing.
 - A `TextBox` handled only the keys that Rich Edit uses at once. It now also handles those that
   type or edit but come as a character, such as Ctrl+C, and those that find nothing to change, so
   that they no longer reach the elements around it.

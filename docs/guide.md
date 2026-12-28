@@ -121,6 +121,26 @@ auto shortcuts = window.on_key_preview([&](const composia::KeyEvent& key) {
 });
 ```
 
+A shortcut on a plain key, such as Space or M in a player, must leave the key to a button or an
+editor that has the focus. `on_key_unhandled` gets what nothing used: the focused element and
+the elements around it, or a window's `on_message`, left the key, or nothing has the focus.
+Handlers run innermost window first as well, and under `Application::run`, a consumed key types
+nothing. With such a handler, the character of any other key follows the work that its press
+did.
+
+```cpp
+auto playback = window.on_key_unhandled([&](const composia::KeyEvent& key) {
+    if (key.key != VK_SPACE || key.control || key.alt) { return false; }
+    toggle_playback();
+    return true;
+});
+```
+
+An editor uses each key that types. A letter that a shortcut takes does not search in a list. A
+range or a list uses the arrows also at its end, while a `ScrollView` leaves them there. Keys in
+native controls do not get here, nor do Tab and what the dialog manager does with the arrows
+between them.
+
 After the native window is destroyed, by `DestroyWindow`, with its parent, or by the
 `Window` destructor, `hwnd()` is null, `dpi()` is zero, and operations that need the
 window throw `HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE)`.
@@ -507,7 +527,8 @@ A window gives its first focus to the first tab stop. When it is activated again
 returns to the element that had it, also when it was hidden meanwhile. If nothing had it, or
 that element is gone or disabled, nothing has the focus until Tab, a press or `focus_element`.
 Only a window that was hidden then uses its first tab stop, as on its first showing. With
-nothing focused, keys reach the window's `on_key_preview`, but no element. Tab from a window
+nothing focused, keys reach the window's `on_key_preview` and `on_key_unhandled`, but no
+element. Tab from a window
 beside or inside it enters at the first tab stop, Shift+Tab at the last.
 
 A window shows keyboard focus from a key press until a press of a mouse button, as the web's
