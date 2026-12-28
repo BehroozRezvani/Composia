@@ -199,7 +199,13 @@ public:
             }
             return;
         }
-        if (!owner->renderer_) { return; }
+        render(draw, owner->renderer_);
+    }
+    void paint_over(ScopedSurfaceDraw& draw) override {
+        if (owner && !separator) { render(draw, owner->rowOverlay_); }
+    }
+    void render(ScopedSurfaceDraw& draw, const RowRenderer& renderer) {
+        if (!renderer) { return; }
         auto s = state();
         // A checked row is not a selected one: selection is the highlight.
         s.selected = owner->selected_row(index);
@@ -209,7 +215,7 @@ public:
         if (!window) { window = owner->host_window(); }
         s.focusVisible = s.focused && window && window->focus_visible();
         auto b = bounds();
-        owner->renderer_(draw, index, name(), {b.width, b.height}, s, owner->tokens());
+        renderer(draw, index, name(), {b.width, b.height}, s, owner->tokens());
     }
     List* owner;
     const std::size_t index;
@@ -322,7 +328,11 @@ void List::assign(Items items, std::vector<std::size_t> selected, Index current,
     if (current_) { realize(*current_); }
     notify_current_changed();
 }
-void List::set_row_renderer(RowRenderer renderer) { renderer_ = std::move(renderer); invalidate(); }
+void List::set_row_renderer(RowRenderer renderer, RowRenderer overlay) {
+    renderer_ = std::move(renderer);
+    rowOverlay_ = std::move(overlay);
+    invalidate();
+}
 void List::set_default_row_height(float height) {
     if (height == rowHeight_) { return; }
     if (!items_.height) {

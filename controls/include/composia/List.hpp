@@ -93,7 +93,9 @@ public:
     void animate_rows(RowRange, bool open, std::chrono::milliseconds, std::function<void(bool finished)>);
     // Cancel the callback and restore the full extent.
     void end_row_animation();
-    void set_row_renderer(RowRenderer);
+    // The renderer draws a row behind its Items::content. The overlay, if given, draws above it: a
+    // focus cue there stays in sight whatever the content paints. A call replaces both.
+    void set_row_renderer(RowRenderer, RowRenderer overlay = {});
     // Keep rows and their child controls outside the scrollbar's pointer area while it is visible.
     // By default the scrollbar overlays full-width rows.
     void set_reserve_scrollbar_gutter(bool);
@@ -243,7 +245,7 @@ private:
     const Window* cueWindow_{};   // Whose focus cue the rows show, while in a picker's popup window.
     std::wstring prefix_;
     std::uint64_t lastText_{};
-    RowRenderer renderer_;
+    RowRenderer renderer_, rowOverlay_;
     SeparatorRenderer separatorRenderer_;
     Signal<Index> changed_;
     Signal<std::size_t> activated_;

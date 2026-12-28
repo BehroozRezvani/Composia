@@ -50,7 +50,9 @@ public:
     [[nodiscard]] const List& popup() const noexcept { return *list_; }
     // The popup window the list shows in without a PopupHost; null until it first shows there.
     [[nodiscard]] PopupWindow* popup_window() const noexcept { return window_.get(); }
-    void set_row_renderer(List::RowRenderer renderer) { list_->set_row_renderer(std::move(renderer)); }
+    void set_row_renderer(List::RowRenderer renderer, List::RowRenderer overlay = {}) {
+        list_->set_row_renderer(std::move(renderer), std::move(overlay));
+    }
     void set_popup_renderer(Renderer renderer) { list_->set_renderer(std::move(renderer)); }
     void set_popup_tokens(std::optional<StyleTokens> tokens);
     // A dropdown's value changed, or a menu's row was chosen, the same row again included.
@@ -120,7 +122,9 @@ public:
     [[nodiscard]] bool is_open() const noexcept { return window_ && window_->is_open(); }
     void set_items(Items items) { list_->set_items(std::move(items)); }
     [[nodiscard]] const List& list() const noexcept { return *list_; }
-    void set_row_renderer(List::RowRenderer renderer) { list_->set_row_renderer(std::move(renderer)); }
+    void set_row_renderer(List::RowRenderer renderer, List::RowRenderer overlay = {}) {
+        list_->set_row_renderer(std::move(renderer), std::move(overlay));
+    }
     void set_tokens(std::optional<StyleTokens>);
     void set_width(float width);
     // Space above the first row and below the last in DIPs, beyond maxHeight. The next show uses it.
@@ -160,7 +164,9 @@ public:
     [[nodiscard]] bool expanded() const noexcept { return window_ && window_->is_open(); }
     [[nodiscard]] const List& popup() const noexcept { return *list_; }
     [[nodiscard]] PopupWindow* popup_window() const noexcept { return window_.get(); }
-    void set_row_renderer(List::RowRenderer renderer) { list_->set_row_renderer(std::move(renderer)); }
+    void set_row_renderer(List::RowRenderer renderer, List::RowRenderer overlay = {}) {
+        list_->set_row_renderer(std::move(renderer), std::move(overlay));
+    }
     void set_tokens(std::optional<StyleTokens>);
     // Space above the first row and below the last in DIPs, beyond maxPopupHeight. The next answer uses it.
     void set_vertical_padding(float padding);

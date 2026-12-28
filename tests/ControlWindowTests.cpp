@@ -1300,6 +1300,82 @@ int menu_states(const testing::Options& options) {
     require(states[1].checked && states[1].selected, "A checked, selected row lost either state");
     return 0;
 }
+// What draws above the content of a row shows the row's state, whatever the content paints.
+int row_overlay(const testing::Options& options) {
+    testing::reset_keyboard();
+    Application app(options.warp);
+    namespace ui = composia::controls;
+    struct Cover final : Element {
+        void paint(ScopedSurfaceDraw& draw) override {
+            draw.context()->FillRectangle({0, 0, bounds().width, bounds().height}, draw.solid_brush(0x204060));
+        }
+    };
+    auto items = ui::Items::strings({L"One", L"", L"Three"});
+    items.separator = [](std::size_t i) { return i == 1; };
+    items.content = [](std::size_t) { return std::make_shared<Cover>(); };
+    const ui::List::RowRenderer row = [](ScopedSurfaceDraw& draw, std::size_t, std::wstring_view, layout::Size size, ui::State,
+                                         const ui::StyleTokens&) {
+        draw.context()->FillRectangle({0, 0, size.width, size.height}, draw.solid_brush(0x802020));
+    };
+    std::vector<std::size_t> drawn;
+    const ui::List::RowRenderer cue = [&](ScopedSurfaceDraw& draw, std::size_t i, std::wstring_view, layout::Size size, ui::State s,
+                                          const ui::StyleTokens& t) {
+        drawn.push_back(i);
+        if (s.focusVisible) { draw.context()->FillRectangle({0, size.height - 6, size.width, size.height}, draw.solid_brush(t.focus)); }
+    };
+    auto list = std::make_shared<ui::List>(L"Rows", items, 40, 100);
+    list->set_tokens(ui::StyleTokens{.focus = 0x20c040});
+    list->set_row_renderer(row, cue);
+    ElementWindow window(app, L"Row overlay", 200, 100, list);
+    window.show(SW_SHOWNORMAL);
+    flush(window);
+    require(drawn == std::vector<std::size_t>{0, 2}, "The overlay of the rows did not draw each row once, without the separator");
+    require(window.focus_element(*list), "The list did not take the focus");
+    const auto pixel = [&](float y) {
+        return testing::surface_pixel(app, window.composition_target().surface(), LONG(100 * window.scale()), LONG(y * window.scale()));
+    };
+    const auto press = [&](WPARAM key) { SendMessageW(window.hwnd(), WM_KEYDOWN, key, 0); flush(window); };
+    press(VK_HOME);
+    require(testing::matches(pixel(20), 0x204060) && testing::matches(pixel(37), 0x20c040), "The content of a row covered its focus cue");
+    press(VK_DOWN);
+    const float third = 40 + ui::List::separatorHeight;
+    require(testing::matches(pixel(37), 0x204060) && testing::matches(pixel(third + 37), 0x20c040), "The focus cue did not follow the current row");
+    list->set_row_renderer(row);
+    flush(window);
+    require(testing::matches(pixel(third + 37), 0x204060), "A new row renderer left the overlay of the old one");
+
+    // The popups hand both on to their lists.
+    const auto overlaid = [&](auto& popup, PopupWindow* shown) {
+        drawn.clear();
+        popup.set_row_renderer(row, cue);
+        flush(*shown);
+        return drawn == std::vector<std::size_t>{0, 2};
+    };
+    auto root = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+    auto field = std::make_shared<ui::Dropdown>(L"Mode", items);
+    auto editor = std::make_shared<TextBox>(TextBox::Options{.name = L"City"});
+    root->add(field);
+    root->add(editor);
+    ElementWindow owner(app, L"Row overlay of popups", 240, 120, root);
+    owner.show(SW_SHOWNORMAL);
+    flush(owner);
+    require(field->open() && overlaid(*field, field->popup_window()), "A dropdown did not draw above the content of its rows");
+    field->close();
+    ui::ContextMenu menu(L"Actions", items);
+    require(menu.show(owner, {20, 20}) && overlaid(menu, menu.popup_window()), "A menu did not draw above the content of its rows");
+    menu.close();
+    ui::AutoSuggest::Reply reply;
+    ui::AutoSuggest suggest(owner, editor, [&](std::wstring, ui::AutoSuggest::Reply answer) { reply = std::move(answer); });
+    require(owner.focus_element(*editor), "The editor did not take the focus");
+    editor->replace_selection(L"B");
+    require(pump_until([&] { return !!reply; }), "An edit did not ask for suggestions");
+    reply({L"Bern", L"Bonn"});
+    drawn.clear();
+    suggest.set_row_renderer(row, cue);
+    flush(*suggest.popup_window());
+    require(drawn == std::vector<std::size_t>{0, 1}, "Suggestions did not draw above their rows");
+    return 0;
+}
 // The scrollbar draws over the content at the right edge, wider under the pointer, or through
 // a renderer that receives its track, thumb and state.
 int scrollbar(const testing::Options& options) {
@@ -1507,7 +1583,7 @@ int fixture(const testing::Options& options) {
 }
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"interaction", interaction}, {"fixture", fixture}, {"tokens", tokens}, {"scrollbar-drawing", scrollbar},
-        {"separator-drawing", separator_drawing}, {"menu-states", menu_states},
+        {"separator-drawing", separator_drawing}, {"menu-states", menu_states}, {"row-overlay", row_overlay},
         {"dropdown-window", dropdown_window}, {"menu-window", menu_window}, {"context-menu", context_menu}, {"menu-below", menu_below},
         {"auto-suggest", auto_suggest}, {"caption-button", caption_button},
         {"overlay", overlay}, {"live-rows", live_rows}, {"selection-providers", selection_providers}, {"row-drag", row_drag}});

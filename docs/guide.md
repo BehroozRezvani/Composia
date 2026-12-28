@@ -785,6 +785,19 @@ it. They draw above the row renderer and take the pointer first; a press they le
 the row. `index_at` finds the row at a point in the list, for a drop target, and `refresh`
 reads a row's label again and repaints it after a change that keeps its height.
 
+Opaque content hides what the row renderer draws. Draw what must stay in sight, such as the
+focus cue, in the second argument of `set_row_renderer`. It receives the same and draws above
+the content, though not above a `HostedVisual`. A call with one argument removes it, so a row
+renderer of your own also replaces the cue of a look.
+
+```cpp
+messages.set_row_renderer(draw_message, [](ScopedSurfaceDraw& draw, std::size_t, std::wstring_view,
+                                           layout::Size size, ui::State state, const ui::StyleTokens& tokens) {
+    if (!state.focusVisible) { return; }
+    draw.context()->DrawRectangle({1, 1, size.width - 1, size.height - 1}, draw.solid_brush(tokens.focus), 2);
+});
+```
+
 For a batch of changed heights, call `list.refresh_heights({first, end})` with
 an exclusive end. The list reads only those heights. It keeps the first visible
 row and its offset where possible, even if a row above it grows. A change cancels

@@ -23,6 +23,9 @@ an intermediate checkout should assign the wheel fields by name.
   or a drag.
 - `Element::set_hit_testable(false)` lets the pointer through a container that only arranges
   content over other elements. Its children still take the pointer.
+- `set_row_renderer` of a list, picker, menu or suggestions takes a second renderer, which draws
+  above the content of a row. Opaque content hid the focus cue of the current row. Calls through
+  a pointer to one of these member functions have to pass both.
 - `ScrollView::set_overlay_renderer` draws viewport cues above the content
   and scrollbar of a scroll view or list, including when the scrollbar is hidden.
 - `Window::Options::border` and `PopupWindow::Options::border` let the app
