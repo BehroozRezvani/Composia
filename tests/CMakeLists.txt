@@ -121,7 +121,7 @@ composia_add_scenarios(composia-appearance-tests appearance WARP SCENARIOS syste
 # Window and message loop lifetime.
 composia_test_target(composia-window-tests WindowTests.cpp)
 composia_add_scenarios(composia-window-tests window TIMEOUT 15
-    SCENARIOS closed closed-parent secondary-close secondary-error quit-code callback-rethrow key-preview dialog-options retire)
+    SCENARIOS closed closed-parent secondary-close secondary-error quit-code callback-rethrow key-preview dialog-options minimum-size retire)
 
 # Borderless windows, sizing and transparent content.
 composia_test_target(composia-frame-tests FrameTests.cpp)

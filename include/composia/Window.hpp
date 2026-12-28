@@ -83,6 +83,11 @@ public:
     void invalidate();
     void invalidate(layout::Rect);
     void set_bounds(layout::Rect);
+    // The smallest client size of a top-level window that the user can size, in DIPs at the DPI of
+    // its monitor. Windows keeps to it from the next change of size on. {} leaves it to Windows. A
+    // native menu bar counts with one row.
+    // An on_message that returns a result for WM_GETMINMAXINFO decides instead.
+    void set_minimum_size(layout::Size client);
     // Moves a top-level window to the middle of another (its owner, say), kept on that window's
     // monitor's work area, at its current size.
     void center_on(HWND other);
@@ -250,6 +255,7 @@ private:
     std::exception_ptr callbackError_;
     IRawElementProviderSimple* automationProvider_{};
     std::optional<RECT> paintRect_;
+    layout::Size minimum_{};
     HWND lastFocus_{}, lastPane_{}, focusSource_{};
     unsigned showings_{};
     bool hovered_{}, tracking_{}, captured_{}, reportedEnabled_{true}, destroyNotified_{};

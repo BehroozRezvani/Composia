@@ -74,7 +74,8 @@ processing.
 dialog or a popup needs: Windows takes an owner and `WS_EX_NOREDIRECTIONBITMAP` only then, and
 changing styles later redraws the frame. `center_on(owner)` places a dialog over its owner, and
 a `ModalScope` disables the owner for as long as the dialog is open, as a modal dialog does,
-without a nested message loop.
+without a nested message loop. `set_minimum_size` keeps the client area at least as large as the
+content needs, in DIPs, when the user sizes the window.
 
 The window tracks the state every control needs, before `on_message` sees the message,
 so an override can handle a raw message and still read the state:

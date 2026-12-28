@@ -244,6 +244,13 @@ void Window::center_on(HWND other) {
 }
 
 void Window::set_bounds(layout::Rect bounds) { detail::place(require_hwnd(), bounds); }
+void Window::set_minimum_size(layout::Size client) {
+    application_.verify_thread();
+    const auto valid = [](float dips) { return dips >= 0 && dips <= 1 << 24; };
+    THROW_HR_IF(E_INVALIDARG, !topLevel_ || !valid(client.width) || !valid(client.height));
+    minimum_ = client;
+}
+
 UINT Window::dpi() const noexcept { return GetDpiForWindow(hwnd()); }
 
 SIZE Window::client_pixels() const {
@@ -666,6 +673,21 @@ LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam
                 if (GetMonitorInfoW(MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST), &monitor) &&
                     IntersectRect(&visible, &bounds, &monitor.rcWork)) { bounds = visible; }
             }
+            return 0;
+        }
+        return DefWindowProcW(handle, message, wparam, lparam);
+    case WM_GETMINMAXINFO:
+        if (minimum_.width > 0 || minimum_.height > 0) {
+            const auto dpi = GetDpiForWindow(handle);
+            const auto pixels = [dpi](float dips) { return static_cast<LONG>(std::ceil(static_cast<double>(dips) * dpi / 96)); };
+            RECT bounds{0, 0, pixels(minimum_.width), pixels(minimum_.height)};
+            if (!frame_) {
+                THROW_IF_WIN32_BOOL_FALSE(AdjustWindowRectExForDpi(&bounds, static_cast<DWORD>(GetWindowLongPtrW(handle, GWL_STYLE)),
+                    GetMenu(handle) != nullptr, static_cast<DWORD>(GetWindowLongPtrW(handle, GWL_EXSTYLE)), dpi));
+            }
+            auto& least = reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize;
+            if (minimum_.width > 0) { least.x = bounds.right - bounds.left; }
+            if (minimum_.height > 0) { least.y = bounds.bottom - bounds.top; }
             return 0;
         }
         return DefWindowProcW(handle, message, wparam, lparam);
