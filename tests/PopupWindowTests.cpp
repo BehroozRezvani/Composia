@@ -248,6 +248,22 @@ int closing(const testing::Options& options) {
         popup.close();
         popup.close();
         require(reasons == std::vector<Reason>{Reason::requested}, "close did not close once");
+        // A handler can show the popup again, and close that showing too.
+        bool shown{};
+        auto again = popup.on_closed([&](Reason) {
+            if (std::exchange(shown, true)) { return; }
+            popup.show_at(at, {100, 60});
+            require(popup.is_open(), "A handler could not show the popup again");
+            popup.close();
+            require(!popup.is_open() && !IsWindowVisible(popup.hwnd()), "A popup shown again by a handler did not close");
+        });
+        popup.show_at(at, {100, 60});
+        popup.close();
+        owner.rethrow_callback_error();
+        popup.rethrow_callback_error();
+        require(shown && !popup.is_open() && reasons.size() == 3, "The popup did not close once for each showing");
+        again.disconnect();
+        reasons.assign(1, Reason::requested);
         popup.show_at(at, {100, 60});
         SendMessageW(popup.hwnd(), WM_CANCELMODE, 0, 0);
         popup.show_at(at, {100, 60});

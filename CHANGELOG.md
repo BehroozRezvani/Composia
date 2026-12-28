@@ -262,6 +262,8 @@ an intermediate checkout should assign the wheel fields by name.
   where the element was. The window no longer focuses another element in place of the field.
 - A popup below a rectangle or an element that lies above or below the monitor's work area was
   placed off the screen as well.
+- A popup that a handler showed again while it closed ignored `close`, and presses outside it, until
+  the handlers were through.
 - A `ContextMenu` that a handler closed, showed again or released while it was opening went on
   with the first showing.
 - A hover or focus handler that changed the layout, called at the end of an update, could leave

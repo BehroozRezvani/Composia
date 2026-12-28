@@ -479,9 +479,8 @@ void PopupWindow::close() { finish_close(CloseReason::requested); }
 void PopupWindow::finish_close(CloseReason reason) noexcept {
     if (!open_ || closing_) { return; }
     const auto alive = lifetime_.watch();
-    closing_ = true;
-    const auto done = wil::scope_exit(lifetime_.guard([this] { closing_ = false; }));
     // The popups this one owns go first: hiding a window does not hide the windows it owns.
+    closing_ = true;
     auto& tracker = PopupTracker::get();
     const auto open = tracker.open;
     for (auto it = open.rbegin(); it != open.rend(); ++it) {
@@ -490,6 +489,8 @@ void PopupWindow::finish_close(CloseReason reason) noexcept {
         if (contains(popup->hwnd())) { popup->finish_close(CloseReason::owner_changed); }
         if (!alive()) { return; }
     }
+    // From here on a handler can show the popup again, and close that showing.
+    closing_ = false;
     open_ = false;
     pending_.reset();
     tracker.closed(*this);
