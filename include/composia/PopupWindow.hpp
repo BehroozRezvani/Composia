@@ -37,8 +37,9 @@ class PopupWindow : public ElementWindow {
 public:
     enum class Activation { take_focus, keep_owner_focus };
     // Where a popup shown below a rectangle goes: from its left edge, as wide as it, or ending at
-    // its right edge and kept inside the owner's window.
-    enum class Below { leading, match_width, trailing_inside_owner };
+    // its right edge and kept inside the owner's window. leading_or_beside is leading, but goes
+    // beside the rectangle rather than be shortened, if there is room for its width.
+    enum class Below { leading, match_width, trailing_inside_owner, leading_or_beside };
     enum class CloseReason { requested, escape, outside_press, anchor_press, deactivated, owner_changed, destroyed };
     struct Options {
         Activation activation{Activation::take_focus};
@@ -66,7 +67,7 @@ public:
     // it, or flipped left or up to stay on the work area, and no larger than the work area.
     void show_at(POINT screen, layout::Size size);
     // Shows it below a screen rectangle, such as a button, or above it when there is more room
-    // there; it is shortened to the room on that side.
+    // there; it is shortened to the room on that side, or goes beside the rectangle if Below lets it.
     void show_below(const RECT& anchor, layout::Size size, Below = Below::leading);
     // Shows it below the visible part of an element, such as a button. The place is rounded to
     // pixels, but a press is one on the anchor exactly where it reaches the element. False if

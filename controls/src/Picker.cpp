@@ -330,7 +330,9 @@ bool ContextMenu::show_below(ElementWindow& owner, const Element& anchor) {
     if (const auto* parent = anchor.parent()) {
         keep = *std::ranges::find_if(parent->children(), [&](const auto& child) { return child.get() == &anchor; });
     }
-    return present(owner, owner.focus_visible(), [&](PopupWindow& popup, layout::Size size) { return popup.show_below(owner, anchor, size); });
+    return present(owner, owner.focus_visible(), [&](PopupWindow& popup, layout::Size size) {
+        return popup.show_below(owner, anchor, size, PopupWindow::Below::leading_or_beside);
+    });
 }
 bool ContextMenu::present(ElementWindow& owner, bool keyboard, const std::function<bool(PopupWindow&, layout::Size)>& place) {
     if (!list_->items().count || !owner.hwnd()) { return false; }

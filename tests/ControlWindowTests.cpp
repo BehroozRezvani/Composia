@@ -1064,6 +1064,24 @@ int menu_below(const testing::Options& options) {
         require(!last.show_below(window, lone) && !last.is_open() && root->children().empty(), "A menu showed below a button that is gone");
         root->add(more);
         flush(window);
+        // Too high for the room below and above a button in the middle of the screen, but not for the screen.
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        THROW_IF_WIN32_BOOL_FALSE(GetMonitorInfoW(MonitorFromWindow(window.hwnd(), MONITOR_DEFAULTTONEAREST), &monitor));
+        const auto& work = monitor.rcWork;
+        THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(window.hwnd(), nullptr, work.left, (work.top + work.bottom) / 2, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+        const float room = static_cast<float>(work.bottom - work.top) / window.scale() * .75f;
+        ui::ContextMenu high(L"High", ui::Items::strings(std::vector<std::wstring>(10, L"Row")), room / 10, room, 120);
+        require(high.show_below(window, *more), "The high menu did not show");
+        flush(*high.popup_window());
+        const auto end = high.list().row_bounds(9);
+        require(end.y + end.height <= high.list().viewport_bounds().height + 1, "A high menu does not show all its rows");
+        const auto trigger = window.screen_bounds(*more);
+        THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(high.popup_window()->hwnd(), &placed));
+        require(placed.left >= trigger.right && placed.top >= work.top && placed.bottom <= work.bottom,
+            "A high menu is not beside its button on the screen");
+        high.close();
         more->set_collapsed(true);
         flush(window);
         require(!menu.show_below(window, *more) && !menu.is_open(), "A menu showed below a button that is not there");

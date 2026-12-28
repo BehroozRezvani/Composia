@@ -328,10 +328,12 @@ shown again and again: `show_at` places it below and to the right of a screen po
 stay on the monitor's work area, and `show_below` places it under a screen rectangle, or above it
 when there is more room there, shortened to fit, starting at the rectangle's left edge, as wide
 as it (`Below::match_width`), or ending at its right edge inside the owner's window
-(`Below::trailing_inside_owner`). It also takes an element, such as a button, instead of the
-rectangle, which `ElementWindow::screen_bounds` gives for other uses. Sizes are DIPs at the
-target monitor's DPI. The popup paints `Options::background` under its content, rounds its
-corners and casts a shadow on Windows 11, and `set_dark` gives it the dark frame.
+(`Below::trailing_inside_owner`). `Below::leading_or_beside` starts at the left edge too, but
+goes beside the rectangle rather than be shortened, if there is room for its width. It also
+takes an element, such as a button, instead of the rectangle, which
+`ElementWindow::screen_bounds` gives for other uses. Sizes are DIPs at the target monitor's DPI.
+The popup paints `Options::background` under its content, rounds its corners and casts a shadow
+on Windows 11, and `set_dark` gives it the dark frame.
 
 To position a specific point inside the popup over its trigger, call
 `popup.show_aligned(anchor, size, y)` with the screen rectangle in pixels and
@@ -593,7 +595,7 @@ auto follow = app.on_appearance_changed([&](const composia::Appearance& appearan
 | ScrollView | Set its content, axis and preferred viewport length. Wheel, arrows, paging and UIA Scroll share its offset. While the content overflows, a scrollbar over the far edge widens under the pointer; drag its thumb, or press its track to page. `set_scrollbar_renderer` draws it from its track, thumb and state, instead of the thin bar in the foreground color. `set_scrollbar(false)` hides it. |
 | List | One tab stop supports arrows, paging, Home/End, prefix search and single or multiple selection. Double-click or Enter activates the current row. Headings can be current without being selected. In multiple selection, Ctrl+Up and Ctrl+Down move the current row independently. Shift+Up and Shift+Down extend the range. A right click moves to the row under it before `on_context_requested` runs. A keyboard request appears below the current row. |
 | Dropdown | Without a `PopupHost` above it, the list shows in a `PopupWindow` below the trigger and as wide as it, which can reach past the window's edges; the trigger keeps the keyboard either way. Open with a press, Enter, Space, F4 or an arrow. Preview with arrows or typing. Click or Enter commits. Escape discards the preview. A row that cannot be selected, such as a heading, is never committed: choosing it leaves the popup open. |
-| ContextMenu | A menu of commands at a point, in a `PopupWindow` that takes the keyboard, for a context menu request: `show` at a viewport point, or where a request on an element asks. `show_below` opens it under a button, and a press on that button closes it again. A keyboard request makes the first enabled command current. A choice closes the menu, raises `on_activate`, then runs the row's command. |
+| ContextMenu | A menu of commands at a point, in a `PopupWindow` that takes the keyboard, for a context menu request: `show` at a viewport point, or where a request on an element asks. `show_below` opens it under a button, or beside it when the menu is too high for the room below and above, and a press on that button closes it again. A keyboard request makes the first enabled command current. A choice closes the menu, raises `on_activate`, then runs the row's command. |
 | Menu | The popup uses menu-item roles, skips disabled commands during navigation and dismisses before executing a choice. Every choice raises `on_selection`, the same row again included. A row whose `Items::staysOpen` is true, such as a checked option, toggles in place and leaves the popup open. |
 
 To draw a toggle as a sliding switch, give it the horizontal distance in

@@ -47,6 +47,12 @@ RECT place_popup(const PopupRequest& request) noexcept {
     const LONG top = inside ? anchor.top : std::clamp(anchor.top, area.top, std::max(area.top, area.bottom));
     const LONG bottom = inside ? anchor.bottom : std::clamp(anchor.bottom, area.top, std::max(area.top, area.bottom));
     const LONG below = std::max(0L, area.bottom - bottom - gap), above = std::max(0L, top - gap - area.top);
+    if (request.below == Below::leading_or_beside && height > std::max(below, above)) {
+        const LONG right = std::max(anchor.right, area.left) + gap, left = std::min(anchor.left, area.right) - gap - width;
+        const LONG y = clampY(anchor.top);
+        if (right + width <= area.right) { return {right, y, right + width, y + height}; }
+        if (left >= area.left) { return {left, y, left + width, y + height}; }
+    }
     const bool down = height <= below || below >= above;
     height = std::min(height, down ? below : above);
     LONG y = down ? bottom + gap : top - gap - height;

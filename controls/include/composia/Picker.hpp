@@ -109,9 +109,10 @@ public:
     // Where a context menu request on `source` asks: its position in the source, which for the
     // keyboard is the focused element's lower-left corner.
     bool show(ElementWindow& owner, const Element& source, const ContextMenuEvent& request);
-    // Below the visible part of an element, such as a button, or above it when there is more room
-    // there. A press on the element closes the menu and reaches nothing, so the button does not open
-    // it again on release. It counts as a request from the keyboard while the owner shows the focus.
+    // Below the visible part of an element, such as a button, above it when there is more room
+    // there, or beside it when the menu is too high for both. A press on the element closes the menu
+    // and reaches nothing, so the button does not open it again on release. It counts as a request
+    // from the keyboard while the owner shows the focus.
     // False if nothing of the element is visible in the owner as of its last layout.
     bool show_below(ElementWindow& owner, const Element& anchor);
     // Also ends a showing that a handler calls it from.

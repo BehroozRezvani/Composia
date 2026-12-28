@@ -21,7 +21,8 @@ struct PopupRequest {
 
 // The popup's window rectangle: no larger than the area it must stay in; at a point, below and
 // to the right of it, flipped left or up at the area's edges; below an anchor when it fits there
-// or there is no more room above, else above it, shortened to the room on that side.
+// or there is no more room above, else above it, shortened to the room on that side, unless it may
+// go to the right or left of the anchor instead.
 [[nodiscard]] RECT place_popup(const PopupRequest&) noexcept;
 
 // The first pixel at or after a position in DIPs, as Window::to_dips converts pixels: a press on the
