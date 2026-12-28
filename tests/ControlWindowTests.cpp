@@ -1,6 +1,7 @@
 #include "support/Playback.hpp"
 #include "support/TestSupport.hpp"
 #include <cmath>
+#include <limits>
 #include <map>
 #include <composia/HostedVisual.hpp>
 #include <thread>
@@ -1013,6 +1014,63 @@ int menu_window(const testing::Options& options) {
     return 0;
 }
 
+// A menu takes the size that its rows need for their text, but not less than its own.
+int menu_measure(const testing::Options& options) {
+    testing::reset_keyboard();
+    Application app(options.warp);
+    namespace ui = composia::controls;
+    {
+        ElementWindow window(app, L"Menu size", 240, 160, std::make_shared<Element>());
+        window.show(SW_SHOWNORMAL);
+        flush(window);
+        auto items = ui::Items::strings({L"Pin", L"", L"Resize"});
+        items.separator = [](std::size_t i) { return i == 1; };
+        ui::ContextMenu menu(L"Options", items, 20, 200, 120);
+        const auto check = [&](float width, float height, const char* message) {
+            require(menu.show(window, {10, 10}), "The menu did not show");
+            flush(*menu.popup_window());
+            const auto last = menu.list().row_bounds(2);
+            const auto view = menu.list().viewport_bounds();
+            require(std::abs(view.width - width) < 1 && last.height == height && last.y == height + ui::List::separatorHeight &&
+                std::abs(view.height - (last.y + last.height)) < 1, message);
+            menu.close();
+        };
+        check(120, 20, "A menu without a measurement did not keep its size");
+        unsigned asked{};
+        layout::Size needed{180, 30};
+        menu.set_measure([&](const ui::List& list) {
+            ++asked;
+            require(list.items().count == 3 && list.items().label(2) == L"Resize", "The measurement did not get the items");
+            return needed;
+        });
+        check(180, 30, "The menu did not take the size its rows need");
+        needed = {60, 10};
+        check(120, 20, "A menu became smaller than its own size");
+        require(asked == 2, "The rows were not measured once for each showing");
+        needed.width = std::numeric_limits<float>::infinity();
+        require(testing::throws<std::invalid_argument>([&] { (void)menu.show(window, {10, 10}); }) && !menu.is_open(), "An endless menu showed");
+        menu.set_measure([&](const ui::List&) { menu.close(); return layout::Size{}; });
+        require(!menu.show(window, {10, 10}) && !menu.is_open(), "A menu that was closed while it was measured showed");
+        menu.set_measure([&](const ui::List&) { menu.set_items(ui::Items::strings({L"Other"})); return layout::Size{}; });
+        require(testing::throws<std::logic_error>([&] { (void)menu.show(window, {10, 10}); }) && !menu.is_open(),
+            "A menu showed other items than it measured");
+        menu.set_items(items);
+        menu.set_measure({});
+        check(120, 20, "A menu kept the last measurement");
+        auto brief = std::make_unique<ElementWindow>(app, L"Brief owner", 100, 100, std::make_shared<Element>());
+        brief->show(SW_SHOWNOACTIVATE);
+        menu.set_measure([&](const ui::List&) { brief.reset(); return layout::Size{}; });
+        require(!menu.show(*brief, {10, 10}) && !brief && !menu.is_open(), "A menu showed without its owner");
+        menu.set_measure({});
+        auto released = std::make_unique<ui::ContextMenu>(L"Released", items, 20.f, 200.f, 120.f);
+        released->set_measure([&](const ui::List&) { released.reset(); return layout::Size{180, 30}; });
+        require(!released->show(window, {10, 10}) && !released, "A menu that its measurement released still showed");
+        window.rethrow_callback_error();
+    }
+    app.close();
+    return 0;
+}
+
 // A menu that a button opens goes below the button, and a second click there only closes it.
 int menu_below(const testing::Options& options) {
     testing::reset_keyboard();
@@ -1610,7 +1668,7 @@ int fixture(const testing::Options& options) {
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"interaction", interaction}, {"fixture", fixture}, {"tokens", tokens}, {"scrollbar-drawing", scrollbar},
         {"separator-drawing", separator_drawing}, {"menu-states", menu_states}, {"row-overlay", row_overlay},
-        {"dropdown-window", dropdown_window}, {"menu-window", menu_window}, {"context-menu", context_menu}, {"menu-below", menu_below},
+        {"dropdown-window", dropdown_window}, {"menu-window", menu_window}, {"context-menu", context_menu}, {"menu-below", menu_below}, {"menu-measure", menu_measure},
         {"auto-suggest", auto_suggest}, {"caption-button", caption_button},
         {"overlay", overlay}, {"live-rows", live_rows}, {"selection-providers", selection_providers}, {"row-drag", row_drag}});
 }

@@ -268,7 +268,7 @@ void Picker::release_window() noexcept {
 }
 ContextMenu::ContextMenu(std::wstring name, Items items, float rowHeight, float maxHeight, float width)
     : list_(std::make_shared<List>(std::move(name), std::move(items), rowHeight, maxHeight, ListRole::menu)),
-      maxHeight_(maxHeight) {
+      rowHeight_(rowHeight), maxHeight_(maxHeight) {
     if (!std::isfinite(maxHeight) || maxHeight <= 0) { throw std::invalid_argument("Expected a positive menu height"); }
     set_width(width);
     activation_ = list_->on_activate([this](std::size_t index) {
@@ -345,6 +345,18 @@ bool ContextMenu::present(ElementWindow& owner, bool keyboard, const std::functi
     const auto shown = [&] { return *alive && is_open(); };
     if (window_ && (!window_->hwnd() || window_->owner_hwnd() != GetAncestor(owner.hwnd(), GA_ROOT))) { release(); }
     if (superseded()) { return shown(); }
+    layout::Size least{};
+    if (const auto measure = measure_) {
+        const auto generation = list->generation_;
+        const auto window = owner.hwnd();
+        least = measure(*list);
+        // Reading the labels can also close the owner.
+        if (superseded() || !IsWindow(window)) { return shown(); }
+        if (generation != list->generation_) { throw std::logic_error("Cannot replace menu items while measuring them"); }
+        if (!std::isfinite(least.width) || !std::isfinite(least.height)) { throw std::invalid_argument("Expected a finite menu size"); }
+    }
+    const float width = std::max(width_, least.width);
+    list_->set_default_row_height(std::max(rowHeight_, least.height));
     const auto palette = tokens_.value_or(StyleTokens{});
     if (!window_) {
         scope_ = std::make_shared<PopupFrame>(palette);
@@ -362,13 +374,13 @@ bool ContextMenu::present(ElementWindow& owner, bool keyboard, const std::functi
     style_popup(*window_, palette);
     const float height = static_cast<float>(std::min(double(maxHeight_), list_->top(list_->items().count)));
     list_->set_layout({ElementLayout::Kind::scroll, layout::Axis::vertical, 0, 1, height});
-    list_->set_preferred_size({width_, height});
+    list_->set_preferred_size({width, height});
     static_cast<PopupFrame&>(*scope_).fit(0, padding_, height);
     // A fresh start: no row current, at the top.
     list_->replace_items(list_->items(), std::nullopt);
     if (superseded()) { return shown(); }
     list_->set_scroll_offset(0);
-    if (!place(*window_, {width_, height + 2 * padding_})) { close(); return false; }
+    if (!place(*window_, {width, height + 2 * padding_})) { close(); return false; }
     if (superseded() || !is_open()) { return shown(); }
     window_->focus_element(*list_);
     if (superseded() || !is_open()) { return shown(); }

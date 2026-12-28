@@ -127,6 +127,13 @@ public:
     }
     void set_tokens(std::optional<StyleTokens>);
     void set_width(float width);
+    // What the rows need for their text, in DIPs: the width of the menu and the height of a row. It
+    // is asked each time the menu shows, with the items it shows, and cannot replace those. The
+    // menu becomes no smaller than its own width and row height, and scrolls beyond maxHeight or
+    // the screen. Separators and Items::height keep their heights. A look sets it, as it knows what
+    // it draws beside a label.
+    using Measure = std::function<layout::Size(const List&)>;
+    void set_measure(Measure measure) { measure_ = std::move(measure); }
     // Space above the first row and below the last in DIPs, beyond maxHeight. The next show uses it.
     void set_vertical_padding(float padding);
     [[nodiscard]] PopupWindow* popup_window() const noexcept { return window_.get(); }
@@ -141,7 +148,8 @@ private:
     std::shared_ptr<StyleScope> scope_;
     std::unique_ptr<PopupWindow> window_;
     std::optional<StyleTokens> tokens_;
-    float maxHeight_, width_, padding_{};
+    Measure measure_;
+    float rowHeight_, maxHeight_, width_, padding_{};
     std::uint64_t showing_{};
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     Signal<std::size_t> activated_;

@@ -19,6 +19,7 @@ an intermediate checkout should assign the wheel fields by name.
   returns the same for each.
 - `Slider::on_commit` reports the value once a drag has ended, by release or by losing the
   capture, and after a change by keys or UI Automation.
+- `ContextMenu::set_measure` lets a look give a menu the width and row height that its text needs.
 - `ContextMenu::show_below` opens a menu below a button. A press on the button then closes the
   menu for good. A menu shown at a point under the button closed and opened again.
 - `PopupWindow::Below::leading_or_beside` places a popup beside its anchor rather than shorten it
