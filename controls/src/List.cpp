@@ -912,6 +912,11 @@ void List::on_focus_changed(bool gained) {
         if (enabledRow) { set_current(i); return; }
     }
 }
+bool List::on_key(const KeyEvent& e) {
+    // Enter and Space choose in a list, also while no row is current.
+    const bool chooses = focused() && e.down && !e.alt && !e.control && !e.shift && (e.key == VK_RETURN || e.key == VK_SPACE);
+    return navigate(e) || chooses;
+}
 bool List::navigate(const KeyEvent& e) {
     if (!interactive() || !e.down || e.alt || (!multiple_ && (e.control || e.shift)) || !items_.count) { return false; }
     if (multiple_ && e.control && !e.shift && e.key == 'A') {

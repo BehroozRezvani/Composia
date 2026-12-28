@@ -223,7 +223,7 @@ private:
     void on_detaching() noexcept override;
     // Selects the row under a right click first; the keyboard's position is the selected row's.
     bool on_context_menu(const ContextMenuEvent&) override;
-    bool on_key(const KeyEvent& e) override { return navigate(e); }
+    bool on_key(const KeyEvent& e) override;
     bool on_text_input(std::wstring_view text) override { return type_ahead(text); }
     std::shared_ptr<Element> content_, rows_;   // The rows, under the overlay.
     bool discardingRow_{};

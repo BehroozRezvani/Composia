@@ -1420,6 +1420,8 @@ int shortcuts(const testing::Options& options) {
         window.focus_element(*list);
         require(press({VK_HOME, VK_UP, 'M'}) == Keys{'M'} && list->selected() == 0, "A shortcut took a key of the list, or its letter searched");
         require(press({'Z'}) == Keys{'Z'} && list->selected() == 2, "A letter without a shortcut did not search the list");
+        list->set_items(ui::Items::strings({L"Alpha"}));
+        require(press({VK_SPACE, VK_RETURN}).empty() && !list->current(), "A shortcut took a key to choose from a list without a current row");
         window.focus_element(*dropdown);
         require(dropdown->open(), "The dropdown did not open");
         require(press({VK_DOWN, VK_LEFT, 'S', VK_F5, VK_VOLUME_MUTE}) == Keys{VK_F5, VK_VOLUME_MUTE} && dropdown->expanded(), "A shortcut took a key from an open dropdown");
