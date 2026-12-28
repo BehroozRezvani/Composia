@@ -381,6 +381,140 @@ int behaviour(const testing::Options&) {
     return 0;
 }
 
+// A slider reports the value that a drag ends with, once, and what keys and UI Automation set.
+void slider_commits() {
+    auto slider = std::make_shared<ui::Slider>(L"Volume", 0, 100, 50);
+    slider->set_preferred_size({100, 32});
+    ElementTree tree(slider);
+    tree.set_viewport({100, 32});
+    tree.update_layout();
+    std::vector<double> values, commits;
+    bool dragging{};
+    auto changed = slider->on_change([&](double value) {
+        values.push_back(value);
+        require(slider->state().pressed == dragging, "A change did not tell whether it was a step of a drag");
+    });
+    auto committed = slider->on_commit([&](double value) {
+        require(value == slider->value() && !slider->state().pressed, "A value was committed before the drag ended");
+        commits.push_back(value);
+    });
+    using Kind = PointerEvent::Kind;
+    using Mouse = PointerEvent::Button;
+    const auto pointer = [&](Kind kind, float x) {
+        dragging = true;
+        tree.pointer({kind, {x, 16}, kind == Kind::move ? Mouse::none : Mouse::left});
+        dragging = slider->state().pressed;
+    };
+    const auto expect = [&](std::vector<double> changes, std::vector<double> ends, const char* message) {
+        require(values == changes && commits == ends, message);
+        values.clear();
+        commits.clear();
+    };
+    pointer(Kind::down, 20);
+    pointer(Kind::move, 30);
+    pointer(Kind::move, 40);
+    expect({20, 30, 40}, {}, "A drag was committed before its end");
+    pointer(Kind::up, 40);
+    expect({}, {40}, "A drag that ended where it was last seen was not committed once");
+    pointer(Kind::down, 40);
+    pointer(Kind::up, 40);
+    expect({}, {}, "A press without a change was committed");
+    pointer(Kind::down, 40);
+    pointer(Kind::up, 60);
+    expect({60}, {60}, "The last position of a drag was not committed");
+    pointer(Kind::down, 60);
+    pointer(Kind::move, 80);
+    pointer(Kind::move, 60);
+    pointer(Kind::up, 60);
+    expect({80, 60}, {60}, "A drag that came back was not committed");
+    pointer(Kind::down, 60);
+    pointer(Kind::move, 70);
+    slider->set_enabled(false);
+    expect({70}, {}, "A lost capture ran a handler at once");
+    tree.update_layout();
+    expect({}, {70}, "A drag that lost the capture was not committed");
+    pointer(Kind::up, 90);
+    slider->set_enabled(true);
+    tree.update_layout();
+    expect({}, {}, "A release after the drag had ended changed something");
+    pointer(Kind::down, 70);
+    pointer(Kind::move, 80);
+    slider->set_enabled(false);
+    slider->set_enabled(true);
+    pointer(Kind::down, 80);
+    expect({80}, {80}, "A lost drag was not committed before the next");
+    pointer(Kind::up, 80);
+    expect({}, {}, "The next press committed it again");
+    pointer(Kind::down, 80);
+    pointer(Kind::move, 90);
+    slider->set_enabled(false);
+    dragging = false;
+    slider->set_value(80);
+    tree.update_layout();
+    slider->set_enabled(true);
+    expect({90, 80}, {}, "A value of the application was committed for the drag before it");
+    pointer(Kind::down, 80);
+    pointer(Kind::move, 90);
+    slider->set_enabled(false);
+    dragging = false;
+    slider->set_accessible_value(80);
+    tree.update_layout();
+    slider->set_enabled(true);
+    expect({90}, {}, "A value that only the accessibility got was committed for the drag before it");
+    require(slider->request_focus(), "Slider focus");
+    tree.key({VK_RIGHT, true});
+    tree.key({VK_END, true});
+    tree.key({VK_END, true});
+    expect({81, 100}, {81, 100}, "Keys were not committed once for each change");
+    // Keys during a drag belong to it.
+    pointer(Kind::down, 40);
+    tree.key({VK_RIGHT, true});
+    tree.key({VK_RIGHT, true});
+    expect({40, 41, 42}, {}, "A key ended the drag");
+    pointer(Kind::up, 40);
+    expect({40}, {40}, "A drag with keys was not committed with its last value");
+    pointer(Kind::down, 40);
+    tree.key({VK_RIGHT, true});
+    slider->set_enabled(false);
+    tree.update_layout();
+    slider->set_enabled(true);
+    expect({41}, {41}, "A key in a drag without the pointer moving was not committed");
+    dragging = false;
+    require(slider->request_focus(), "Slider focus again");
+    std::get<ElementAccessibility::RangeValue>(slider->accessibility()->value).set(10);
+    expect({10}, {10}, "UI Automation did not commit its value");
+    slider->set_value(30);
+    expect({30}, {}, "A value of the application was committed");
+    {
+        auto failing = slider->on_change([](double) { throw std::runtime_error("A handler failed"); });
+        pointer(Kind::down, 30);
+        bool failed{};
+        try { pointer(Kind::up, 60); } catch (const std::runtime_error&) { failed = true; }
+        require(failed && !slider->state().pressed, "A drag went on after a handler failed at its end");
+    }
+    pointer(Kind::move, 90);
+    tree.update_layout();
+    expect({60}, {60}, "A drag whose handler failed at its end did not keep its last value");
+    // Removed during a drag.
+    auto root = std::make_shared<Element>();
+    auto pane = std::make_shared<Element>();
+    root->add(pane);
+    auto moving = std::make_shared<ui::Slider>(L"Balance", 0, 100, 50);
+    moving->set_preferred_size({100, 32});
+    pane->add(moving);
+    unsigned ends{};
+    auto end = moving->on_commit([&](double) { ++ends; });
+    {
+        ElementTree other(root);
+        other.set_viewport({100, 32});
+        for (const bool gone : {true, false}) {
+            other.pointer({Kind::down, {gone ? 20.f : 60.f, 16}, Mouse::left});
+            if (gone) { root->remove(*pane); other.update_layout(); root->add(pane); }
+        }
+    }
+    require(!ends, "A slider was committed after it was removed, or by the end of its tree");
+}
+
 void labels() {
     auto button = std::make_shared<ui::Button>(L"Hi", [] {});
     auto row = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack, layout::Axis::horizontal});
@@ -404,6 +538,7 @@ void labels() {
 
 int style(const testing::Options&) {
     labels();
+    slider_commits();
     Appearance dark;
     dark.dark = true;
     dark.accent = 0xffd700;

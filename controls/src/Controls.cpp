@@ -401,7 +401,7 @@ Slider::Slider(std::wstring name, double minimum, double maximum, double value,
     : Control(std::move(name), UIA_SliderControlTypeId), axis_(axis) {
     auto a = *accessibility();
     a.value = ElementAccessibility::RangeValue{value, minimum, maximum, smallChange, largeChange,
-                                               [this](double v) { set_value(v); }};
+                                               [this](double v) { edit(v); }};
     set_accessibility(std::move(a));
     if (axis == layout::Axis::vertical) { set_preferred_size({32, 96}); }
 }
@@ -411,18 +411,50 @@ void Slider::set_value(double v) {
     set_accessible_value(v);
     changed_.emit(v);
 }
+void Slider::edit(double v) {
+    if (v == value()) { return; }
+    const bool dragging = state().pressed;
+    if (dragging) { moved_ = true; }   // The drag goes on, and ends with one value.
+    set_value(v);
+    if (!dragging) { committed_.emit(value()); }
+}
+void Slider::on_capture_lost() noexcept {
+    Control::on_capture_lost();
+    if (!std::exchange(moved_, false)) { return; }
+    // Not from here: the slider can be on its way out of the tree, or its window closing.
+    lost_ = value();
+    observe_layout();
+    try { invalidate_measure(); } catch (...) { LOG_CAUGHT_EXCEPTION(); }
+}
+void Slider::on_layout_updated() {
+    observe_layout(false);
+    // The application can have gone on from there.
+    if (std::exchange(lost_, std::nullopt) == value()) { committed_.emit(value()); }
+}
 bool Slider::on_pointer(const PointerEvent& e) {
-    if (e.kind == PointerEvent::Kind::down && e.button == PointerEvent::Button::left) { set_pressed(capture_pointer()); }
+    if (e.kind == PointerEvent::Kind::down && e.button == PointerEvent::Button::left) {
+        moved_ = false;
+        set_pressed(capture_pointer());
+    }
     if (!state().pressed || (e.kind != PointerEvent::Kind::move && e.button != PointerEvent::Button::left)) { return false; }
     const auto b = bounds();
     const bool vertical = axis_ == layout::Axis::vertical;
     const auto length = vertical ? b.height : b.width;
-    if (e.kind == PointerEvent::Kind::up) { release_pointer(); }
-    if (length > 0) {
-        const auto fraction = std::clamp(double(vertical ? length - e.position.y : e.position.x) / length, 0., 1.);
-        const auto& r = std::get<ElementAccessibility::RangeValue>(accessibility()->value);
-        set_value(std::lerp(r.minimum, r.maximum, fraction));
+    const bool up = e.kind == PointerEvent::Kind::up;
+    bool moved{};
+    {
+        // The last position is a step of the drag as well. A handler can throw there, or have ended the drag.
+        const auto ended = wil::scope_exit([&] { if (up) { release_pointer(); } });
+        if (length > 0) {
+            const auto fraction = std::clamp(double(vertical ? length - e.position.y : e.position.x) / length, 0., 1.);
+            const auto& r = std::get<ElementAccessibility::RangeValue>(accessibility()->value);
+            const auto next = std::lerp(r.minimum, r.maximum, fraction);
+            moved_ = moved_ || next != value();
+            set_value(next);
+        }
+        if (up && state().pressed) { moved = std::exchange(moved_, false); }
     }
+    if (moved) { committed_.emit(value()); }
     return true;
 }
 

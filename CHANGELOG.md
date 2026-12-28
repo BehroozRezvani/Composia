@@ -17,6 +17,8 @@ an intermediate checkout should assign the wheel fields by name.
   `WM_GETMINMAXINFO`. That one counts the frame, in pixels of a DPI that changes.
 - `List::set_default_row_height` changes the height of all rows without an `Items::height` that
   returns the same for each.
+- `Slider::on_commit` reports the value once a drag has ended, by release or by losing the
+  capture, and after a change by keys or UI Automation.
 - `ContextMenu::show_below` opens a menu below a button. A press on the button then closes the
   menu for good. A menu shown at a point under the button closed and opened again.
 - `PopupWindow::Below::leading_or_beside` places a popup beside its anchor rather than shorten it
@@ -266,6 +268,8 @@ an intermediate checkout should assign the wheel fields by name.
   where the element was. The window no longer focuses another element in place of the field.
 - A popup below a rectangle or an element that lies above or below the monitor's work area was
   placed off the screen as well.
+- A `Slider` had already stopped counting as pressed when `on_change` reported where the button went
+  up. It now stays pressed through that step too, so `state().pressed` tells every step of a drag.
 - A popup that a handler showed again while it closed ignored `close`, and presses outside it, until
   the handlers were through.
 - A dropdown opened with a key showed no focus cue in its popup window until something repainted
