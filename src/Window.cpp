@@ -130,7 +130,8 @@ Window::Window(Application& application, std::wstring_view title, int widthDip, 
     if (options.frame != Frame::standard) {
         THROW_HR_IF(E_INVALIDARG, parent || options.style);
         frame_ = std::make_unique<CustomFrame>();
-        frame_->resizable = options.frame == Frame::resizable_borderless;
+        frame_->extended = options.frame == Frame::extended;
+        frame_->resizable = options.frame != Frame::borderless;
     }
     const auto instance = GetModuleHandleW(nullptr);
     WNDCLASSEXW wc{};
@@ -176,7 +177,9 @@ Window::Window(Application& application, std::wstring_view title, int widthDip, 
             : options.corners == Corners::round_small ? DWMWCP_ROUNDSMALL : DWMWCP_DONOTROUND;
         (void)DwmSetWindowAttribute(handle, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners));
     }
-    if (options.shadow) {
+    if (extended_frame()) {
+        extend_frame(handle);
+    } else if (options.shadow) {
         const MARGINS margins{0, 0, 0, 1};
         (void)DwmExtendFrameIntoClientArea(handle, &margins);
     }
@@ -636,7 +639,25 @@ LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam
     const auto closed = [this, alive, initial = hwnd_.get()] {
         return !*alive || hwnd_.get() != initial;
     };
-    if (frame_ && hwnd_) {
+    if (extended_frame() && hwnd_) {
+        // Let Windows own the caption buttons, including hover, leave and Snap.
+        // In particular, do not translate HTMAXBUTTON to a client press.
+        LRESULT result{};
+        if (DwmDefWindowProc(handle, message, wparam, lparam, &result)) { return result; }
+        if (closed()) { return 0; }
+        const auto position = message == WM_WINDOWPOSCHANGED ? reinterpret_cast<WINDOWPOS*>(lparam) : nullptr;
+        if (message == WM_DWMCOMPOSITIONCHANGED || message == WM_DPICHANGED ||
+            message == WM_SETTINGCHANGE || message == WM_THEMECHANGED ||
+            (position && (position->flags & (SWP_FRAMECHANGED | SWP_SHOWWINDOW))) ||
+            (message == WM_SIZE && (wparam == SIZE_MAXIMIZED || wparam == SIZE_RESTORED))) {
+            frame_->metrics.reset();
+            extend_frame(handle);
+            if (closed()) { return 0; }
+        }
+        if (message == WM_NCCALCSIZE || message == WM_STYLECHANGED) {
+            frame_->metrics.reset();
+        }
+    } else if (frame_ && hwnd_) {
         translate_caption_input(handle, message, wparam, lparam);
         if (closed()) { return 0; }
     }
@@ -658,13 +679,21 @@ LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam
         if (frame_) {
             // Windows maximizes a sizing frame beyond the work area. Keep its invisible
             // margins outside the client, on the monitor of the proposed rectangle.
-            if (IsZoomed(handle)) {
+            // Full screen can keep WS_MAXIMIZE even though the sizing and
+            // caption styles are gone. In that case the whole monitor is client.
+            if (IsZoomed(handle) && (!frame_->resizable ||
+                (GetWindowLongPtrW(handle, GWL_STYLE) & (WS_THICKFRAME | WS_CAPTION)))) {
                 auto& bounds = wparam ? reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam)->rgrc[0] : *reinterpret_cast<RECT*>(lparam);
                 MONITORINFO monitor{};
                 monitor.cbSize = sizeof(monitor);
                 RECT visible{};
                 if (GetMonitorInfoW(MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST), &monitor) &&
-                    IntersectRect(&visible, &bounds, &monitor.rcWork)) { bounds = visible; }
+                    IntersectRect(&visible, &bounds, &monitor.rcWork)) {
+                    // DWM locates the caption from the outer top. Moving the client
+                    // origin down by the maximized border disables the system buttons.
+                    if (frame_->extended) { visible.top = bounds.top; }
+                    bounds = visible;
+                }
             }
             return 0;
         }

@@ -26,6 +26,13 @@ public:
     ElementWindow(Application&, std::wstring_view title, int widthDip, int heightDip,
         std::shared_ptr<Element> root, const Options&, HWND parent = nullptr);
     ~ElementWindow() override;
+    // For Frame::extended. Designate a dedicated element at the top of the tree as the
+    // title bar. This sets its overlay layout, padding and minimum height for the current
+    // frame and installs the frame hit test. Empty space drags the window. Children take
+    // input as usual: set_hit_testable(false) on decorative elements and layout containers.
+    // The tree owns the bar. Pass {} to clear the designation and the hit test. Clearing
+    // or replacing the bar leaves its last layout, preferred size and no-shrink setting.
+    void set_title_bar(const std::shared_ptr<Element>& bar);
     // Gives keyboard focus to this window and reveals the requested retained tab stop. For a
     // HostedWindow element, the focus goes to its window.
     bool focus_element(Element&);
@@ -90,6 +97,8 @@ private:
     void show_tooltip();
     void hide_tooltip() noexcept;
     void refresh_tooltip();
+    void layout_title_bar();
+    std::weak_ptr<Element> titleBar_;
     winrt::com_ptr<struct ElementAutomation> automation_;
     ElementTree tree_;
     CompositionWindowTarget target_;

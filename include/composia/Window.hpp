@@ -41,7 +41,7 @@ protected:
 class Window {
 public:
     enum class Content { native, composition };
-    enum class Frame { standard, borderless, resizable_borderless };
+    enum class Frame { standard, borderless, resizable_borderless, extended };
     enum class Corners { round, round_small, square, system };
     enum class Border { system, none };
     enum class Backdrop { none, mica, acrylic };
@@ -59,7 +59,9 @@ public:
         HWND owner{};
         Content content{Content::native};
         // For a top-level window. A borderless frame gives the whole client area to the
-        // application. Choose either a frame or a raw style.
+        // application. An extended frame includes the title bar in the client but keeps
+        // the system caption buttons. It supplies its own DWM margin (shadow is ignored).
+        // Choose either a frame or a raw style.
         Frame frame{Frame::standard};
         // Requests to the desktop compositor for a top-level window. Windows can ignore them.
         Corners corners{Corners::system};
@@ -165,10 +167,20 @@ public:
     // the request. Leave the parts that should show it transparent.
     [[nodiscard]] bool set_backdrop(Backdrop);
 
-    // For either borderless frame. Given a client point in DIPs, return HTCAPTION for dragging
-    // or HTCLIENT for ordinary input. Return HTMAXBUTTON over a resizable ElementWindow's own
-    // maximize/restore button to offer Snap Layouts. The resize edges take precedence
-    // while the window has WS_THICKFRAME and is not maximized.
+    // Space for the system buttons and sizing edges in the extended title bar, in client DIPs.
+    // The height includes the top edge. All zero for other frames and in full screen
+    // (WS_CAPTION removed). Refresh on resize. Draw the title and icon yourself.
+    struct TitleBarMetrics {
+        float height{};
+        layout::Insets padding{};
+    };
+    [[nodiscard]] TitleBarMetrics title_bar_metrics() const;
+
+    // For a borderless or extended frame. Given a client point in DIPs, return HTCAPTION for dragging
+    // or HTCLIENT for ordinary input. Only for resizable_borderless, return HTMAXBUTTON
+    // over the application's own maximize/restore button to offer Snap Layouts. Resize
+    // edges and native caption buttons take precedence. An extended frame defaults to
+    // dragging in the title bar.
     using FrameHitTest = std::function<LRESULT(layout::Point)>;
     void set_frame_hit_test(FrameHitTest);
     // The union of the rectangles in client DIPs clips a borderless window and lets clicks
@@ -200,6 +212,7 @@ protected:
     // Another number each time this window or one around it is shown.
     [[nodiscard]] unsigned showing() const noexcept;
     [[nodiscard]] HWND require_hwnd() const;
+    [[nodiscard]] bool extended_frame() const noexcept { return frame_ && frame_->extended; }
     virtual void on_graphics_recreated() {}
     // Runs when the system appearance changes (see Application::appearance), before the window
     // is invalidated.
@@ -221,13 +234,15 @@ private:
     struct TextRendering;
     std::unique_ptr<TextRendering> textRendering_;
     struct CustomFrame {
-        bool resizable{}, overMaximize{}, shapeMaximized{};
+        bool resizable{}, extended{}, overMaximize{}, shapeMaximized{};
         bool shapePending{};   // Set while a size was prepared, whose frame it depends on.
+        std::optional<TitleBarMetrics> metrics;
         std::shared_ptr<FrameHitTest> hit;
         std::vector<layout::Rect> shape;
     };
     std::unique_ptr<CustomFrame> frame_;
     LRESULT frame_hit(HWND, LPARAM) const;
+    void extend_frame(HWND) const;
     void translate_caption_input(HWND, UINT&, WPARAM&, LPARAM&);
     void apply_shape();
     void prepare_resize(const RECT& client);
