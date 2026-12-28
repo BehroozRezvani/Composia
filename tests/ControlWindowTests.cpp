@@ -1384,6 +1384,54 @@ int menu_states(const testing::Options& options) {
     require(states[1].checked && states[1].selected, "A checked, selected row lost either state");
     return 0;
 }
+// Shortcuts on plain keys leave the controls theirs, and an open dropdown all of them.
+int shortcuts(const testing::Options& options) {
+    testing::reset_keyboard();
+    Application app(options.warp);
+    namespace ui = composia::controls;
+    {
+        auto root = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        auto button = std::make_shared<ui::Button>(L"Play", [] {});
+        auto slider = std::make_shared<ui::Slider>(L"Volume", 0, 10, 10);
+        auto list = std::make_shared<ui::List>(L"Files", ui::Items::strings({L"Alpha", L"Mike", L"Zulu"}), 20, 60);
+        auto dropdown = std::make_shared<ui::Dropdown>(L"Speed", ui::Items::strings({L"Fast", L"Medium", L"Slow"}), 20, 60);
+        for (const std::shared_ptr<Element>& each : {std::shared_ptr<Element>(button), std::shared_ptr<Element>(slider),
+                 std::shared_ptr<Element>(list), std::shared_ptr<Element>(dropdown)}) { root->add(each); }
+        ElementWindow window(app, L"Shortcuts", 240, 260, root);
+        window.show(SW_SHOWNORMAL);
+        flush(window);
+        std::vector<unsigned> seen;
+        const auto connection = window.on_key_unhandled([&](const KeyEvent& e) { seen.push_back(e.key); return e.key == 'M'; });
+        const auto press = [&](std::initializer_list<unsigned> keys) {
+            seen.clear();
+            for (const auto key : keys) {
+                THROW_IF_WIN32_BOOL_FALSE(PostMessageW(window.hwnd(), WM_KEYDOWN, key,
+                    1 | static_cast<LPARAM>(MapVirtualKeyW(key, MAPVK_VK_TO_VSC)) << 16));
+            }
+            PostQuitMessage(0);
+            app.run();
+            return seen;
+        };
+        using Keys = std::vector<unsigned>;
+        window.focus_element(*button);
+        require(press({VK_SPACE, VK_RETURN, VK_LEFT, 'M'}) == Keys{VK_LEFT, 'M'}, "A shortcut took a key of the button");
+        window.focus_element(*slider);
+        require(press({VK_UP, VK_END, VK_SPACE}) == Keys{VK_SPACE} && slider->value() == 10, "A shortcut took a key of the slider at its end");
+        window.focus_element(*list);
+        require(press({VK_HOME, VK_UP, 'M'}) == Keys{'M'} && list->selected() == 0, "A shortcut took a key of the list, or its letter searched");
+        require(press({'Z'}) == Keys{'Z'} && list->selected() == 2, "A letter without a shortcut did not search the list");
+        window.focus_element(*dropdown);
+        require(dropdown->open(), "The dropdown did not open");
+        require(press({VK_DOWN, VK_LEFT, 'S', VK_F5, VK_VOLUME_MUTE}) == Keys{VK_F5, VK_VOLUME_MUTE} && dropdown->expanded(), "A shortcut took a key from an open dropdown");
+        require(dropdown->popup().selected() == 2, "A letter did not search the open dropdown");
+        require(press({VK_ESCAPE}).empty() && !dropdown->expanded(), "Escape did not just close the dropdown");
+        require(press({VK_ESCAPE}) == Keys{VK_ESCAPE}, "A closed dropdown kept Escape");
+        window.rethrow_callback_error();
+    }
+    app.close();
+    return 0;
+}
+
 // What draws above the content of a row shows the row's state, whatever the content paints.
 int row_overlay(const testing::Options& options) {
     testing::reset_keyboard();
@@ -1668,7 +1716,7 @@ int fixture(const testing::Options& options) {
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"interaction", interaction}, {"fixture", fixture}, {"tokens", tokens}, {"scrollbar-drawing", scrollbar},
         {"separator-drawing", separator_drawing}, {"menu-states", menu_states}, {"row-overlay", row_overlay},
-        {"dropdown-window", dropdown_window}, {"menu-window", menu_window}, {"context-menu", context_menu}, {"menu-below", menu_below}, {"menu-measure", menu_measure},
+        {"dropdown-window", dropdown_window}, {"menu-window", menu_window}, {"context-menu", context_menu}, {"menu-below", menu_below}, {"menu-measure", menu_measure}, {"shortcuts", shortcuts},
         {"auto-suggest", auto_suggest}, {"caption-button", caption_button},
         {"overlay", overlay}, {"live-rows", live_rows}, {"selection-providers", selection_providers}, {"row-drag", row_drag}});
 }

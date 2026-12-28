@@ -136,10 +136,11 @@ auto playback = window.on_key_unhandled([&](const composia::KeyEvent& key) {
 });
 ```
 
-An editor uses each key that types. A letter that a shortcut takes does not search in a list. A
-range or a list uses the arrows also at its end, while a `ScrollView` leaves them there. Keys in
-native controls do not get here, nor do Tab and what the dialog manager does with the arrows
-between them.
+An editor uses each key that types, and an open dropdown or menu each key without Ctrl or Alt
+but the function keys and those for media. A letter that a shortcut takes does not search in a
+list. A range uses the arrows also at its ends, and a list Up and Down, while a `ScrollView`
+leaves them there. Keys in native controls do not get here, nor do Tab and what the dialog
+manager does with the arrows between them.
 
 After the native window is destroyed, by `DestroyWindow`, with its parent, or by the
 `Window` destructor, `hwnd()` is null, `dpi()` is zero, and operations that need the
@@ -528,8 +529,8 @@ returns to the element that had it, also when it was hidden meanwhile. If nothin
 that element is gone or disabled, nothing has the focus until Tab, a press or `focus_element`.
 Only a window that was hidden then uses its first tab stop, as on its first showing. With
 nothing focused, keys reach the window's `on_key_preview` and `on_key_unhandled`, but no
-element. Tab from a window
-beside or inside it enters at the first tab stop, Shift+Tab at the last.
+element. Tab from a window beside or inside it enters at the first tab stop, Shift+Tab at the
+last.
 
 A window shows keyboard focus from a key press until a press of a mouse button, as the web's
 `:focus-visible` does: `focus_visible()` on the window, on an element (focused and shown), and

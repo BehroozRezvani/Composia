@@ -598,7 +598,10 @@ bool Picker::on_key(const KeyEvent& e) {
             return true;
         }
         const auto reset = preview_selection(preview_);
-        return list_->navigate(e);
+        // An open popup has the keyboard to itself, as a menu does. What it does not use, it may type.
+        // The function keys are the application's, those for media, volume and the browser Windows'.
+        const bool others = (e.key >= VK_F1 && e.key <= VK_F24) || (e.key >= VK_BROWSER_BACK && e.key <= VK_LAUNCH_APP2);
+        return list_->navigate(e) || (e.down && !e.control && !e.alt && !others);
     }
     if (e.down && !e.alt && (e.key == VK_DOWN || e.key == VK_UP)) { return open(); }
     return Pressable::on_key(e);

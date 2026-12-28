@@ -274,6 +274,9 @@ an intermediate checkout should assign the wheel fields by name.
   placed off the screen as well.
 - A `Slider` had already stopped counting as pressed when `on_change` reported where the button went
   up. It now stays pressed through that step too, so `state().pressed` tells every step of a drag.
+- An open dropdown or menu button left letters and other keys that it did not use at once to the
+  elements around it. It now handles every key without Ctrl or Alt except Tab, the function keys and
+  those for media, volume and the browser.
 - Holding Space or Enter down on a windowed `Button` went on to default processing.
 - A `TextBox` handled only the keys that Rich Edit uses at once. It now also handles those that
   type or edit but come as a character, such as Ctrl+C, and those that find nothing to change, so
