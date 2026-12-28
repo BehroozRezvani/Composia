@@ -286,9 +286,46 @@ void TextBox::on_focus_changed(bool value) {
 void TextBox::on_detaching() noexcept {
     host_->deactivate();
 }
+namespace {
+// Whether a key press goes on to type, as a character message of its own.
+bool types(const KeyEvent& e) {
+    if (e.key == VK_PROCESSKEY || e.key == VK_PACKET || e.key == VK_RETURN) { return !e.alt && !e.control; }
+    if (e.alt != e.control) { return false; }   // Both together are AltGr.
+    BYTE keys[256]{};
+    for (const auto& [key, held] : {std::pair{VK_SHIFT, e.shift}, {VK_CONTROL, e.control}, {VK_MENU, e.alt}}) {
+        keys[key] = held ? 0x80 : 0;
+    }
+    wchar_t text[8]{};
+    constexpr UINT keepDeadKey = 1 << 2;
+    const auto layout = GetKeyboardLayout(0);
+    const auto length = ToUnicodeEx(e.key, MapVirtualKeyExW(e.key, MAPVK_VK_TO_VSC, layout), keys, text, 8, keepDeadKey, layout);
+    return length < 0 || (length > 0 && text[0] >= L' ');
+}
+// Whether a key press is one to edit with, also where it changes nothing, as Left at the start of the
+// text and Ctrl+Z with nothing to undo. Rich Edit leaves those, and gets Ctrl with a letter as a
+// character. A single line leaves Up, Down and the pages to what is around it.
+bool edits(const KeyEvent& e, const TextBox::Options& options) {
+    if (e.alt) { return false; }
+    switch (e.key) {
+    case VK_LEFT: case VK_RIGHT: case VK_HOME: case VK_END: case VK_INSERT: return true;
+    case VK_UP: case VK_DOWN: case VK_PRIOR: case VK_NEXT: return options.multiline;
+    case VK_BACK: case VK_DELETE: return !options.readOnly;
+    case 'A': case 'C': return e.control && !e.shift;
+    case 'V': case 'X': case 'Y': case 'Z': return e.control && !e.shift && !options.readOnly;
+    default: return false;
+    }
+}
+}
 bool TextBox::on_key(const KeyEvent& e) {
-    if (e.key == VK_TAB || e.alt || (e.key == VK_RETURN && !options_.multiline)) { return false; }
-    return host_->input(e.down ? WM_KEYDOWN : WM_KEYUP, e.key, e.keyData).has_value();
+    // An input method can leave a key that it uses itself. Alt, F10 and the keys for media, volume and
+    // the browser stay with Windows.
+    const bool system = e.alt || e.key == VK_F10 || (e.key >= VK_BROWSER_BACK && e.key <= VK_LAUNCH_APP2);
+    const auto composes = [&] { return e.down && !system && composing(); };
+    if (e.key == VK_TAB) { return e.control && composes(); }
+    if (e.key == VK_RETURN && !options_.multiline) { return composes(); }
+    const bool own = e.down && (edits(e, options_) || (!options_.readOnly && types(e)) || composes());
+    if (e.alt) { return own; }
+    return host_->input(e.down ? WM_KEYDOWN : WM_KEYUP, e.key, e.keyData).has_value() || own;
 }
 bool TextBox::on_pointer(const PointerEvent& e) {
     host_->sync();

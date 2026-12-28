@@ -4,6 +4,7 @@
 #include <composia/TextBox.hpp>
 #include <composia/Log.hpp>
 #include <composia/Lifetime.hpp>
+#include <algorithm>
 #include <cmath>
 #include <vector>
 #include "support/TestSupport.hpp"
@@ -312,6 +313,39 @@ int editing(const testing::Options& options) {
         require(edit->bounds().height == 48, "A new font size did not resize the editor");
     }
     {
+        // What the editor types and edits with is its own, though it changes nothing, or comes as a character.
+        auto edit = std::make_shared<TextBox>(TextBox::Options{.name = L"Keys"});
+        ElementTree tree{edit};
+        tree.set_viewport({200, 40});
+        require(tree.focus(edit.get()), "The editor did not take the focus");
+        const auto uses = [&](unsigned key, bool shift = false, bool control = false, bool alt = false) {
+            return tree.key({key, true, shift, control, alt});
+        };
+        require(uses('M') && uses('M', true) && uses(VK_SPACE) && uses(VK_NUMPAD5) && uses(VK_BACK) && uses(VK_PROCESSKEY),
+            "The editor left a key that it types with");
+        require(!uses(VK_F5) && !uses(VK_ESCAPE) && !uses(VK_RETURN) && !uses('M', false, true) && !uses('M', false, false, true) &&
+            !uses(VK_F5, false, true, true), "The editor took a key that types nothing");
+        const auto each = [&](std::initializer_list<unsigned> keys, bool shift, bool control) {
+            return static_cast<std::size_t>(std::ranges::count_if(keys, [&](unsigned key) { return uses(key, shift, control); }));
+        };
+        require(each({VK_LEFT, VK_RIGHT, VK_HOME, VK_END, VK_DELETE, VK_INSERT}, false, false) == 6 && uses(VK_LEFT, true, true) &&
+            each({'A', 'C', 'V', 'X', 'Y', 'Z', VK_BACK}, false, true) == 7, "The editor left a key that it edits with");
+        require(!each({'O', 'S'}, false, true) && !each({'C', 'Z'}, true, true) && !each({VK_UP, VK_DOWN, VK_PRIOR, VK_NEXT}, false, false) &&
+            !uses(VK_LEFT, false, false, true), "The editor took a key that it does not edit with");
+        // AltGr is Ctrl with Alt, where the keyboard has it.
+        if (const auto euro = VkKeyScanW(L'\u20ac'); euro != -1 && HIBYTE(euro) == 6) {
+            require(uses(LOBYTE(euro), false, true, true), "The editor left a character of AltGr");
+        }
+        edit->set_read_only(true);
+        require(!uses('M') && !uses(VK_SPACE) && !each({'V', 'X', 'Z'}, false, true) && each({'A', 'C'}, false, true) == 2,
+            "A read-only editor took keys to type, or left those to select and copy");
+        auto lines = std::make_shared<TextBox>(TextBox::Options{.name = L"Lines", .multiline = true});
+        ElementTree page{lines};
+        page.set_viewport({200, 80});
+        require(page.focus(lines.get()) && page.key({VK_UP, true}) && page.key({VK_NEXT, true}) && page.key({VK_RETURN, true}),
+            "An editor with several lines left the keys that move between them");
+    }
+    {
         const std::wstring sample = L"مرحبا e\u0301 日本語 \U0001F642";
         auto edit = std::make_shared<TextBox>(TextBox::Options{.name = L"Message", .multiline = true}, sample);
         require(edit->text() == sample, "Unicode document did not round trip");
@@ -608,6 +642,12 @@ int composition_input(const testing::Options& options) {
         if (inputError) { std::rethrow_exception(inputError); }
         if (clientError) { std::rethrow_exception(clientError); }
         require(box->composing() && !first->composing() && box->text() == L"にほん", "TSF preedit did not appear in the editor");
+        auto& tree = window.elements();
+        require(tree.key({VK_RETURN, true}) && tree.key({VK_ESCAPE, true}) && tree.key({VK_F5, true}) &&
+            tree.key({VK_TAB, true, false, true}) && box->composing(),
+            "The editor left keys of the input method to shortcuts");
+        require(!tree.key({VK_F4, true, false, false, true}) && !tree.key({VK_SPACE, true, false, false, true}) && !tree.key({VK_F10, true}) &&
+            !tree.key({VK_VOLUME_MUTE, true}), "The editor took a key of Windows during a composition");
         wil::com_ptr<ITextRangeProvider> span;
         THROW_IF_FAILED(peer->GetActiveComposition(span.put()));
         require(span && range_text(*span) == L"にほん", "The reader lost the composing text");
@@ -618,6 +658,7 @@ int composition_input(const testing::Options& options) {
                 "TSF commit reached the wrong field or lost preedit");
         THROW_IF_FAILED(peer->GetActiveComposition(span.put()));
         require(!span && !box->composing(), "A committed composition was still active");
+        require(!tree.key({VK_RETURN, true}) && !tree.key({VK_ESCAPE, true}), "The editor kept keys after the composition");
     }
     app.close();
     return 0;
