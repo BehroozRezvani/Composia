@@ -191,14 +191,14 @@ public:
     void group_resizes(const std::function<void()>& change);
 
 protected:
+    Window(Application&, std::wstring_view, int widthDip, int heightDip, HWND parent, DWORD extendedStyle, bool doubleClicks);
+    Window(Application&, std::wstring_view, int widthDip, int heightDip, HWND parent, const Options&, bool doubleClicks);
     // The window in this top-level window that has the focus, or gets it back when that is activated.
     [[nodiscard]] HWND focus_inside() const noexcept;
     // The window that this one last got the focus from. Null when it came from another application.
     [[nodiscard]] HWND focus_source() const noexcept { return focusSource_; }
     // Another number each time this window or one around it is shown.
     [[nodiscard]] unsigned showing() const noexcept;
-    Window(Application&, std::wstring_view, int widthDip, int heightDip, HWND parent, DWORD extendedStyle, bool doubleClicks);
-    Window(Application&, std::wstring_view, int widthDip, int heightDip, HWND parent, const Options&, bool doubleClicks);
     [[nodiscard]] HWND require_hwnd() const;
     virtual void on_graphics_recreated() {}
     // Runs when the system appearance changes (see Application::appearance), before the window
