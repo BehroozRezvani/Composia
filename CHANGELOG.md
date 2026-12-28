@@ -264,6 +264,8 @@ an intermediate checkout should assign the wheel fields by name.
   placed off the screen as well.
 - A popup that a handler showed again while it closed ignored `close`, and presses outside it, until
   the handlers were through.
+- A dropdown opened with a key showed no focus cue in its popup window until something repainted
+  the row. One whose rows could not be drawn stayed on the screen, though it did not count as open.
 - A `ContextMenu` that a handler closed, showed again or released while it was opening went on
   with the first showing.
 - A hover or focus handler that changed the layout, called at the end of an update, could leave

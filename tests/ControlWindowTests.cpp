@@ -858,9 +858,14 @@ int dropdown_window(const testing::Options& options) {
         flush(window);
         require(window.focus_element(*dropdown), "The dropdown did not take the focus");
         const float scale = window.scale();
+        std::optional<ui::State> first;   // How the current row is drawn first, which can be the only time.
+        dropdown->set_row_renderer([&](ScopedSurfaceDraw&, std::size_t i, std::wstring_view, layout::Size, ui::State s, const ui::StyleTokens&) {
+            if (i == 0 && !first) { first = s; }
+        });
         SendMessageW(window.hwnd(), WM_KEYDOWN, VK_F4, 0);
         auto* popup = dropdown->popup_window();
         require(dropdown->expanded() && popup && IsWindowVisible(popup->hwnd()), "F4 did not show the list in a popup window");
+        require(first && first->selected && first->focused && first->focusVisible, "The popup window opened without a focus cue");
         const auto box = dropdown->viewport_bounds();
         POINT origin{};
         ClientToScreen(window.hwnd(), &origin);
@@ -891,6 +896,27 @@ int dropdown_window(const testing::Options& options) {
         SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, trigger);
         require(pump_until([&] { return !dropdown->expanded(); }) && !IsWindowVisible(popup->hwnd()),
             "A press on the trigger reopened the list or left it open");
+
+        // A row that cannot be drawn ends the opening, and the next one starts afresh.
+        dropdown->set_row_renderer([](auto&&...) { throw std::runtime_error("Cannot draw"); });
+        require(testing::throws<std::runtime_error>([&] { dropdown->open(); }), "Opening hid the failure of a row renderer");
+        require(!dropdown->expanded() && !popup->is_open() && !IsWindowVisible(popup->hwnd()) && !dropdown->popup().parent(),
+            "A dropdown that failed to open left its popup window");
+        dropdown->set_row_renderer({});
+        require(dropdown->open() && popup->is_open(), "A dropdown did not open after a failure");
+        // The same while the popup window still reports that it closed.
+        bool failed{};
+        auto again = popup->on_closed([&](PopupWindow::CloseReason) {
+            if (std::exchange(failed, true)) { return; }
+            dropdown->set_row_renderer([](auto&&...) { throw std::runtime_error("Cannot draw"); });
+            require(testing::throws<std::runtime_error>([&] { dropdown->open(); }), "Opening again hid the failure of a row renderer");
+        });
+        dropdown->close();
+        window.rethrow_callback_error();
+        require(failed && !dropdown->expanded() && !popup->is_open() && !dropdown->popup().parent(),
+            "A dropdown that failed to open again left its popup window");
+        again.disconnect();
+        dropdown->set_row_renderer({});
 
         // The list must not float at an old screen position when the trigger moves.
         for (Element* moved : {static_cast<Element*>(dropdown.get()), root.get()}) {

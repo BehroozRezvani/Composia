@@ -264,6 +264,7 @@ void Picker::release_window() noexcept {
     window_.reset();
     scope_.reset();
     list_->cueWindow_ = nullptr;
+    list_->popupFocus_ = false;
 }
 ContextMenu::ContextMenu(std::wstring name, Items items, float rowHeight, float maxHeight, float width)
     : list_(std::make_shared<List>(std::move(name), std::move(items), rowHeight, maxHeight, ListRole::menu)),
@@ -459,19 +460,28 @@ bool Picker::open_window(ElementWindow& owner) {
     const float center = prepare_list({box.width, height}, align);
     list_->set_offset({});
     scope_->add(list_);
+    // Showing the window draws the rows, before the trigger counts as expanded.
     list_->cueWindow_ = &owner;
+    list_->popupFocus_ = true;
+    // If that fails, the popup window goes again, unless a handler has opened the picker meanwhile.
+    auto undo = wil::scope_exit([this, alive] {
+        if (!*alive || expanded()) { return; }
+        if (window_ && window_->is_open()) { window_->close(); } else { window_closed(); }
+    });
     anchor_ = owner.screen_bounds(*this, true);
     const layout::Size size{box.width + 2 * pad, height + 2 * edge};
     if (align) { window_->show_aligned(anchor_, size, edge + center); }
     else { window_->show_below(anchor_, size, pad ? PopupWindow::Below::leading : PopupWindow::Below::match_width); }
     if (!*alive || !window_ || !window_->is_open()) { return false; }
     set_expanded(true);
+    undo.release();
     if (auto i = list_->selected()) { list_->reveal(*i); }
     return *alive && expanded();
 }
 void Picker::window_closed() noexcept {
     try {
         list_->cueWindow_ = nullptr;
+        list_->popupFocus_ = false;
         set_expanded(false);
         if (scope_ && list_->parent() == scope_.get()) { scope_->remove(*list_); }
     } catch (...) { LOG_CAUGHT_EXCEPTION(); }
