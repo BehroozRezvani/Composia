@@ -745,7 +745,9 @@ LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam
     case WM_NCACTIVATE:
         return DefWindowProcW(handle, message, wparam, frame_ ? -1 : lparam);
     case WM_NCPAINT:
-        if (frame_) { return 0; }
+        // Suppressing non-client painting makes DWM stop handling the native
+        // caption buttons once the extended frame is on screen.
+        if (frame_ && !frame_->extended) { return 0; }
         return DefWindowProcW(handle, message, wparam, lparam);
     case WM_SIZE: {
         const auto prepared = std::exchange(prepared_, std::nullopt);
