@@ -1,8 +1,56 @@
 #include <composia/Window.hpp>
+#include <dwmapi.h>
 #include <algorithm>
 #include <cmath>
 
 namespace composia {
+namespace {
+int top_border(UINT dpi) {
+    return GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+}
+
+int caption_height(HWND handle) {
+    // The extended margin includes the invisible top of a maximized frame.
+    const auto dots = GetDpiForWindow(handle);
+    return GetSystemMetricsForDpi(SM_CYCAPTION, dots) + top_border(dots) * (IsZoomed(handle) ? 2 : 1) + 1;
+}
+
+bool caption(HWND handle) {
+    return (GetWindowLongPtrW(handle, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
+}
+}
+
+void Window::extend_frame(HWND handle) const {
+    const MARGINS margins{0, 0, caption(handle) ? caption_height(handle) : 0, 0};
+    // A compositor restart must not interrupt a DPI change.
+    LOG_IF_FAILED(DwmExtendFrameIntoClientArea(handle, &margins));
+}
+
+Window::TitleBarMetrics Window::title_bar_metrics() const {
+    if (!extended_frame()) { return {}; }
+    const auto handle = require_hwnd();
+    if (frame_->metrics) { return *frame_->metrics; }
+    if (!caption(handle)) { return {}; }
+    const auto dots = dpi();
+    const auto factor = scale();
+    const int border = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dots);
+    const bool sizing = GetWindowLongPtrW(handle, GWL_STYLE) & WS_THICKFRAME;
+    const int edge = sizing && !IsZoomed(handle) ? GetSystemMetricsForDpi(SM_CXSIZEFRAME, dots) + border : 0;
+    const int top = sizing ? top_border(dots) : 0;
+    // Before the first show or while minimized DWM can return an empty rectangle.
+    // Only use its size: its position can still reflect the previous window width.
+    RECT buttons{};
+    int width = 3 * MulDiv(46, dots, 96);
+    int height = caption_height(handle);
+    if (IsWindowVisible(handle) && !IsIconic(handle) &&
+        SUCCEEDED(DwmGetWindowAttribute(handle, DWMWA_CAPTION_BUTTON_BOUNDS, &buttons, sizeof(buttons))) &&
+        !IsRectEmpty(&buttons)) {
+        width = std::max<int>(width, buttons.right - buttons.left);
+        height = std::max<int>(height, buttons.bottom - buttons.top);
+    }
+    return frame_->metrics.emplace(TitleBarMetrics{height / factor,
+        {edge / factor, top / factor, (width + edge) / factor, 0}});
+}
 
 void Window::set_frame_hit_test(FrameHitTest hit) {
     (void)require_hwnd();
@@ -27,9 +75,11 @@ LRESULT Window::frame_hit(HWND handle, LPARAM position) const {
         if (point.y >= box.bottom - height) { return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM; }
         if (left || right) { return left ? HTLEFT : HTRIGHT; }
     }
+    if (frame_->extended && !caption(handle)) { return HTCLIENT; }
     // The test can replace itself, or close the window.
     const auto hit = frame_->hit;
-    return hit ? (*hit)(to_dips(point)) : HTCLIENT;
+    if (hit) { return (*hit)(to_dips(point)); }
+    return frame_->extended && point.y < caption_height(handle) ? HTCAPTION : HTCLIENT;
 }
 
 // Windows needs HTMAXBUTTON to offer Snap Layouts, but the application draws and activates
@@ -54,7 +104,7 @@ void Window::translate_caption_input(HWND handle, UINT& message, WPARAM& wparam,
 
 void Window::set_shape(std::span<const layout::Rect> rectangles) {
     (void)require_hwnd();
-    THROW_HR_IF(E_INVALIDARG, !frame_);
+    THROW_HR_IF(E_INVALIDARG, !frame_ || frame_->extended);
     if (std::ranges::equal(frame_->shape, rectangles)) { return; }
     std::vector<layout::Rect> previous{rectangles.begin(), rectangles.end()};
     previous.swap(frame_->shape);

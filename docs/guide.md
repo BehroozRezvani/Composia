@@ -146,6 +146,67 @@ After the native window is destroyed, by `DestroyWindow`, with its parent, or by
 `Window` destructor, `hwnd()` is null, `dpi()` is zero, and operations that need the
 window throw `HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE)`.
 
+### Extending content into the title bar
+
+Use `Window::Frame::extended` for a search box or other commands beside the
+Windows minimize, maximize and close buttons. Windows draws those buttons and
+handles their input, including Snap Layouts on Windows 11. The application draws
+the rest of the title bar. The title passed to the constructor still names the
+window for the taskbar and accessibility.
+
+Give `ElementWindow` a dedicated title bar at the top of the client area. Put
+your own layout inside it. In this example `search` is an ordinary focusable
+element, such as a `TextBox`, and `body` holds the rest of the window.
+
+```cpp
+using namespace composia;
+auto root = std::make_shared<Element>(ElementLayout{.kind = ElementLayout::Kind::flex});
+auto bar = std::make_shared<Element>();
+auto row = std::make_shared<Element>(ElementLayout{
+    .kind = ElementLayout::Kind::stack, .axis = layout::Axis::horizontal,
+    .gap = 12, .padding = {12, 4, 12, 4}, .crossAlign = layout::Align::center});
+auto title = std::make_shared<Text>(L"Library");
+row->set_hit_testable(false);
+title->set_hit_testable(false);
+row->add(title);
+search->set_preferred_size({220, 32});
+row->add(search);
+bar->add(row);
+root->add(bar);
+body->set_flex_grow(1);
+root->add(body);
+
+Window::Options options;
+options.frame = Window::Frame::extended;
+ElementWindow window{app, L"Library", 720, 480, root, options};
+window.set_title_bar(bar);
+window.show();
+```
+
+The bar itself drags the window. The row and title let hits through to the bar,
+while the search box takes input as it does in the body. Leave some space to
+drag at the narrowest supported width. Composia manages the bar's overlay
+layout, padding, preferred size and shrink setting. The tree owns the bar.
+Calling `set_title_bar({})` clears the designation and restores the default
+drag region. It leaves the old element and its layout in place.
+
+For custom drawing, `Window::title_bar_metrics()` gives the minimum height
+and padding in client DIPs. Read them on resize. Leave the padding clear for
+the system buttons and resize edges, including the strip above the work area
+when maximized. `CompositionWindowTarget::render` keeps the button area
+transparent even when the canvas background is opaque. Keep other visuals,
+child windows and any fill behind the canvas out of that area. Use
+`set_dark_title_bar` to match the native buttons to a dark app.
+
+With no designated bar, empty space in the top strip drags by default. For
+custom regions, `set_frame_hit_test` can return `HTCLIENT` over app controls,
+`HTSYSMENU` over an app icon and `HTCAPTION` over drag regions. The system
+buttons and resize edges always take precedence. For full screen remove
+`WS_OVERLAPPEDWINDOW` from the saved style and use `SWP_FRAMECHANGED`. The
+metrics become zero while `WS_CAPTION` is absent. Collapse your own bar too
+if you want to hide its content. Restore the style and apply the frame change
+again to bring the buttons back.
+
 ### Borderless windows
 
 An `ElementWindow` starts with a transparent canvas. Give it a borderless frame to

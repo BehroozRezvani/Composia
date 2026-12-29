@@ -110,6 +110,148 @@ int frame(const testing::Options& options) {
     return 0;
 }
 
+int extended(const testing::Options& options) {
+    Application app{options.warp};
+    Window::Options settings;
+    settings.frame = Window::Frame::extended;
+    struct Root : Element {
+        Root() : Element(ElementLayout{ElementLayout::Kind::stack}) {}
+        bool hitDuringPaint{};
+        bool on_context_menu(const ContextMenuEvent&) override { return true; }
+        void paint(ScopedSurfaceDraw&) override {
+            // Asking Windows which window is under a point can send this synchronously.
+            const auto hwnd = host_window()->hwnd();
+            POINT p{120, 40};
+            THROW_IF_WIN32_BOOL_FALSE(ClientToScreen(hwnd, &p));
+            SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(p.x, p.y));
+            if (!hitDuringPaint) { SendMessageW(hwnd, WM_THEMECHANGED, 0, 0); }
+            hitDuringPaint = true;
+        }
+    };
+    struct Host : ElementWindow {
+        using ElementWindow::ElementWindow;
+        using ElementWindow::on_message;   // Check routing without opening a modal system menu.
+    };
+    auto root = std::make_shared<Root>();
+    auto bar = std::make_shared<Element>();
+    auto row = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack, layout::Axis::horizontal});
+    row->set_hit_testable(false);
+    auto command = std::make_shared<Element>();
+    command->set_focusable(true);
+    command->set_preferred_size({80, 32});
+    row->add(command);
+    bar->add(row);
+    root->add(bar);
+    Host window{app, L"Title bar", 540, 240, root, settings};
+    const auto handle = window.hwnd();
+    require(testing::rejects(E_INVALIDARG, [&] { window.set_shape({}); }) &&
+        testing::rejects(E_INVALIDARG, [&] { window.set_title_bar(std::make_shared<Element>()); }),
+        "An extended frame accepted a shape or a foreign title bar");
+    window.set_title_bar(bar);
+    window.elements().set_background(0xeeeeee);
+    window.show(SW_SHOWNOACTIVATE);
+    const auto hit = [&](LONG x, LONG y) {
+        return SendMessageW(handle, WM_NCHITTEST, 0, MAKELPARAM(x, y));
+    };
+    const auto check = [&] {
+        UpdateWindow(handle);
+        window.rethrow_callback_error();
+        const auto metrics = window.title_bar_metrics();
+        require(metrics.height > metrics.padding.top && metrics.padding.right > 0, "No room for native caption buttons");
+        TITLEBARINFOEX info{};
+        info.cbSize = sizeof(info);
+        SendMessageW(handle, WM_GETTITLEBARINFOEX, 0, reinterpret_cast<LPARAM>(&info));
+        const auto content = window.screen_bounds(*row);
+        const auto control = window.screen_bounds(*command);
+        const auto middle = (control.top + control.bottom) / 2;
+        require(hit((control.left + control.right) / 2, middle) == HTCLIENT &&
+            hit(content.right - 10, middle) == HTCAPTION && hit(content.left + 10, content.bottom + 10) == HTCLIENT,
+            "A title bar child, drag region or the body took the wrong input");
+        require(content.right <= info.rgrect[2].left, "Title bar content overlaps caption buttons");
+        const auto menu = [&](LPARAM p) {
+            return window.on_message(WM_CONTEXTMENU, reinterpret_cast<WPARAM>(handle), p).has_value();
+        };
+        require(!menu(MAKELPARAM(content.right - 10, middle)) && menu(MAKELPARAM(control.left + 8, middle)),
+            "The application took the system menu or lost a client context menu");
+        POINT pixel{(info.rgrect[3].left + info.rgrect[3].right) / 2, middle};
+        THROW_IF_WIN32_BOOL_FALSE(ScreenToClient(handle, &pixel));
+        const auto& surface = window.composition_target().surface();
+        require(!testing::surface_pixel(app, surface, pixel.x, pixel.y).a &&
+            testing::surface_pixel(app, surface, 20, pixel.y).a == 255,
+            "Opaque title bar content concealed a native caption button or lost its background");
+        for (auto [index, code] : {std::pair{2, HTMINBUTTON}, {3, HTMAXBUTTON}, {5, HTCLOSE}}) {
+            const auto& rect = info.rgrect[index];
+            require(!IsRectEmpty(&rect) && hit((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2) == code,
+                "Windows did not handle a native caption button");
+        }
+    };
+    check();
+    require(root->hitDuringPaint, "Missing reentrant hit test");
+    require(window.elements().focus(command.get()), "Title bar child could not take focus");
+    window.show(SW_HIDE);
+    window.show(SW_SHOWNOACTIVATE);
+    check();
+    window.set_synchronized_resize(true);
+    window.show(SW_MAXIMIZE);
+    check();
+    // Removing WS_OVERLAPPEDWINDOW leaves WS_MAXIMIZE set. Full screen must
+    // still reach past the work area to the bounds of the whole monitor.
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    THROW_IF_WIN32_BOOL_FALSE(GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &monitor));
+    const auto zoom = GetWindowLongPtrW(handle, GWL_STYLE);
+    const auto place = [&](LONG_PTR style, const RECT& r) {
+        SetWindowLongPtrW(handle, GWL_STYLE, style);
+        THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(handle, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED));
+    };
+    RECT previous{}, client{};
+    THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(handle, &previous));
+    place(zoom & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW), monitor.rcMonitor);
+    THROW_IF_WIN32_BOOL_FALSE(GetClientRect(handle, &client));
+    MapWindowPoints(handle, nullptr, reinterpret_cast<POINT*>(&client), 2);
+    require(EqualRect(&client, &monitor.rcMonitor) && !window.title_bar_metrics().height,
+        "Full screen from maximized stopped at the work area");
+    place(zoom, previous);
+    check();
+    window.show(SW_RESTORE);
+    app.graphics().recreate();
+    check();
+    const auto style = GetWindowLongPtrW(handle, GWL_STYLE);
+    const auto change = [&](LONG_PTR value) {
+        SetWindowLongPtrW(handle, GWL_STYLE, value);
+        THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(handle, nullptr, 0, 0, 0, 0,
+            SWP_FRAMECHANGED | SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
+    };
+    change(style & ~static_cast<LONG_PTR>(WS_CAPTION));
+    POINT origin{};
+    THROW_IF_WIN32_BOOL_FALSE(ClientToScreen(handle, &origin));
+    require(hit(origin.x, origin.y) == HTTOPLEFT, "Removing the caption disabled sizing");
+    change(style & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW));
+    require(!window.title_bar_metrics().height && hit(origin.x + 240, origin.y + 12) == HTCLIENT,
+        "Full screen retained the caption");
+    change(style);
+    check();
+    root->remove(*bar);
+    std::weak_ptr<Element> released = bar;
+    bar.reset();
+    require(released.expired(), "The window kept the title bar alive");
+    THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(handle, nullptr, 0, 0, 580, 280, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
+    origin = {};
+    THROW_IF_WIN32_BOOL_FALSE(ClientToScreen(handle, &origin));
+    require(hit(origin.x + 100, origin.y + MulDiv(20, window.dpi(), 96)) == HTCAPTION,
+        "Removing the title bar left no drag region");
+    window.set_title_bar({});
+    window.set_frame_hit_test([&](layout::Point) {
+        THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(handle));
+        return HTCLIENT;
+    });
+    SendMessageW(handle, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(handle), MAKELPARAM(origin.x + 150, origin.y + 80));
+    require(!window.hwnd(), "Context-menu hit test did not close the window");
+    window.rethrow_callback_error();
+    return 0;
+}
+
 int backdrop(const testing::Options& options) {
     Application app{options.warp};
     Window native{app, L"Native content", 240, 120};
@@ -199,5 +341,5 @@ int transparent(const testing::Options& options) {
 }
 
 int main(int argc, char** argv) {
-    return testing::run(argc, argv, {{"frame", frame}, {"transparent", transparent}, {"backdrop", backdrop}});
+    return testing::run(argc, argv, {{"frame", frame}, {"extended", extended}, {"transparent", transparent}, {"backdrop", backdrop}});
 }

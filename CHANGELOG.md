@@ -13,6 +13,10 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Added
 
+- `Window::Frame::extended` gives applications room in the title bar while Windows
+  keeps the caption buttons. Use `ElementWindow::set_title_bar` with a retained
+  element or `Window::title_bar_metrics` for custom layout. The standard Windows
+  frame remains the default.
 - `Window::set_minimum_size` sets the smallest client size in DIPs, in place of an answer to
   `WM_GETMINMAXINFO`. That one counts the frame, in pixels of a DPI that changes.
 - `List::set_default_row_height` changes the height of all rows without an `Items::height` that
@@ -270,6 +274,8 @@ an intermediate checkout should assign the wheel fields by name.
   after a resize.
 - A resizable custom frame kept its resize edges after the application removed `WS_THICKFRAME`
   for full screen, and they took the pointer at the edges of the screen.
+- Entering full screen directly from a maximized resizable custom frame could leave
+  the client clipped to the work area even after removing `WS_OVERLAPPEDWINDOW`.
 - Tab started over from the top of the window after the focused element, or a native field in a
   `HostedWindow`, had been disabled, collapsed, removed or clipped away. It now goes on from
   where the element was. The window no longer focuses another element in place of the field.
