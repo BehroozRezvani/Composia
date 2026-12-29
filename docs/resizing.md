@@ -61,28 +61,66 @@ update. Those actions can expose partially changed native windows or delay the U
 
 ## Keep the content with the edge of the window
 
-Windows shows a new size before the application has heard of it. Content laid out from the right
-or the bottom then trails behind a dragged edge, and jumps when the window is maximized. A
-top-level window with composition content can prepare each size instead:
+Windows can show a new size before the application paints it. Content laid out from the right
+or the bottom then trails behind a dragged edge. Composia prepares each size automatically for
+resizable top-level windows created with `Window::Content::composition`. This includes an
+ordinary `ElementWindow` with a standard, extended or resizable borderless frame.
+
+The choice follows `WS_THICKFRAME` at creation and survives a switch to full screen. Fixed
+windows and popups skip the wait so that a change such as opening a menu stays immediate.
+Child panes follow their host. Native content and windows created with raw extended styles
+keep their existing timing. Check `window.synchronized_resize()` to see the selected mode.
+
+### Check resize handlers when upgrading
+
+Use `client_pixels()` or `client_bounds()` to lay out content. During a synchronized resize,
+`on_resize`, layout and painting run while Windows is still asking for the new frame.
+`GetClientRect`, `GetWindowRect` and conversions to screen coordinates still describe the old
+window. Move layout from a raw `WM_SIZE` handler to `on_resize` so it runs before painting.
+Move composition drawing from a raw `WM_PAINT` handler to `on_paint`. Composia can paint a
+prepared size directly and validate the area without sending a `WM_PAINT` message.
+Place other top-level windows from `WM_WINDOWPOSCHANGED`. Independent renderers such as
+`SwapChainSurface` present on their own schedule. If a renderer needs the new native size in
+`on_resize`, opt out in the constructor before showing the window.
 
 ```cpp
 MainWindow::MainWindow(composia::Application& app)
     : ElementWindow(app, L"Notes", 960, 640, build_content()) {
-    set_synchronized_resize(true);
+    set_synchronized_resize(false);
 }
 ```
 
-`on_resize`, layout and painting then run as an update of their own while Windows still asks for
-the new frame. Composia waits for the compositor to begin a frame and commits right before the
-size takes effect. Handlers keep using `client_pixels()` and `client_bounds()`, which already
-give the next size. `GetClientRect`, `GetWindowRect` and conversions to screen coordinates still
-give the current one, so place other top-level windows from `WM_WINDOWPOSCHANGED`. Shared panes
-are prepared with the window. A native window in a `HostedWindow` moves once its parent has the
-size. The first showing and the sizes of a hidden window are not prepared.
+An explicit `true` still works, including for a fixed top-level composition window. Calling the
+setter on a child or a window created without `WS_EX_NOREDIRECTIONBITMAP` throws `E_INVALIDARG`.
 
-The compositor clock needs Windows 11. Windows 10 commits without the wait. HWND geometry and
-composition remain separate systems, so a size that takes longer than a frame to paint can still
-show for a moment without its content.
+### Frame timing
+
+Composia prepares shared panes with the window. A native window in a `HostedWindow` moves once
+its parent has the size. The first showing and the sizes of a hidden window are not prepared.
+
+If `on_paint` invalidates its own window to request the next animation frame, Composia leaves
+that request for `WM_PAINT` after the size takes effect. An explicit `Application::update`
+still requires painting to finish. Continually invalidating during that update is an error.
+
+On Windows 11, Composia waits up to 20 ms for the compositor to begin a frame after painting,
+then commits right before the size takes effect. Windows 10 commits without the wait. HWND
+geometry and composition remain separate systems. Even after a successful wait, a commit can
+span a frame boundary and the content and edge can move one frame apart. At 160 Hz a frame
+lasts only 6.25 ms. Slow layout or painting can also reduce how often the window changes size.
+Keep disk access and other slow work out of both callbacks.
+
+During an interactive drag, a synchronized shared top-level target can fit its canvas to
+the live client area between paints. If a frame is missed, the image can stretch briefly
+as the edge moves. At the intended size the surface matches the client pixel for pixel.
+Child panes, standalone targets and surfaces explicitly sized with `resize` keep their own
+dimensions. When painting a root with additional visuals, including a `HostedVisual`,
+Composia keeps an explicit size for expressions and custom layout. If you insert an overlay
+directly during a drag, invalidate the window so the next paint accounts for it.
+
+Use `CompositionWindowTarget::logical_size()` for the prepared size in DIPs. When the canvas
+alone follows the frame, the root and canvas use `RelativeSizeAdjustment` and their base
+`Size()` is zero. Composia restores the explicit size at `WM_EXITSIZEMOVE`. Start captures
+of the root visual outside a drag, or opt out if the base size must always be available.
 
 Some changes pass through more than one size, such as from full screen back to a maximized
 window. Group them:
@@ -131,7 +169,8 @@ arbitrary native controls, external renderers or long-running application callba
 
 ## Regression coverage
 
-`resize-*` tests cover synchronized sizes: what handlers see and when, one paint for each size,
+`resize-*` tests cover the default and opt-out, what handlers see and when, requests for the
+next animation frame, one paint per drag step on standard and extended frames,
 maximizing, minimizing, hidden windows, DPI messages, nested sizes, failures, closing, updates,
 grouped sizes, hosted windows and window shapes.
 

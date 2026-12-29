@@ -197,7 +197,6 @@ int extended(const testing::Options& options) {
     window.show(SW_HIDE);
     window.show(SW_SHOWNOACTIVATE);
     check();
-    window.set_synchronized_resize(true);
     window.show(SW_MAXIMIZE);
     check();
     // Removing WS_OVERLAPPEDWINDOW leaves WS_MAXIMIZE set. Full screen must

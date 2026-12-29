@@ -2,6 +2,7 @@
 #include <composia/ElementWindow.hpp>
 #include <composia/HostedWindow.hpp>
 #include <composia/NativeControl.hpp>
+#include <composia/PopupWindow.hpp>
 #include <composia/ScopedSurfaceDraw.hpp>
 #include "support/TestSupport.hpp"
 #include "TestHooks.hpp"
@@ -92,14 +93,15 @@ struct Reader final : Element {
 
 int content(const testing::Options& options) {
     Application app{options.warp};
-    for (const auto frame : {Window::Frame::standard, Window::Frame::resizable_borderless}) {
+    for (const auto frame : {Window::Frame::standard, Window::Frame::extended, Window::Frame::resizable_borderless}) {
         Sheet sheet{app, frame};
         const auto hwnd = sheet.hwnd();
         sheet.show(SW_SHOWNOACTIVATE);
         sheet.settle();
-        const auto check = [&](const std::function<void()>& act, bool ahead) {
+        const auto check = [&](const std::function<void()>& act, bool ahead, bool fit = false) {
             sheet.forget();
             const auto before = applied(hwnd);
+            const auto maximized = IsZoomed(hwnd);
             std::vector<Sheet::Resize> waits;   // What was drawn then, and the size of the window
             bool committed{};
             const Waiting waiting{[&] {
@@ -118,17 +120,48 @@ int content(const testing::Options& options) {
             require(same(arrival.drawn, after) == ahead && (!ahead || arrival.committed), "The content did not come before the size");
             require(sheet.paints.size() == (ahead ? 1 : 0), "The content was painted more than once before the size");
             sheet.settle();
+            const auto& target = sheet.composition_target();
+            const auto units = fit ? 1.0f / sheet.scale() : 0.0f;
+            const auto size = fit ? numerics::float2{} : target.logical_size();
+            const auto fill = fit ? 1.0f : 0.0f;
+            require(sheet.synchronized_resize() == ahead && target.root().Size() == size && target.canvas().Size() == size &&
+                target.root().RelativeSizeAdjustment() == numerics::float2{units, units} &&
+                target.canvas().RelativeSizeAdjustment() == numerics::float2{fill, fill},
+                "The content did not follow its frame in the selected resize mode");
             require(same(sheet.drawn(), after) && !sheet.paints.empty() &&
                 std::ranges::all_of(sheet.paints, [&](SIZE size) { return same(size, after); }), "The content was painted at another size");
-            // Windows can give a borderless window a region of its own afterwards, and ask for the content again.
-            require(frame != Window::Frame::standard || sheet.paints.size() == 1, "The content was painted again");
+            // Windows can change the region of a borderless window. Maximizing or restoring
+            // an extended frame also refreshes the title bar after the size takes effect.
+            if (frame == Window::Frame::standard || (frame == Window::Frame::extended && maximized == IsZoomed(hwnd))) {
+                require(sheet.paints.size() == 1, "The content was painted again");
+            }
             require(same(sheet.client_pixels(), after), "The window kept a size that was only prepared");
         };
         const std::array changes{SIZE{60, 40}, SIZE{-90, 10}, SIZE{-10, -60}};
+        auto& target = sheet.composition_target();
+        require(target.root().Size() == target.logical_size(), "The initial root lost its size");
+        SendMessageW(hwnd, WM_ENTERSIZEMOVE, 0, 0);
+        for (const auto by : changes) { check([&] { change(hwnd, by); }, true, true); }
+        target.resize({240, 180}, 144);
+        require(target.root().Size() == numerics::float2{160, 120} && target.canvas().Size() == target.root().Size() &&
+            target.root().RelativeSizeAdjustment() == numerics::float2{} && target.canvas().RelativeSizeAdjustment() == numerics::float2{},
+            "An explicit surface size was stretched to the window");
+        sheet.invalidate();
+        sheet.settle();
+
+        sheet.set_synchronized_resize(false);
         for (const auto by : changes) { check([&] { change(hwnd, by); }, false); }
 
         sheet.set_synchronized_resize(true);
-        for (const auto by : changes) { check([&] { change(hwnd, by); }, true); }
+        const auto overlay = app.compositor().CreateSpriteVisual();
+        target.root().Children().InsertAtTop(overlay);
+        check([&] { change(hwnd, {10, 20}); }, true);
+        target.root().Children().Remove(overlay);
+        for (const auto by : changes) { check([&] { change(hwnd, by); }, true, true); }
+        SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0);
+        require(target.root().Size() == target.logical_size() && target.canvas().Size() == target.logical_size() &&
+            target.root().RelativeSizeAdjustment() == numerics::float2{} && target.canvas().RelativeSizeAdjustment() == numerics::float2{},
+            "The root kept its relative size after the drag");
         check([&] { sheet.show(SW_MAXIMIZE); }, true);
         check([&] { sheet.show(SW_RESTORE); }, true);
         // Windows sends a size again that has not changed. Its content can depend on more than that.
@@ -165,9 +198,46 @@ int content(const testing::Options& options) {
         check([&] { change(hwnd, {-20, 20}); }, false);
     }
 
+    // A painter may request its next animation frame while drawing this one.
+    {
+        Sheet sheet{app};
+        sheet.show(SW_SHOWNOACTIVATE);
+        sheet.settle();
+        sheet.forget();
+        sheet.painting = [&] { sheet.invalidate(); };
+        change(sheet.hwnd(), {32, 18});
+        sheet.rethrow_callback_error();
+        const auto paints = sheet.paints.size();
+        require(paints == 1 && sheet.resizes.size() == 1 && same(sheet.arrivals.at(0).drawn, applied(sheet.hwnd())),
+            "A painter requesting its next frame stalled resize");
+        sheet.painting = {};
+        sheet.settle();
+        require(sheet.paints.size() > paints, "The next animation frame was lost");
+    }
     Window native{app, L"Native content", 240, 120};
     Sheet parent{app};
     Window child{app, L"Pane", 40, 20, Window::Content::composition, parent.hwnd()};
+    parent.show(SW_SHOWNOACTIVATE);
+    parent.settle();
+    Sheet fixed{app, Window::Frame::borderless};
+    Window raw{app, L"Custom rendering", 240, 120, nullptr, WS_EX_NOREDIRECTIONBITMAP};
+    ElementWindow menu{app, L"Native menu", 240, 120, Window::Content::native, std::make_shared<Element>()};
+    PopupWindow popup{parent, std::make_shared<Element>(), L"Suggestions",
+        {.activation = PopupWindow::Activation::keep_owner_focus}};
+    unsigned waits{};
+    const Waiting waiting{[&] { ++waits; }};
+    for (Window* window : std::array<Window*, 5>{&native, &child, &fixed, &raw, &menu}) {
+        window->show(SW_SHOWNOACTIVATE);
+        change(window->hwnd(), {20, 10});
+        window->rethrow_callback_error();
+    }
+    popup.show_at({40, 40}, {180, 80});
+    popup.show_at({40, 40}, {180, 120});
+    popup.close();
+    require(!waits, "A child, popup, fixed or native window waited for a frame by default");
+    fixed.set_synchronized_resize(true);
+    change(fixed.hwnd(), {20, 10});
+    require(waits == 1, "A fixed composition window could not opt in");
     require(testing::rejects(E_INVALIDARG, [&] { native.set_synchronized_resize(true); }) &&
         testing::rejects(E_INVALIDARG, [&] { child.set_synchronized_resize(true); }), "A window without content of its own was accepted");
     THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(parent.hwnd()));
@@ -484,6 +554,8 @@ int children(const testing::Options& options) {
         };
         change(sheet.hwnd(), {by, 0});
         require(applied(pane.hwnd()).cx == width + by && painted == width + by && pane.whole, "A pane was not painted with the content around it");
+        require(pane.target.root().Size() == pane.target.logical_size() && pane.target.canvas().RelativeSizeAdjustment() == numerics::float2{},
+            "A child canvas was fitted to the top-level frame");
         require(place == before, "A native control moved before the window had its size");
         sheet.settle();
         require(left(edit.hwnd()) == before + by, "A native control did not follow");
@@ -549,7 +621,6 @@ int plain(const testing::Options& options) {
     };
     Application app{options.warp};
     Plain window{app};
-    window.set_synchronized_resize(true);
     window.show(SW_SHOWNOACTIVATE);
     UpdateWindow(window.hwnd());
     for (const auto by : {SIZE{60, 40}, SIZE{-90, -10}}) {

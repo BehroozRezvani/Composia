@@ -185,6 +185,9 @@ Window::Window(Application& application, std::wstring_view title, int widthDip, 
     }
     reportedEnabled_ = enabled();
     application_.attach(*this);
+    // Pick the default once, after creation and its possible DPI correction.
+    // A trip through full screen can temporarily remove WS_THICKFRAME.
+    synchronized_ = topLevel_ && options.content == Content::composition && (style & WS_THICKFRAME);
 }
 
 Window::~Window() {
@@ -358,7 +361,8 @@ bool Window::set_backdrop(Backdrop backdrop) {
 
 void Window::set_synchronized_resize(bool enabled) {
     (void)require_hwnd();
-    THROW_HR_IF(E_INVALIDARG, !topLevel_ || !unredirected_);
+    THROW_HR_IF_MSG(E_INVALIDARG, !topLevel_, "Set synchronized resize on the top-level window, not a child pane");
+    THROW_HR_IF_MSG(E_INVALIDARG, !unredirected_, "Synchronized resize needs Window::Content::composition at creation");
     synchronized_ = enabled;
     if (!enabled) { next_.reset(); prepared_.reset(); }
 }

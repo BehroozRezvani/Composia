@@ -57,7 +57,7 @@ public:
 private:
     CompositionWindowTarget target;
 ${lesson.members ? indent(lesson.members, 4) + '\n' : ''}
-    void on_resize() override { application().update(*this, [] {}); }
+    void on_resize() override { invalidate(); }
     void on_paint() override {
 ${lesson.beforePaint ? indent(lesson.beforePaint, 8) + '\n' : ''}        target.render(*this, ${paint?.includes('application()') ? '[this]' : '[]'}(ScopedSurfaceDraw& draw, numerics::float2) {
 ${clear}${paint ? indent(paint, 12) + '\n' : ''}        });

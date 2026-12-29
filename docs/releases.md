@@ -33,6 +33,16 @@ can link `Composia::Controls` alone, which brings in UI. The umbrella
 `<composia/Controls.hpp>` still works. For smaller dependencies, include
 `Command.hpp`, `Control.hpp`, `List.hpp` or `Picker.hpp` from `composia/`.
 
+Resizable top-level windows created with `Window::Content::composition` now
+[prepare content before Windows applies a size](resizing.md#keep-the-content-with-the-edge-of-the-window).
+This includes the default `ElementWindow`. Move layout from `WM_SIZE` to
+`on_resize` and composition drawing from `WM_PAINT` to `on_paint`.
+Replace calls to `GetClientRect` in these handlers with `client_pixels()` or `client_bounds()` and
+read screen coordinates at `WM_WINDOWPOSCHANGED`. If a handler needs the
+previous callback timing, call `set_synchronized_resize(false)` before showing
+the window. On a shared top-level target, read `logical_size()` for the size in
+DIPs. The root and canvas can now size themselves relative to the window during a drag.
+
 In 0.4 a control inherits its palette until given its own. Pass an explicit
 `StyleTokens` value where a 0.3 call used a bare braced initializer.
 This code builds on both versions.

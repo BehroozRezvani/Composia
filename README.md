@@ -49,7 +49,7 @@ public:
           target_(*this, composia::CompositionWindowTarget::Hosting::shared) {}
 
 private:
-    void on_resize() override { application().update(*this, [] {}); }
+    void on_resize() override { invalidate(); }
     void on_paint() override {
         target_.render(*this, [](composia::ScopedSurfaceDraw& draw, composia::numerics::float2 size) {
             draw.context()->Clear(D2D1::ColorF(0x101923));
