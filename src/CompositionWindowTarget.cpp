@@ -268,7 +268,20 @@ bool CompositionWindowTarget::render_at_size(Window& window, SIZE pixels, const 
         if (update) { draw.emplace(surface_, graphics, dpi, *update); }
         else { draw.emplace(surface_, graphics, dpi); }
         draw->window_ = &window;
+        const auto title = window.title_bar_metrics();
+        D2D1_MATRIX_3X2_F transform{};
+        if (title.height > 0) { draw->context()->GetTransform(&transform); }
         paint(*draw, logicalSize_);
+        if (title.height > 0) {
+            // The system caption is behind the Composition canvas. An opaque
+            // application background must not paint over the native buttons.
+            auto* dc = draw->context().get();
+            dc->SetTransform(transform);
+            dc->PushAxisAlignedClip({logicalSize_.x - title.padding.right, 0, logicalSize_.x, title.height},
+                D2D1_ANTIALIAS_MODE_ALIASED);
+            dc->Clear(D2D1::ColorF(0, 0.0f));
+            dc->PopAxisAlignedClip();
+        }
         draw->finish();
         complete_ = true;
         generation_ = graphics.generation();

@@ -59,6 +59,12 @@ Element* tooltip_owner(Element* element) {
     while (element && element->tooltip().empty()) { element = element->parent(); }
     return element;
 }
+
+bool in_tree(const Element& element, const ElementTree& tree) noexcept {
+    const auto* top = &element;
+    while (top->parent()) { top = top->parent(); }
+    return top == &tree.root();
+}
 }
 
 ElementWindow::ElementWindow(Application& app, std::wstring_view title, int widthDip, int heightDip,
@@ -195,10 +201,38 @@ void ElementWindow::hand_focus_to_hosted_window() {
     if (auto* hosted = dynamic_cast<HostedWindow*>(tree_.focused()); hosted && focused()) { hosted->take_focus(); }
 }
 
+void ElementWindow::set_title_bar(const std::shared_ptr<Element>& bar) {
+    (void)require_hwnd();
+    THROW_HR_IF(E_INVALIDARG, !extended_frame() || (bar && !in_tree(*bar, tree_)));
+    if (!bar) {
+        titleBar_.reset();
+        set_frame_hit_test({});
+        return;
+    }
+    titleBar_ = bar;
+    layout_title_bar();
+    set_frame_hit_test([this](layout::Point point) {
+        // A synchronous hit test can interrupt measurement, paint or teardown.
+        if (!tree_.window_ || tree_.traversing_ || tree_.releasing_) { return HTCLIENT; }
+        const auto host = titleBar_.lock();
+        if (!host || !in_tree(*host, tree_)) {
+            return point.y < title_bar_metrics().height ? HTCAPTION : HTCLIENT;
+        }
+        return tree_.hit_test(point) == host.get() ? HTCAPTION : HTCLIENT;
+    });
+}
+
+void ElementWindow::layout_title_bar() {
+    const auto host = titleBar_.lock();
+    if (!host || !in_tree(*host, tree_)) { return; }
+    const auto metrics = title_bar_metrics();
+    host->set_layout({.padding = metrics.padding});
+    host->set_preferred_size({0, metrics.height});
+    host->set_flex_shrink(false);
+}
+
 RECT ElementWindow::screen_bounds(const Element& element, bool clipped) const {
-    const auto* top = &element;
-    while (top->parent()) { top = top->parent(); }
-    if (!hwnd() || top != &tree_.root()) { return {}; }
+    if (!hwnd() || !in_tree(element, tree_)) { return {}; }
     const auto box = element.viewport_bounds(clipped);
     const auto factor = scale();
     RECT bounds{std::lround(box.x * factor), std::lround(box.y * factor),
@@ -243,6 +277,7 @@ void ElementWindow::set_damage_expander(DamageExpander expand) {
 }
 
 void ElementWindow::on_resize() {
+    if (extended_frame()) { layout_title_bar(); }
     const auto b = client_bounds();
     tree_.set_viewport({b.width, b.height});
     tree_.place_windows();
@@ -346,6 +381,14 @@ void ElementWindow::on_focus(bool value) {
 }
 
 std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LPARAM lparam) {
+    if (extended_frame() && hwnd() && (message == WM_SETTINGCHANGE || message == WM_THEMECHANGED ||
+        message == WM_DWMCOMPOSITIONCHANGED || (message == WM_WINDOWPOSCHANGED &&
+            (reinterpret_cast<WINDOWPOS*>(lparam)->flags & (SWP_SHOWWINDOW | SWP_FRAMECHANGED))))) {
+        // A settings notification can interrupt measurement or painting.
+        if (tree_.traversing_) { request_frame(); }
+        else { layout_title_bar(); }
+        invalidate();
+    }
     if (automation_ && (message == WM_WINDOWPOSCHANGED || message == WM_SHOWWINDOW)) {
         automation_->geometryDirty = true;
         tree_.schedule();
@@ -353,8 +396,11 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
     if (message == WM_GETOBJECT && static_cast<LONG>(lparam) == UiaRootObjectId) { ElementAutomation::attach(*this); }
     if (message == update_message()) {
         const bool frame = std::exchange(frameRequested_, false);
+        if (frame && extended_frame()) { layout_title_bar(); }
         const auto region = tree_.take_dirty_bounds();
         if (!hwnd()) { return 0; }   // Closed by a handler of the layout.
+        // A request made while measuring shared the update just consumed.
+        if (frameRequested_) { tree_.schedule(); }
         if (region) { invalidate(*region); }
         tree_.place_windows();
         if (!hwnd()) { return 0; }
@@ -376,6 +422,14 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
         hide_tooltip();
         // Shift+F10 and the menu key send (-1, -1) instead of a screen position.
         const bool keyboard = lparam == static_cast<LPARAM>(-1) || (LOWORD(lparam) == 0xFFFF && HIWORD(lparam) == 0xFFFF);
+        if (!keyboard && extended_frame()) {
+            // A custom hit test can close this window, even if it returns HTCLIENT.
+            bool closed{};
+            const auto guard = on_destroy([&] { closed = true; });
+            const auto hit = SendMessageW(hwnd(), WM_NCHITTEST, 0, lparam);
+            if (closed) { return 0; }
+            if (hit != HTCLIENT) { return std::nullopt; }   // The system menu belongs to Windows.
+        }
         const auto handled = keyboard ? tree_.context_menu(std::nullopt)
                                       : tree_.context_menu(pointer_position_from_screen(lparam));
         return handled ? std::optional<LRESULT>{0} : std::nullopt;

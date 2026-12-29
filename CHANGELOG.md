@@ -13,6 +13,10 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Added
 
+- `Window::Frame::extended` gives applications room in the title bar while Windows
+  keeps the caption buttons. Use `ElementWindow::set_title_bar` with a retained
+  element or `Window::title_bar_metrics` for custom layout. The standard Windows
+  frame remains the default.
 - `ContextMenu::show_below` opens a menu below a button. A press on the button then closes the
   menu for good. A menu shown at a point under the button closed and opened again.
 - `PopupWindow::Below::leading_or_beside` places a popup beside its anchor rather than shorten it
@@ -257,6 +261,8 @@ an intermediate checkout should assign the wheel fields by name.
   after a resize.
 - A resizable custom frame kept its resize edges after the application removed `WS_THICKFRAME`
   for full screen, and they took the pointer at the edges of the screen.
+- Entering full screen directly from a maximized resizable custom frame could leave
+  the client clipped to the work area even after removing `WS_OVERLAPPEDWINDOW`.
 - Tab started over from the top of the window after the focused element, or a native field in a
   `HostedWindow`, had been disabled, collapsed, removed or clipped away. It now goes on from
   where the element was. The window no longer focuses another element in place of the field.

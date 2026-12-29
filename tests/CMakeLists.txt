@@ -126,7 +126,7 @@ composia_add_scenarios(composia-window-tests window TIMEOUT 15
 # Borderless windows, sizing and transparent content.
 composia_test_target(composia-frame-tests FrameTests.cpp)
 target_link_libraries(composia-frame-tests PRIVATE dwmapi)
-composia_add_scenarios(composia-frame-tests window WARP SCENARIOS frame transparent backdrop)
+composia_add_scenarios(composia-frame-tests window WARP SCENARIOS frame extended transparent backdrop)
 
 # The content of a new size, prepared before Windows applies it.
 composia_test_target(composia-resize-tests ResizeTests.cpp composia-testing)
