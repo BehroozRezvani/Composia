@@ -158,9 +158,12 @@ std::optional<LRESULT> Button::on_message(UINT message, WPARAM wparam, LPARAM lp
         invalidate();
         return 0;
     case WM_KEYDOWN:
-        if (enabled() && focused() && !(lparam & (1LL << 30))) {
-            if (wparam == VK_SPACE) { keyPressed_ = true; invalidate(); return 0; }
+        if (enabled() && focused() && (wparam == VK_SPACE || wparam == VK_RETURN)) {
+            if (lparam & (1LL << 30)) { return 0; }   // Held down.
             if (wparam == VK_RETURN) { invoke(); return 0; }
+            keyPressed_ = true;
+            invalidate();
+            return 0;
         }
         break;
     case WM_KEYUP:

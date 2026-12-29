@@ -1,5 +1,6 @@
 #include <composia/Application.hpp>
 #include <composia/CompositionWindowTarget.hpp>
+#include "WindowHelpers.hpp"
 #include "Logging.hpp"
 #include "TestHooks.hpp"
 #include <DispatcherQueue.h>
@@ -412,23 +413,55 @@ void Application::refresh_appearance() {
     if (firstError) { std::rethrow_exception(firstError); }
 }
 
-bool Application::preview_key(const MSG& message) {
+std::vector<Window*> Application::windows_around(HWND target) const {
     std::vector<Window*> chain;
-    for (auto hwnd = message.hwnd; hwnd; hwnd = GetParent(hwnd)) {
+    for (auto hwnd = target; hwnd; hwnd = GetParent(hwnd)) {
         const auto found = std::ranges::find(windows_, hwnd, &Window::hwnd);
         if (found != windows_.end()) { chain.push_back(*found); }
         if (!(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD)) { break; }
     }
-    const auto down = [](int key) { return (GetKeyState(key) & 0x8000) != 0; };
-    const KeyEvent key{static_cast<unsigned>(message.wParam), true, down(VK_SHIFT), down(VK_CONTROL),
-        down(VK_MENU), message.lParam};
-    for (auto* window : chain) {
+    return chain;
+}
+
+bool Application::offer_key(HWND target, const KeyEvent& key, std::uint64_t press, KeyStage stage) {
+    for (auto* window : windows_around(target)) {
         // A handler can destroy windows, this one included.
-        if (std::ranges::find(windows_, window) != windows_.end() && window->hwnd() && window->preview_key(key)) {
-            return true;
-        }
+        if (std::ranges::find(windows_, window) != windows_.end() && window->hwnd() && (window->*stage)(key, press)) { return true; }
     }
     return false;
+}
+
+bool Application::wants_unhandled_key(HWND target, const MSG* message) const {
+    // This was settled before the key previews, which can connect the first handler.
+    if (message && message == key_.message) { return key_.late; }
+    return std::ranges::any_of(windows_around(target), &Window::has_unhandled_key_handlers);
+}
+
+bool Application::types_late(const MSG& message) const {
+    // Alt alone shows the underlined letters of a dialog. A native control gets its keys as ever.
+    if (message.wParam == VK_MENU || !find(message.hwnd) || !wants_unhandled_key(message.hwnd, nullptr)) { return false; }
+    UINT wants{};
+    switch (message.wParam) {
+    case VK_TAB: wants = DLGC_WANTTAB; break;
+    case VK_RETURN: case VK_ESCAPE: break;
+    case VK_CANCEL: case VK_EXECUTE: wants = DLGC_WANTCHARS; break;
+    case VK_LEFT: case VK_UP: case VK_RIGHT: case VK_DOWN: wants = DLGC_WANTARROWS; break;
+    default: return true;
+    }
+    // The dialog manager uses the others, unless the window asks for them.
+    return message.message == WM_SYSKEYDOWN ||
+        (SendMessageW(message.hwnd, WM_GETDLGCODE, message.wParam, reinterpret_cast<LPARAM>(&message)) & (wants | DLGC_WANTMESSAGE));
+}
+
+bool Application::offer_unhandled(HWND hwnd, WPARAM wparam, LPARAM lparam) {
+    const auto* message = key_.message;
+    const bool ours = message && message->hwnd == hwnd && message->wParam == wparam && message->lParam == lparam;
+    if (ours && !key_.late) { return false; }
+    // A key from elsewhere, such as the message loop of a dialog, comes after every connection.
+    const auto press = ours ? key_.press : presses_ + 1;
+    if (!offer_key(hwnd, detail::key_press(wparam, lparam), press, &Window::unhandled_key)) { return false; }
+    if (ours) { key_.used = true; }
+    return true;
 }
 
 int Application::run() {
@@ -451,10 +484,23 @@ int Application::run() {
                 rethrow_callback_error();
                 return static_cast<int>(message.wParam);
             }
+            // Counted before any handler runs: one that is connected now starts with the next press.
+            const bool pressed = message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN;
+            if (pressed) { ++presses_; }
+            // A handler can run a message loop of its own.
+            const auto outer = std::exchange(key_, {pressed ? &message : nullptr, presses_, pressed && types_late(message), false});
+            const auto restore = wil::scope_exit([&] { key_ = outer; });
             // Keys and presses in native controls count for the focus cue too.
             note_focus_cue(message);
             // Key previews come first, so an accelerator works wherever the focus is.
-            bool handled = (message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN) && preview_key(message);
+            bool handled = pressed &&
+                offer_key(message.hwnd, detail::key_press(message.wParam, message.lParam), key_.press, &Window::preview_key);
+            if (!handled && key_.late) {
+                DispatchMessageW(&message);
+                // Translating also changes what a dead key does to the next one.
+                if (!key_.used) { TranslateMessage(&message); }
+                handled = true;
+            }
             for (const auto window : windows_) {
                 if (handled) { break; }
                 const auto root = window->hwnd();

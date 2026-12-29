@@ -2,7 +2,9 @@
 #include <composia/Button.hpp>
 #include <composia/NativeControl.hpp>
 #include "support/TestSupport.hpp"
+#include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
@@ -307,6 +309,65 @@ int dialog_options(const testing::Options&) {
     return 0;
 }
 
+// The smallest size of a window counts its client area, whatever frame it has, and an override comes first.
+int minimum_size(const testing::Options&) {
+    Application app{true};
+    {
+        struct Sized final : Window {
+            using Window::Window;
+            std::optional<POINT> own;
+            std::optional<LRESULT> on_message(UINT message, WPARAM, LPARAM lparam) override {
+                if (message != WM_GETMINMAXINFO || !own) { return std::nullopt; }
+                reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize = *own;
+                return 0;
+            }
+        };
+        const auto shrink = [](const Window& window, int width, int height) {
+            THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(window.hwnd(), nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
+            return window.client_pixels();
+        };
+        Window::Options borderless;
+        borderless.frame = Window::Frame::resizable_borderless;
+        for (const auto& options : {Window::Options{}, borderless}) {
+            Sized window{app, L"Minimum", 400, 300, options};
+            const auto pixels = [&](float dips) { return static_cast<LONG>(std::ceil(dips * window.scale())); };
+            const auto usual = shrink(window, 1, 1);
+            require(usual.cx < pixels(300) && usual.cy < pixels(200), "Windows keeps to a larger size than the test");
+            window.set_minimum_size({300, 200});
+            const auto least = shrink(window, 1, 1);
+            require(least.cx == pixels(300) && least.cy == pixels(200), "The client area did not keep its smallest size");
+            if (options.frame == Window::Frame::standard) {
+                wil::unique_hmenu bar{CreateMenu()};
+                THROW_IF_WIN32_BOOL_FALSE(AppendMenuW(bar.get(), MF_STRING, 1, L"File"));
+                THROW_IF_WIN32_BOOL_FALSE(SetMenu(window.hwnd(), bar.get()));
+                const auto below = shrink(window, 1, 1);
+                THROW_IF_WIN32_BOOL_FALSE(SetMenu(window.hwnd(), nullptr));
+                require(below.cx == least.cx && below.cy == least.cy, "A menu bar took its height from the smallest size");
+            }
+            const auto larger = shrink(window, pixels(500), pixels(400));
+            require(larger.cx > least.cx && larger.cy > least.cy, "A smallest size kept the window small");
+            window.set_minimum_size({0, 220});
+            const auto high = shrink(window, 1, 1);
+            require(high.cx == usual.cx && high.cy == pixels(220), "A smallest height changed the width");
+            window.own = POINT{pixels(400), pixels(350)};
+            const auto own = shrink(window, 1, 1);
+            require(own.cx > least.cx && own.cy > high.cy, "The window's own answer did not come first");
+            window.own.reset();
+            window.set_minimum_size({});
+            const auto cleared = shrink(window, 1, 1);
+            require(cleared.cx == usual.cx && cleared.cy == usual.cy, "Clearing the smallest size left it");
+            for (const layout::Size size : {layout::Size{-1, 10}, layout::Size{10, std::numeric_limits<float>::quiet_NaN()},
+                                            layout::Size{std::numeric_limits<float>::infinity(), 10}}) {
+                require(testing::rejects(E_INVALIDARG, [&] { window.set_minimum_size(size); }), "An impossible smallest size was accepted");
+            }
+            Window child{app, L"Child", 20, 20, window.hwnd()};
+            require(testing::rejects(E_INVALIDARG, [&] { child.set_minimum_size({10, 10}); }), "A child took a smallest size");
+        }
+    }
+    app.close();
+    return 0;
+}
+
 // A window retired from inside its own handler lives until that handler returns, a modal loop it
 // ran included. A window retired at any other time goes at once.
 int retire(const testing::Options&) {
@@ -371,6 +432,7 @@ int main(int argc, char** argv) {
     return testing::run(argc, argv, {
         {"retire", retire},
         {"dialog-options", dialog_options},
+        {"minimum-size", minimum_size},
         {"closed", closed_window},
         {"closed-parent", closed_parent},
         {"secondary-close", secondary_close},

@@ -4,6 +4,7 @@
 #include <composia/HostedWindow.hpp>
 #include <composia/NativeControl.hpp>
 #include <composia/ScopedSurfaceDraw.hpp>
+#include <composia/TextBox.hpp>
 #include "support/TestSupport.hpp"
 #include <chrono>
 #include <cmath>
@@ -1226,9 +1227,185 @@ int native_menu(const testing::Options& options) {
     return 0;
 }
 
+// Shortcuts on plain keys get what the focused element, an editor or a native window leaves, also
+// with nothing focused, and a key that one consumes types nothing.
+int unhandled_keys(const testing::Options& options) {
+    testing::reset_keyboard();
+    Application app{options.warp};
+    struct Field final : Element {   // Uses Space, and shows what is typed.
+        Field() { set_focusable(true); set_preferred_size({0, 20}); }
+        std::wstring typed;
+        std::function<void(const KeyEvent&)> pressed;
+        bool on_key(const KeyEvent& e) override {
+            if (pressed && e.down) { pressed(e); }
+            return e.key == VK_SPACE;
+        }
+        bool on_text_input(std::wstring_view text) override { typed += text; return true; }
+    };
+    struct Dialog final : ElementWindow {
+        using ElementWindow::ElementWindow;
+        unsigned cancels{};
+        std::function<void()> cued;
+        void on_focus_visible(bool visible) override {
+            ElementWindow::on_focus_visible(visible);
+            if (visible && cued) { cued(); }
+        }
+        std::optional<LRESULT> on_message(UINT message, WPARAM wparam, LPARAM lparam) override {
+            if (message == WM_COMMAND && LOWORD(wparam) == IDCANCEL) { ++cancels; }
+            return ElementWindow::on_message(message, wparam, lparam);
+        }
+    };
+    {
+        auto root = std::make_shared<Element>(ElementLayout{Kind::stack});
+        auto field = std::make_shared<Field>(), inside = std::make_shared<Field>();
+        auto editor = std::make_shared<TextBox>(TextBox::Options{.name = L"Editor"});
+        root->add(field);
+        root->add(editor);
+        Dialog window{app, L"Unhandled keys", 300, 200, root};
+        ElementWindow pane{app, L"Pane", 100, 40, inside, window.hwnd()};
+        NativeControl native{window, L"EDIT", WS_VISIBLE | WS_TABSTOP};
+        window.show(SW_SHOWNORMAL);
+        std::vector<unsigned> seen;
+        unsigned commands{}, consumed{'M'};
+        auto shortcuts = window.on_key_unhandled([&](const KeyEvent& e) {
+            require(e.down, "A key release came as a key press");
+            // A menu that the handler runs would take a character that waits, and a dead key is already
+            // with the next one.
+            MSG typed{};
+            require(!PeekMessageW(&typed, window.hwnd(), WM_CHAR, WM_DEADCHAR, PM_NOREMOVE) || typed.message == WM_QUIT ||
+                typed.lParam != e.keyData, "A key had typed before its shortcut ran");
+            seen.push_back(e.key);
+            return e.key == consumed;
+        });
+        const auto press = [&](HWND target, std::initializer_list<unsigned> keys) {
+            seen.clear();
+            for (const auto key : keys) {
+                const auto scan = static_cast<LPARAM>(MapVirtualKeyW(key, MAPVK_VK_TO_VSC)) << 16;
+                THROW_IF_WIN32_BOOL_FALSE(PostMessageW(target, WM_KEYDOWN, key, 1 | scan));
+                THROW_IF_WIN32_BOOL_FALSE(PostMessageW(target, WM_KEYUP, key, 1 | scan | (3LL << 30)));
+            }
+            // Windows gives this one once nothing else is queued.
+            PostQuitMessage(0);
+            require(app.run() == 0, "Message loop");
+            return seen;
+        };
+        using Keys = std::vector<unsigned>;
+        window.focus();
+        window.elements().focus(nullptr);
+        require(press(window.hwnd(), {VK_SPACE, VK_DOWN, VK_RETURN, VK_ESCAPE, 'M', VK_F5}) ==
+            Keys{VK_SPACE, VK_DOWN, VK_RETURN, VK_ESCAPE, 'M', VK_F5}, "With nothing focused, keys did not reach the shortcuts");
+        window.elements().focus(field.get());
+        require(press(window.hwnd(), {VK_SPACE, 'M', 'X', VK_DOWN}) == Keys{'M', 'X', VK_DOWN},
+            "The shortcuts did not get just the keys that the focused element left");
+        require(field->typed == L" x", "A consumed key typed, or another did not");
+        require(press(window.hwnd(), {VK_CANCEL}) == Keys{VK_CANCEL}, "Ctrl+Break did not reach the shortcuts");
+        window.elements().focus(editor.get());
+        require(press(window.hwnd(), {'M', 'X', VK_F5}) == Keys{VK_F5} && editor->text() == L"mx", "A shortcut took a key from the editor");
+        require(press(window.hwnd(), {VK_BACK}).empty() && editor->text() == L"m", "Backspace did not reach the editor");
+        editor->set_read_only(true);
+        require(press(window.hwnd(), {'M'}) == Keys{'M'}, "A read-only editor kept a key it does not use");
+        // A preview comes first, and a pane inside the window before the window.
+        {
+            auto preview = window.on_key_preview([](const KeyEvent& e) { return e.key == 'P'; });
+            Keys inner;
+            auto ofPane = pane.on_key_unhandled([&](const KeyEvent& e) {
+                inner.push_back(e.key);
+                return e.key == 'I';
+            });
+            pane.focus();
+            require(press(pane.hwnd(), {'P', 'I', 'O'}) == Keys{'O'} && inner == Keys{'I', 'O'},
+                "The keys of a pane did not reach its own shortcuts and then those of its window");
+        }
+        SetFocus(native.hwnd());
+        THROW_IF_WIN32_BOOL_FALSE(PostMessageW(window.hwnd(), WM_KEYDOWN, 'M', 1));
+        require(press(native.hwnd(), {'M'}) == Keys{'M'}, "A shortcut took a key from a native control");
+        wchar_t text[8]{};
+        GetWindowTextW(native.hwnd(), text, 8);
+        require(std::wstring_view{text} == L"m", "A shortcut took a character from a native control");
+        // A key held down on a windowed button is still its own.
+        composia::Button button{window, L"Hold"};
+        button.focus();
+        seen.clear();
+        SendMessageW(button.hwnd(), WM_KEYDOWN, VK_SPACE, 1);
+        SendMessageW(button.hwnd(), WM_KEYDOWN, VK_SPACE, 2 | (1 << 30));
+        SendMessageW(button.hwnd(), WM_KEYDOWN, VK_F5, 1);
+        require(seen == Keys{VK_F5}, "A shortcut took a key that a button holds");
+        // Without a handler the dialog manager has these keys again.
+        window.focus();
+        window.elements().focus(nullptr);
+        const auto wants = [&](WPARAM key) { return SendMessageW(window.hwnd(), WM_GETDLGCODE, key, 0); };
+        require(wants(VK_RETURN) == DLGC_WANTMESSAGE && wants(VK_DOWN) == DLGC_WANTARROWS && !(wants(VK_TAB) & DLGC_WANTARROWS) &&
+            !wants(0) && !wants('M'), "The window did not ask for just the keys that the dialog manager would keep");
+        shortcuts.disconnect();
+        require(!wants(VK_RETURN) && !wants(VK_DOWN) && press(window.hwnd(), {'M'}).empty(), "A disconnected shortcut still had the keys");
+        // One that is connected during a key press starts with the next, whatever connects it.
+        {
+            std::optional<Connection> connected;
+            unsigned offered{};
+            const auto connect = [&](Window& to) {
+                if (!connected) { connected.emplace(to.on_key_unhandled([&](const KeyEvent&) { ++offered; return true; })); }
+            };
+            const auto starts_next = [&](Window& target, Field& typing) {
+                typing.typed.clear();
+                press(target.hwnd(), {'A'});
+                press(target.hwnd(), {'B'});
+                connected.reset();
+                return std::exchange(offered, 0) == 1 && typing.typed == L"a";
+            };
+            window.elements().focus(field.get());
+            field->pressed = [&](const KeyEvent&) { connect(window); };
+            require(starts_next(window, *field), "A shortcut got the key press during which the focused element connected it");
+            field->pressed = {};
+            // The first key after a press of the mouse shows the focus.
+            THROW_IF_WIN32_BOOL_FALSE(PostMessageW(window.hwnd(), WM_MBUTTONDOWN, MK_MBUTTON, 0));
+            THROW_IF_WIN32_BOOL_FALSE(PostMessageW(window.hwnd(), WM_MBUTTONUP, 0, 0));
+            press(window.hwnd(), {});
+            require(!window.focus_visible(), "The mouse did not hide the focus");
+            window.elements().focus(field.get());
+            window.cued = [&] { connect(window); };
+            require(starts_next(window, *field), "A shortcut got the key press during which the focus became visible");
+            window.cued = {};
+            {
+                auto preview = window.on_key_preview([&](const KeyEvent&) { connect(window); return false; });
+                require(starts_next(window, *field), "A shortcut got the key press during which a preview connected it");
+                // The dialog manager had this key when it was pressed.
+                window.elements().focus(nullptr);
+                press(window.hwnd(), {VK_ESCAPE});
+                require(window.cancels == 1 && !offered, "Escape did not cancel while a shortcut was being connected");
+                press(window.hwnd(), {VK_ESCAPE});
+                require(window.cancels == 1 && std::exchange(offered, 0) == 1, "Escape did not reach a shortcut that was there");
+                connected.reset();
+            }
+            auto around = window.on_key_unhandled([](const KeyEvent&) { return false; });
+            pane.focus();
+            pane.elements().focus(inside.get());
+            inside->pressed = [&](const KeyEvent&) { connect(pane); };
+            require(starts_next(pane, *inside), "A shortcut of a pane got the key press during which it was connected");
+            inside->pressed = {};
+            window.focus();
+        }
+        // A shortcut can end the message loop.
+        {
+            auto quitting = window.on_key_unhandled([](const KeyEvent&) { PostQuitMessage(5); return true; });
+            THROW_IF_WIN32_BOOL_FALSE(PostMessageW(window.hwnd(), WM_KEYDOWN, 'E', 1));
+            require(app.run() == 5, "A shortcut could not end the message loop");
+        }
+        // A shortcut can close the window.
+        auto closing = window.on_key_unhandled([&](const KeyEvent&) {
+            ++commands;
+            THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd()));
+            return true;
+        });
+        THROW_IF_WIN32_BOOL_FALSE(PostMessageW(window.hwnd(), WM_KEYDOWN, 'Q', 1));
+        require(app.run() == 0 && commands == 1 && !window.hwnd(), "A shortcut could not close its window");
+    }
+    app.close();
+    return 0;
+}
+
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"pixels", pixels}, {"lifetime", lifetime}, {"navigation", navigation}, {"hosted", hosted}, {"focus-keeping", focus_keeping},
-        {"focus-returning", focus_returning},
+        {"focus-returning", focus_returning}, {"unhandled-keys", unhandled_keys},
         {"tooltips", tooltips}, {"visuals", visuals}, {"snapshot", snapshot}, {"hosted-teardown", hosted_teardown},
         {"focus-cues", focus_cues}, {"layout-draws", layout_draws}, {"layout-closes", layout_closes}, {"native-menu", native_menu}});
 }

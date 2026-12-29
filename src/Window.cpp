@@ -247,6 +247,13 @@ void Window::center_on(HWND other) {
 }
 
 void Window::set_bounds(layout::Rect bounds) { detail::place(require_hwnd(), bounds); }
+void Window::set_minimum_size(layout::Size client) {
+    application_.verify_thread();
+    const auto valid = [](float dips) { return dips >= 0 && dips <= 1 << 24; };
+    THROW_HR_IF(E_INVALIDARG, !topLevel_ || !valid(client.width) || !valid(client.height));
+    minimum_ = client;
+}
+
 UINT Window::dpi() const noexcept { return GetDpiForWindow(hwnd()); }
 
 SIZE Window::client_pixels() const {
@@ -257,21 +264,28 @@ SIZE Window::client_pixels() const {
     return {rect.right - rect.left, rect.bottom - rect.top};
 }
 
-Connection Window::on_key_preview(std::function<bool(const KeyEvent&)> handler) {
-    if (!handler) { throw std::invalid_argument("A key preview needs a handler"); }
-    std::erase_if(keyPreviews_, [](const auto& preview) { return !*preview->active; });
+Connection Window::connect(KeyHandlers& handlers, std::function<bool(const KeyEvent&)> handler) const {
+    if (!handler) { throw std::invalid_argument("Keys need a handler"); }
+    std::erase_if(handlers, [](const auto& each) { return !*each->active; });
     auto active = std::make_shared<bool>(true);
-    keyPreviews_.push_back(std::make_shared<KeyPreview>(KeyPreview{active, std::move(handler)}));
+    handlers.push_back(std::make_shared<KeyHandler>(KeyHandler{active, application_.presses_, std::move(handler)}));
     return Connection{std::move(active)};
 }
+Connection Window::on_key_preview(std::function<bool(const KeyEvent&)> handler) { return connect(keyPreviews_, std::move(handler)); }
+Connection Window::on_key_unhandled(std::function<bool(const KeyEvent&)> handler) { return connect(unhandledKeys_, std::move(handler)); }
 
-bool Window::preview_key(const KeyEvent& key) {
-    // Handlers connected or disconnected by a handler take effect from the next key.
-    const auto snapshot = keyPreviews_;
-    for (const auto& preview : snapshot) {
-        if (*preview->active && preview->handler(key)) { return true; }
+bool Window::offer(const KeyHandlers& handlers, const KeyEvent& key, std::uint64_t press) {
+    // Handlers connected during a key press take effect from the next one.
+    const auto snapshot = handlers;
+    for (const auto& each : snapshot) {
+        if (*each->active && each->since < press && each->handler(key)) { return true; }
     }
     return false;
+}
+bool Window::preview_key(const KeyEvent& key, std::uint64_t press) { return offer(keyPreviews_, key, press); }
+bool Window::unhandled_key(const KeyEvent& key, std::uint64_t press) { return offer(unhandledKeys_, key, press); }
+bool Window::has_unhandled_key_handlers() const noexcept {
+    return std::ranges::any_of(unhandledKeys_, [](const auto& each) { return *each->active; });
 }
 
 void Window::focus() { SetFocus(require_hwnd()); }
@@ -695,6 +709,33 @@ LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam
                     bounds = visible;
                 }
             }
+            return 0;
+        }
+        return DefWindowProcW(handle, message, wparam, lparam);
+    case WM_GETDLGCODE:
+        // The dialog manager would keep these keys from the handlers.
+        if (const bool moves = wparam >= VK_LEFT && wparam <= VK_DOWN;
+            (moves || wparam == VK_RETURN || wparam == VK_ESCAPE) &&
+            application_.wants_unhandled_key(handle, reinterpret_cast<const MSG*>(lparam))) {
+            return moves ? DLGC_WANTARROWS : DLGC_WANTMESSAGE;
+        }
+        return DefWindowProcW(handle, message, wparam, lparam);
+    case WM_KEYDOWN: case WM_SYSKEYDOWN:
+        if (enabled() && application_.offer_unhandled(handle, wparam, lparam)) { return 0; }
+        if (closed()) { return 0; }
+        return DefWindowProcW(handle, message, wparam, lparam);
+    case WM_GETMINMAXINFO:
+        if (minimum_.width > 0 || minimum_.height > 0) {
+            const auto dpi = GetDpiForWindow(handle);
+            const auto pixels = [dpi](float dips) { return static_cast<LONG>(std::ceil(static_cast<double>(dips) * dpi / 96)); };
+            RECT bounds{0, 0, pixels(minimum_.width), pixels(minimum_.height)};
+            if (!frame_) {
+                THROW_IF_WIN32_BOOL_FALSE(AdjustWindowRectExForDpi(&bounds, static_cast<DWORD>(GetWindowLongPtrW(handle, GWL_STYLE)),
+                    GetMenu(handle) != nullptr, static_cast<DWORD>(GetWindowLongPtrW(handle, GWL_EXSTYLE)), dpi));
+            }
+            auto& least = reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize;
+            if (minimum_.width > 0) { least.x = bounds.right - bounds.left; }
+            if (minimum_.height > 0) { least.y = bounds.bottom - bounds.top; }
             return 0;
         }
         return DefWindowProcW(handle, message, wparam, lparam);

@@ -74,7 +74,8 @@ processing.
 dialog or a popup needs: Windows takes an owner and `WS_EX_NOREDIRECTIONBITMAP` only then, and
 changing styles later redraws the frame. `center_on(owner)` places a dialog over its owner, and
 a `ModalScope` disables the owner for as long as the dialog is open, as a modal dialog does,
-without a nested message loop.
+without a nested message loop. `set_minimum_size` keeps the client area at least as large as the
+content needs, in DIPs, when the user sizes the window.
 
 The window tracks the state every control needs, before `on_message` sees the message,
 so an override can handle a raw message and still read the state:
@@ -119,6 +120,27 @@ auto shortcuts = window.on_key_preview([&](const composia::KeyEvent& key) {
     return false;
 });
 ```
+
+A shortcut on a plain key, such as Space or M in a player, must leave the key to a button or an
+editor that has the focus. `on_key_unhandled` gets what nothing used: the focused element and
+the elements around it, or a window's `on_message`, left the key, or nothing has the focus.
+Handlers run innermost window first as well, and under `Application::run`, a consumed key types
+nothing. With such a handler, the character of any other key follows the work that its press
+did.
+
+```cpp
+auto playback = window.on_key_unhandled([&](const composia::KeyEvent& key) {
+    if (key.key != VK_SPACE || key.control || key.alt) { return false; }
+    toggle_playback();
+    return true;
+});
+```
+
+An editor uses each key that types, and an open dropdown or menu each key without Ctrl or Alt
+but the function keys and those for media. A letter that a shortcut takes does not search in a
+list. A range uses the arrows also at its ends, and a list Up and Down, while a `ScrollView`
+leaves them there. Keys in native controls do not get here, nor do Tab and what the dialog
+manager does with the arrows between them.
 
 After the native window is destroyed, by `DestroyWindow`, with its parent, or by the
 `Window` destructor, `hwnd()` is null, `dpi()` is zero, and operations that need the
@@ -549,6 +571,10 @@ else. An `ElementWindow` lays its tree out before it opens its surface to paint 
 snapshot, so the hook may draw surfaces of its own (Composition draws one surface at a time). A painter can use the supplied surface's brushes and must balance any drawing
 state it changes.
 
+Layout skips collapsed subtrees, but a callback queued before an ancestor collapsed can still run.
+To detect a missed update, save `layout_updates()` and compare it in `on_layout_updated`. The count
+advances after the last layout callback of a successful update.
+
 `set_focusable(true)` adds an element to keyboard navigation. A left press focuses the
 nearest focusable ancestor, including the hit itself, unless that element called
 `set_focus_on_press(false)`, as a splitter does: the press then leaves the focus where it was,
@@ -567,8 +593,9 @@ A window gives its first focus to the first tab stop. When it is activated again
 returns to the element that had it, also when it was hidden meanwhile. If nothing had it, or
 that element is gone or disabled, nothing has the focus until Tab, a press or `focus_element`.
 Only a window that was hidden then uses its first tab stop, as on its first showing. With
-nothing focused, keys reach the window's `on_key_preview`, but no element. Tab from a window
-beside or inside it enters at the first tab stop, Shift+Tab at the last.
+nothing focused, keys reach the window's `on_key_preview` and `on_key_unhandled`, but no
+element. Tab from a window beside or inside it enters at the first tab stop, Shift+Tab at the
+last.
 
 A window shows keyboard focus from a key press until a press of a mouse button, as the web's
 `:focus-visible` does: `focus_visible()` on the window, on an element (focused and shown), and
@@ -648,15 +675,15 @@ auto follow = app.on_appearance_changed([&](const composia::Appearance& appearan
 | Button | A left release over the pressed button, Space, Enter or UIA Invoke runs its command. Losing capture cancels a pointer press. |
 | Toggle | Pointer release, Space, Enter or UIA Toggle changes the checked state. `on_change` also observes programmatic changes. |
 | RadioGroup | One Tab stop for a fixed set of choices. Arrows wrap past disabled options, Home and End go to the first and last enabled options. A press, `select` or UIA SelectionItem makes the same choice. `on_selection` runs once per change. |
-| Slider | Drag on either axis, including past its ends. Arrows, Home, End and Page Up/Down adjust the same value exposed by RangeValue. Vertical sliders increase upwards. |
+| Slider | Drag on either axis, including past its ends. Arrows, Home, End and Page Up/Down adjust the same value exposed by RangeValue. Vertical sliders increase upwards. `on_change` reports each step of a drag, `on_commit` the value it ends with, for saving it. After a lost capture, `on_commit` runs in the next layout update, unless the slider is hidden by then. |
 | Progress | A noninteractive indicator with a read-only range. `ui::Progress transfer{L"Copy", 0, 100}` starts busy. Use `transfer.set_value(50)` for halfway and `transfer.set_value(std::nullopt)` to return to busy. |
 | Splitter | Drag to size the pane before the divider, keeping the keyboard where it was. Tab reaches the divider for arrows, Home, End and Page Up/Down. The axis is the direction of travel. Right, Down and Page Down increase the size. |
 | TextBox | The retained editor handles text selection, clipboard, undo, IME and UIA Text. |
 | AutoSuggest | Connect a single-line editor to a query. Up, Down and Page Up/Down preview results. Enter, Tab or a click accepts a choice. Escape dismisses the suggestions. |
 | ScrollView | Set its content, axis and preferred viewport length. Wheel, arrows, paging and UIA Scroll share its offset. While the content overflows, a scrollbar over the far edge widens under the pointer; drag its thumb, or press its track to page. `set_scrollbar_renderer` draws it from its track, thumb and state, instead of the thin bar in the foreground color. `set_scrollbar(false)` hides it. |
-| List | One tab stop supports arrows, paging, Home/End, prefix search and single or multiple selection. Double-click or Enter activates the current row. Headings can be current without being selected. In multiple selection, Ctrl+Up and Ctrl+Down move the current row independently. Shift+Up and Shift+Down extend the range. A right click moves to the row under it before `on_context_requested` runs. A keyboard request appears below the current row. |
+| List | One tab stop supports arrows, paging, Home/End, prefix search and single or multiple selection. Double-click or Enter activates the current row. The list keeps Space and Enter also without one. Headings can be current without being selected. In multiple selection, Ctrl+Up and Ctrl+Down move the current row independently. Shift+Up and Shift+Down extend the range. A right click moves to the row under it before `on_context_requested` runs. A keyboard request appears below the current row. |
 | Dropdown | Without a `PopupHost` above it, the list shows in a `PopupWindow` below the trigger and as wide as it, which can reach past the window's edges; the trigger keeps the keyboard either way. Open with a press, Enter, Space, F4 or an arrow. Preview with arrows or typing. Click or Enter commits. Escape discards the preview. A row that cannot be selected, such as a heading, is never committed: choosing it leaves the popup open. |
-| ContextMenu | A menu of commands at a point, in a `PopupWindow` that takes the keyboard, for a context menu request: `show` at a viewport point, or where a request on an element asks. `show_below` opens it under a button, or beside it when the menu is too high for the room below and above, and a press on that button closes it again. A keyboard request makes the first enabled command current. A choice closes the menu, raises `on_activate`, then runs the row's command. |
+| ContextMenu | A menu of commands at a point, in a `PopupWindow` that takes the keyboard, for a context menu request: `show` at a viewport point, or where a request on an element asks. `show_below` opens it under a button, or beside it when the menu is too high for the room below and above, and a press on that button closes it again. `set_measure` lets the menu grow with its text. A keyboard request makes the first enabled command current. A choice closes the menu, raises `on_activate`, then runs the row's command. |
 | Menu | The popup uses menu-item roles, skips disabled commands during navigation and dismisses before executing a choice. Every choice raises `on_selection`, the same row again included. A row whose `Items::staysOpen` is true, such as a checked option, toggles in place and leaves the popup open. |
 
 To draw a toggle as a sliding switch, give it the horizontal distance in
@@ -858,6 +885,11 @@ messages.set_row_renderer(draw_message, [](ScopedSurfaceDraw& draw, std::size_t,
     draw.context()->DrawRectangle({1, 1, size.width - 1, size.height - 1}, draw.solid_brush(tokens.focus), 2);
 });
 ```
+
+`set_default_row_height` changes the height of all rows at once, as for another text size, and
+keeps the first visible row where it is. If the rows change, it ends a running `animate_rows`. Leave out
+`Items::height` when all rows are as high: without it and without separators, a list of any
+length finds its rows by arithmetic.
 
 For a batch of changed heights, call `list.refresh_heights({first, end})` with
 an exclusive end. The list reads only those heights. It keeps the first visible

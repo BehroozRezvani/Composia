@@ -124,6 +124,12 @@ public:
     // Reads a realized row's label, check state and accelerator again and repaints it, for a change that keeps
     // its height, such as a count, or a look the renderer gives it, such as a drop target.
     void refresh(std::size_t);
+    // The height of every row in DIPs, unless Items::height gives one, as for a new text size.
+    // Separators keep separatorHeight. The first visible row stays where it is, and the selection
+    // and the current row stay. Ends a running animate_rows if the rows change. Cheap for any number
+    // of rows without separators.
+    void set_default_row_height(float);
+    [[nodiscard]] float default_row_height() const noexcept { return rowHeight_; }
     // Read Items::height again for just this range. Returns true if any height changed,
     // cancelling row animation and keeping the first visible row and its offset where possible.
     // Invalid heights leave the list unchanged. Use refresh for changes to labels or state.
@@ -155,7 +161,7 @@ public:
     Connection on_expand(std::function<void(std::size_t, bool)> f) { return expand_.connect(std::move(f)); }
 private:
     friend class Picker;
-    void set_default_row_height(float);
+    void resize_rows(const std::function<void()>& change);
     friend class AutoSuggest;
     friend class PopupHost;
     friend class ContextMenu;
@@ -217,7 +223,7 @@ private:
     void on_detaching() noexcept override;
     // Selects the row under a right click first; the keyboard's position is the selected row's.
     bool on_context_menu(const ContextMenuEvent&) override;
-    bool on_key(const KeyEvent& e) override { return navigate(e); }
+    bool on_key(const KeyEvent& e) override;
     bool on_text_input(std::wstring_view text) override { return type_ahead(text); }
     std::shared_ptr<Element> content_, rows_;   // The rows, under the overlay.
     bool discardingRow_{};

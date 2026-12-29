@@ -273,6 +273,7 @@ void Element::set_tooltip(std::wstring value) {
 }
 
 ElementWindow* Element::host_window() const noexcept { return tree_ ? tree_->window_ : nullptr; }
+std::uint64_t Element::layout_updates() const noexcept { return tree_ ? tree_->layoutUpdates_ : 0; }
 bool Element::focus_visible() const noexcept {
     const auto* window = host_window();
     return focused() && window && window->focus_visible();
@@ -495,7 +496,7 @@ void ElementTree::update_layout() {
                 if (e->tree_ == this && e->observeLayout_ && !e->collapsed_) { e->on_layout_updated(); }
                 layoutCallbacks_.pop_back();
             }
-            if (!root_->arrangeDirty_) { break; }
+            if (!root_->arrangeDirty_) { ++layoutUpdates_; break; }
             if (pass == maximumPasses) {
                 detail::log(LogLevel::warning, "event=layout_unsettled detail=layout_hooks_kept_changing_the_layout");
                 break;

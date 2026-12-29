@@ -2,6 +2,7 @@
 #include <composia/Appearance.hpp>
 #include <composia/Command.hpp>
 #include <composia/Element.hpp>
+#include <cstdint>
 
 namespace composia {
 class TextBox;
@@ -156,11 +157,27 @@ public:
     [[nodiscard]] double value() const noexcept;
     void set_value(double);
     [[nodiscard]] layout::Axis axis() const noexcept { return axis_; }
+    // Every change, those of set_value and each step of a drag included. state().pressed tells a
+    // step of a drag, also the last one, where the button goes up.
     Connection on_change(std::function<void(double)> f) { return changed_.connect(std::move(f)); }
+    // The user has settled on the value: a drag that changed it ended, or a key or UI Automation
+    // changed it otherwise. For what is too much for each step of a drag, such as saving. It runs
+    // after on_change; set_value does not raise it. A drag that loses the capture ends too, as its
+    // value stays. The next update reports that, if the slider is still shown and still has that
+    // value. A drag ended by closing the window is not reported.
+    Connection on_commit(std::function<void(double)> f) { return committed_.connect(std::move(f)); }
 private:
     bool on_pointer(const PointerEvent&) override;
+    void on_capture_lost() noexcept override;
+    void on_layout_updated() override;
+    void on_detaching() noexcept override { lost_.reset(); }
+    void edit(double);
     layout::Axis axis_;
-    Signal<double> changed_;
+    bool moved_{};   // The drag has changed the value.
+    // One that ended without a release, to be reported by the first layout update after it.
+    struct Lost { double value; std::uint64_t updates; };
+    std::optional<Lost> lost_;
+    Signal<double> changed_, committed_;
 };
 
 // A divider that moves along the given axis. Its value is the size of the pane before it.

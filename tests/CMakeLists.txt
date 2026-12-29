@@ -121,7 +121,7 @@ composia_add_scenarios(composia-appearance-tests appearance WARP SCENARIOS syste
 # Window and message loop lifetime.
 composia_test_target(composia-window-tests WindowTests.cpp)
 composia_add_scenarios(composia-window-tests window TIMEOUT 15
-    SCENARIOS closed closed-parent secondary-close secondary-error quit-code callback-rethrow key-preview dialog-options retire)
+    SCENARIOS closed closed-parent secondary-close secondary-error quit-code callback-rethrow key-preview dialog-options minimum-size retire)
 
 # Borderless windows, sizing and transparent content.
 composia_test_target(composia-frame-tests FrameTests.cpp)
@@ -168,7 +168,7 @@ composia_test_target(composia-element-tests ElementTests.cpp)
 composia_add_scenarios(composia-element-tests element CORE SCENARIOS layout alignment routing clipping cursors layout-hooks damage context-menu hover passing losing-focus collapsed)
 composia_test_target(composia-element-window-tests ElementWindowTests.cpp)
 composia_add_scenarios(composia-element-window-tests element-window WARP SCENARIOS pixels lifetime navigation snapshot layout-draws layout-closes native-menu)
-composia_add_scenarios(composia-element-window-tests element-window SCENARIOS hosted hosted-teardown focus-cues focus-keeping focus-returning tooltips visuals)
+composia_add_scenarios(composia-element-window-tests element-window SCENARIOS hosted hosted-teardown focus-cues focus-keeping focus-returning unhandled-keys tooltips visuals)
 
 # Popups in windows of their own: placement, showing, closing, and their menu events.
 composia_test_target(composia-popup-window-tests PopupWindowTests.cpp)
@@ -208,7 +208,7 @@ if(COMPOSIA_BUILD_CONTROLS)
     composia_add_scenarios(composia-controls-tests controls CORE SCENARIOS behaviour virtualization multiselect popup choices scrolled separators positions checks stays-open roles style scrollbar context heights current tree replace content disclosure)
     composia_test_target(composia-control-window-tests ControlWindowTests.cpp Composia::Controls)
     composia_add_scenarios(composia-control-window-tests controls WARP SCENARIOS interaction selection-providers row-drag tokens scrollbar-drawing separator-drawing menu-states row-overlay overlay live-rows caption-button)
-    composia_add_scenarios(composia-control-window-tests controls SCENARIOS dropdown-window menu-window context-menu menu-below auto-suggest)
+    composia_add_scenarios(composia-control-window-tests controls SCENARIOS dropdown-window menu-window context-menu menu-below menu-measure auto-suggest shortcuts)
     if(COMPOSIA_TEST_NVDA AND COMPOSIA_TEST_ACCCHECK)
         add_test(NAME accessibility-playback COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/accessibility_tools.py" --playback

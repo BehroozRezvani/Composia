@@ -1,6 +1,7 @@
 #include "support/Playback.hpp"
 #include "support/TestSupport.hpp"
 #include <cmath>
+#include <limits>
 #include <map>
 #include <composia/HostedVisual.hpp>
 #include <thread>
@@ -1013,6 +1014,63 @@ int menu_window(const testing::Options& options) {
     return 0;
 }
 
+// A menu takes the size that its rows need for their text, but not less than its own.
+int menu_measure(const testing::Options& options) {
+    testing::reset_keyboard();
+    Application app(options.warp);
+    namespace ui = composia::controls;
+    {
+        ElementWindow window(app, L"Menu size", 240, 160, std::make_shared<Element>());
+        window.show(SW_SHOWNORMAL);
+        flush(window);
+        auto items = ui::Items::strings({L"Pin", L"", L"Resize"});
+        items.separator = [](std::size_t i) { return i == 1; };
+        ui::ContextMenu menu(L"Options", items, 20, 200, 120);
+        const auto check = [&](float width, float height, const char* message) {
+            require(menu.show(window, {10, 10}), "The menu did not show");
+            flush(*menu.popup_window());
+            const auto last = menu.list().row_bounds(2);
+            const auto view = menu.list().viewport_bounds();
+            require(std::abs(view.width - width) < 1 && last.height == height && last.y == height + ui::List::separatorHeight &&
+                std::abs(view.height - (last.y + last.height)) < 1, message);
+            menu.close();
+        };
+        check(120, 20, "A menu without a measurement did not keep its size");
+        unsigned asked{};
+        layout::Size needed{180, 30};
+        menu.set_measure([&](const ui::List& list) {
+            ++asked;
+            require(list.items().count == 3 && list.items().label(2) == L"Resize", "The measurement did not get the items");
+            return needed;
+        });
+        check(180, 30, "The menu did not take the size its rows need");
+        needed = {60, 10};
+        check(120, 20, "A menu became smaller than its own size");
+        require(asked == 2, "The rows were not measured once for each showing");
+        needed.width = std::numeric_limits<float>::infinity();
+        require(testing::throws<std::invalid_argument>([&] { (void)menu.show(window, {10, 10}); }) && !menu.is_open(), "An endless menu showed");
+        menu.set_measure([&](const ui::List&) { menu.close(); return layout::Size{}; });
+        require(!menu.show(window, {10, 10}) && !menu.is_open(), "A menu that was closed while it was measured showed");
+        menu.set_measure([&](const ui::List&) { menu.set_items(ui::Items::strings({L"Other"})); return layout::Size{}; });
+        require(testing::throws<std::logic_error>([&] { (void)menu.show(window, {10, 10}); }) && !menu.is_open(),
+            "A menu showed other items than it measured");
+        menu.set_items(items);
+        menu.set_measure({});
+        check(120, 20, "A menu kept the last measurement");
+        auto brief = std::make_unique<ElementWindow>(app, L"Brief owner", 100, 100, std::make_shared<Element>());
+        brief->show(SW_SHOWNOACTIVATE);
+        menu.set_measure([&](const ui::List&) { brief.reset(); return layout::Size{}; });
+        require(!menu.show(*brief, {10, 10}) && !brief && !menu.is_open(), "A menu showed without its owner");
+        menu.set_measure({});
+        auto released = std::make_unique<ui::ContextMenu>(L"Released", items, 20.f, 200.f, 120.f);
+        released->set_measure([&](const ui::List&) { released.reset(); return layout::Size{180, 30}; });
+        require(!released->show(window, {10, 10}) && !released, "A menu that its measurement released still showed");
+        window.rethrow_callback_error();
+    }
+    app.close();
+    return 0;
+}
+
 // A menu that a button opens goes below the button, and a second click there only closes it.
 int menu_below(const testing::Options& options) {
     testing::reset_keyboard();
@@ -1326,6 +1384,56 @@ int menu_states(const testing::Options& options) {
     require(states[1].checked && states[1].selected, "A checked, selected row lost either state");
     return 0;
 }
+// Shortcuts on plain keys leave the controls theirs, and an open dropdown all of them.
+int shortcuts(const testing::Options& options) {
+    testing::reset_keyboard();
+    Application app(options.warp);
+    namespace ui = composia::controls;
+    {
+        auto root = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        auto button = std::make_shared<ui::Button>(L"Play", [] {});
+        auto slider = std::make_shared<ui::Slider>(L"Volume", 0, 10, 10);
+        auto list = std::make_shared<ui::List>(L"Files", ui::Items::strings({L"Alpha", L"Mike", L"Zulu"}), 20, 60);
+        auto dropdown = std::make_shared<ui::Dropdown>(L"Speed", ui::Items::strings({L"Fast", L"Medium", L"Slow"}), 20, 60);
+        for (const std::shared_ptr<Element>& each : {std::shared_ptr<Element>(button), std::shared_ptr<Element>(slider),
+                 std::shared_ptr<Element>(list), std::shared_ptr<Element>(dropdown)}) { root->add(each); }
+        ElementWindow window(app, L"Shortcuts", 240, 260, root);
+        window.show(SW_SHOWNORMAL);
+        flush(window);
+        std::vector<unsigned> seen;
+        const auto connection = window.on_key_unhandled([&](const KeyEvent& e) { seen.push_back(e.key); return e.key == 'M'; });
+        const auto press = [&](std::initializer_list<unsigned> keys) {
+            seen.clear();
+            for (const auto key : keys) {
+                THROW_IF_WIN32_BOOL_FALSE(PostMessageW(window.hwnd(), WM_KEYDOWN, key,
+                    1 | static_cast<LPARAM>(MapVirtualKeyW(key, MAPVK_VK_TO_VSC)) << 16));
+            }
+            PostQuitMessage(0);
+            app.run();
+            return seen;
+        };
+        using Keys = std::vector<unsigned>;
+        window.focus_element(*button);
+        require(press({VK_SPACE, VK_RETURN, VK_LEFT, 'M'}) == Keys{VK_LEFT, 'M'}, "A shortcut took a key of the button");
+        window.focus_element(*slider);
+        require(press({VK_UP, VK_END, VK_SPACE}) == Keys{VK_SPACE} && slider->value() == 10, "A shortcut took a key of the slider at its end");
+        window.focus_element(*list);
+        require(press({VK_HOME, VK_UP, 'M'}) == Keys{'M'} && list->selected() == 0, "A shortcut took a key of the list, or its letter searched");
+        require(press({'Z'}) == Keys{'Z'} && list->selected() == 2, "A letter without a shortcut did not search the list");
+        list->set_items(ui::Items::strings({L"Alpha"}));
+        require(press({VK_SPACE, VK_RETURN}).empty() && !list->current(), "A shortcut took a key to choose from a list without a current row");
+        window.focus_element(*dropdown);
+        require(dropdown->open(), "The dropdown did not open");
+        require(press({VK_DOWN, VK_LEFT, 'S', VK_F5, VK_VOLUME_MUTE}) == Keys{VK_F5, VK_VOLUME_MUTE} && dropdown->expanded(), "A shortcut took a key from an open dropdown");
+        require(dropdown->popup().selected() == 2, "A letter did not search the open dropdown");
+        require(press({VK_ESCAPE}).empty() && !dropdown->expanded(), "Escape did not just close the dropdown");
+        require(press({VK_ESCAPE}) == Keys{VK_ESCAPE}, "A closed dropdown kept Escape");
+        window.rethrow_callback_error();
+    }
+    app.close();
+    return 0;
+}
+
 // What draws above the content of a row shows the row's state, whatever the content paints.
 int row_overlay(const testing::Options& options) {
     testing::reset_keyboard();
@@ -1610,7 +1718,7 @@ int fixture(const testing::Options& options) {
 int main(int argc, char** argv) {
     return testing::run(argc, argv, {{"interaction", interaction}, {"fixture", fixture}, {"tokens", tokens}, {"scrollbar-drawing", scrollbar},
         {"separator-drawing", separator_drawing}, {"menu-states", menu_states}, {"row-overlay", row_overlay},
-        {"dropdown-window", dropdown_window}, {"menu-window", menu_window}, {"context-menu", context_menu}, {"menu-below", menu_below},
+        {"dropdown-window", dropdown_window}, {"menu-window", menu_window}, {"context-menu", context_menu}, {"menu-below", menu_below}, {"menu-measure", menu_measure}, {"shortcuts", shortcuts},
         {"auto-suggest", auto_suggest}, {"caption-button", caption_button},
         {"overlay", overlay}, {"live-rows", live_rows}, {"selection-providers", selection_providers}, {"row-drag", row_drag}});
 }

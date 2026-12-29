@@ -83,8 +83,18 @@ private:
     bool has_windows() const noexcept;
     void remember_focus() const noexcept;
     void verify_thread() const;
-    // Offers a key press to the key previews of its window and of each window it is inside.
-    bool preview_key(const MSG&);
+    // Its window and each window that one is inside, innermost first.
+    std::vector<Window*> windows_around(HWND) const;
+    // Offers a key press to the handlers of one stage in each of these windows, if they were
+    // connected before the press with this number.
+    using KeyStage = bool (Window::*)(const KeyEvent&, std::uint64_t press);
+    bool offer_key(HWND, const KeyEvent&, std::uint64_t press, KeyStage);
+    // Whether the dialog manager should leave a message to the handlers of on_key_unhandled.
+    bool wants_unhandled_key(HWND, const MSG*) const;
+    // Whether a key press can end at on_key_unhandled, and so types only after that.
+    bool types_late(const MSG&) const;
+    // Offers a key press that a window left to on_key_unhandled. One that has typed already is not offered.
+    bool offer_unhandled(HWND, WPARAM, LPARAM);
     void update(Window& root, const std::function<void()>& layout, bool atFrame);
     bool can_prepare(Window&);
     void paint_window(HWND, bool ahead = false);
@@ -104,6 +114,9 @@ private:
     composition::Compositor compositor_{nullptr};
     std::unique_ptr<GraphicsDevice> graphics_;
     std::vector<Window*> windows_;
+    // The key press that run is at, if it is at one. It is late if it types only after its dispatch.
+    struct { const MSG* message{}; std::uint64_t press{}; bool late{}, used{}; } key_;
+    std::uint64_t presses_{};   // Key presses that run has come to.
     std::vector<std::unique_ptr<Window>> retired_;
     std::exception_ptr callbackError_;
     struct CallbackState;

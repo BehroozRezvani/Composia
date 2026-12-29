@@ -465,8 +465,8 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
             const bool backwards = key_down(VK_SHIFT);
             return tree_.next_focus(backwards, !outside_tab_stop(backwards)) ? DLGC_WANTTAB : 0;
         }
-        return tree_.focused() ? DLGC_WANTARROWS | DLGC_WANTCHARS |
-            ((wparam == VK_RETURN || wparam == VK_ESCAPE) ? DLGC_WANTMESSAGE : 0) : 0;
+        if (!tree_.focused()) { return std::nullopt; }
+        return DLGC_WANTARROWS | DLGC_WANTCHARS | ((wparam == VK_RETURN || wparam == VK_ESCAPE) ? DLGC_WANTMESSAGE : 0);
     }
     case WM_SYSKEYDOWN: case WM_SYSKEYUP:
     case WM_KEYDOWN: case WM_KEYUP: {

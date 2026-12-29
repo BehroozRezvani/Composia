@@ -381,6 +381,210 @@ int behaviour(const testing::Options&) {
     return 0;
 }
 
+// A slider reports the value that a drag ends with, once, and what keys and UI Automation set.
+void slider_commits() {
+    auto slider = std::make_shared<ui::Slider>(L"Volume", 0, 100, 50);
+    slider->set_preferred_size({100, 32});
+    ElementTree tree(slider);
+    tree.set_viewport({100, 32});
+    tree.update_layout();
+    std::vector<double> values, commits;
+    bool dragging{};
+    auto changed = slider->on_change([&](double value) {
+        values.push_back(value);
+        require(slider->state().pressed == dragging, "A change did not tell whether it was a step of a drag");
+    });
+    auto committed = slider->on_commit([&](double value) {
+        require(value == slider->value() && !slider->state().pressed, "A value was committed before the drag ended");
+        commits.push_back(value);
+    });
+    using Kind = PointerEvent::Kind;
+    using Mouse = PointerEvent::Button;
+    const auto pointer = [&](Kind kind, float x) {
+        dragging = true;
+        tree.pointer({kind, {x, 16}, kind == Kind::move ? Mouse::none : Mouse::left});
+        dragging = slider->state().pressed;
+    };
+    const auto expect = [&](std::vector<double> changes, std::vector<double> ends, const char* message) {
+        require(values == changes && commits == ends, message);
+        values.clear();
+        commits.clear();
+    };
+    pointer(Kind::down, 20);
+    pointer(Kind::move, 30);
+    pointer(Kind::move, 40);
+    expect({20, 30, 40}, {}, "A drag was committed before its end");
+    pointer(Kind::up, 40);
+    expect({}, {40}, "A drag that ended where it was last seen was not committed once");
+    pointer(Kind::down, 40);
+    pointer(Kind::up, 40);
+    expect({}, {}, "A press without a change was committed");
+    pointer(Kind::down, 40);
+    pointer(Kind::up, 60);
+    expect({60}, {60}, "The last position of a drag was not committed");
+    pointer(Kind::down, 60);
+    pointer(Kind::move, 80);
+    pointer(Kind::move, 60);
+    pointer(Kind::up, 60);
+    expect({80, 60}, {60}, "A drag that came back was not committed");
+    pointer(Kind::down, 60);
+    pointer(Kind::move, 70);
+    slider->set_enabled(false);
+    expect({70}, {}, "A lost capture ran a handler at once");
+    tree.update_layout();
+    expect({}, {70}, "A drag that lost the capture was not committed");
+    pointer(Kind::up, 90);
+    slider->set_enabled(true);
+    tree.update_layout();
+    expect({}, {}, "A release after the drag had ended changed something");
+    pointer(Kind::down, 70);
+    pointer(Kind::move, 80);
+    slider->set_enabled(false);
+    slider->set_enabled(true);
+    pointer(Kind::down, 80);
+    expect({80}, {80}, "A lost drag was not committed before the next");
+    pointer(Kind::up, 80);
+    expect({}, {}, "The next press committed it again");
+    pointer(Kind::down, 80);
+    pointer(Kind::move, 90);
+    slider->set_enabled(false);
+    dragging = false;
+    slider->set_value(80);
+    tree.update_layout();
+    slider->set_enabled(true);
+    expect({90, 80}, {}, "A value of the application was committed for the drag before it");
+    pointer(Kind::down, 80);
+    pointer(Kind::move, 90);
+    slider->set_enabled(false);
+    dragging = false;
+    slider->set_accessible_value(80);
+    tree.update_layout();
+    slider->set_enabled(true);
+    expect({90}, {}, "A value that only the accessibility got was committed for the drag before it");
+    require(slider->request_focus(), "Slider focus");
+    tree.key({VK_RIGHT, true});
+    tree.key({VK_END, true});
+    tree.key({VK_END, true});
+    expect({81, 100}, {81, 100}, "Keys were not committed once for each change");
+    // Keys during a drag belong to it.
+    pointer(Kind::down, 40);
+    tree.key({VK_RIGHT, true});
+    tree.key({VK_RIGHT, true});
+    expect({40, 41, 42}, {}, "A key ended the drag");
+    pointer(Kind::up, 40);
+    expect({40}, {40}, "A drag with keys was not committed with its last value");
+    pointer(Kind::down, 40);
+    tree.key({VK_RIGHT, true});
+    slider->set_enabled(false);
+    tree.update_layout();
+    slider->set_enabled(true);
+    expect({41}, {41}, "A key in a drag without the pointer moving was not committed");
+    dragging = false;
+    require(slider->request_focus(), "Slider focus again");
+    std::get<ElementAccessibility::RangeValue>(slider->accessibility()->value).set(10);
+    expect({10}, {10}, "UI Automation did not commit its value");
+    slider->set_value(30);
+    expect({30}, {}, "A value of the application was committed");
+    {
+        auto failing = slider->on_change([](double) { throw std::runtime_error("A handler failed"); });
+        pointer(Kind::down, 30);
+        bool failed{};
+        try { pointer(Kind::up, 60); } catch (const std::runtime_error&) { failed = true; }
+        require(failed && !slider->state().pressed, "A drag went on after a handler failed at its end");
+    }
+    pointer(Kind::move, 90);
+    tree.update_layout();
+    expect({60}, {60}, "A drag whose handler failed at its end did not keep its last value");
+    // Removed during a drag.
+    auto root = std::make_shared<Element>();
+    auto pane = std::make_shared<Element>();
+    root->add(pane);
+    auto moving = std::make_shared<ui::Slider>(L"Balance", 0, 100, 50);
+    moving->set_preferred_size({100, 32});
+    pane->add(moving);
+    unsigned ends{};
+    auto end = moving->on_commit([&](double) { ++ends; });
+    {
+        ElementTree other(root);
+        other.set_viewport({100, 32});
+        for (const bool gone : {true, false}) {
+            other.pointer({Kind::down, {gone ? 20.f : 60.f, 16}, Mouse::left});
+            if (gone) { root->remove(*pane); other.update_layout(); root->add(pane); }
+        }
+    }
+    require(!ends, "A slider was committed after it was removed, or by the end of its tree");
+}
+
+// A drag that lost the capture is reported by the next update or never: not while the slider is hidden,
+// and not when it shows again.
+void slider_commits_while_shown() {
+    struct Other final : Element {   // Its callback runs before that of the slider.
+        Other() { observe_layout(); set_hit_testable(false); }
+        std::function<void()> act;
+        void on_layout_updated() override { if (const auto now = std::exchange(act, {})) { now(); } }
+    };
+    using Kind = PointerEvent::Kind;
+    using Mouse = PointerEvent::Button;
+    auto root = std::make_shared<Element>();
+    auto pane = std::make_shared<Element>();
+    auto slider = std::make_shared<ui::Slider>(L"Volume", 0, 100, 0);
+    auto other = std::make_shared<Other>();
+    slider->set_preferred_size({100, 32});
+    pane->add(slider);
+    root->add(pane);
+    root->add(other);
+    ElementTree tree(root);
+    tree.set_viewport({100, 32});
+    std::vector<double> commits;
+    auto committed = slider->on_commit([&](double value) { commits.push_back(value); });
+    const auto drag = [&](float x) {
+        slider->set_enabled(true);
+        slider->set_value(0);   // A press without a change is no drag to report.
+        tree.update_layout();
+        commits.clear();
+        tree.pointer({Kind::down, {x, 16}, Mouse::left});
+        require(x != 0 && slider->state().pressed && slider->value() == x, "The drag did not change the value");
+    };
+    const auto during_update = [&](std::function<void()> act) {
+        other->act = std::move(act);
+        other->invalidate_measure();
+    };
+    enum class Hidden { by_itself, before_update, during_update };
+    for (Element* hidden : {static_cast<Element*>(slider.get()), pane.get()}) {
+        for (const auto when : {Hidden::by_itself, Hidden::before_update, Hidden::during_update}) {
+            drag(20);
+            if (when != Hidden::by_itself) { slider->set_enabled(false); }   // Takes the capture first.
+            if (when == Hidden::during_update) { during_update([&] { hidden->set_collapsed(true); }); }
+            else { hidden->set_collapsed(true); }
+            tree.update_layout();
+            require(hidden->collapsed() && !slider->state().pressed && commits.empty(), "A hidden slider was committed");
+            // The application can come back to the same value meanwhile.
+            slider->set_value(80);
+            tree.update_layout();
+            slider->set_value(20);
+            hidden->set_collapsed(false);
+            tree.update_layout();
+            require(commits.empty(), "Showing a slider again committed an earlier drag");
+        }
+        // Shown again by the time of the next update, it was never away.
+        drag(60);
+        hidden->set_collapsed(true);
+        hidden->set_collapsed(false);
+        tree.update_layout();
+        tree.update_layout();
+        require(commits == std::vector{60.}, "A drag was not committed once by the next update");
+    }
+    // An update that failed before it came to the slider goes on with the next.
+    drag(30);
+    slider->set_enabled(false);
+    during_update([] { throw std::runtime_error("A layout callback failed"); });
+    bool failed{};
+    try { tree.update_layout(); } catch (const std::runtime_error&) { failed = true; }
+    require(failed && commits.empty(), "The layout callback did not fail before the slider");
+    tree.update_layout();
+    require(commits == std::vector{30.}, "A drag was forgotten after another element failed");
+}
+
 void labels() {
     auto button = std::make_shared<ui::Button>(L"Hi", [] {});
     auto row = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack, layout::Axis::horizontal});
@@ -404,6 +608,8 @@ void labels() {
 
 int style(const testing::Options&) {
     labels();
+    slider_commits();
+    slider_commits_while_shown();
     Appearance dark;
     dark.dark = true;
     dark.accent = 0xffd700;
@@ -661,9 +867,63 @@ void height_batch() {
         "A height callback applied a stale batch to replacement items");
 }
 
+// One height for all rows: any number of them, and nothing about them is read again.
+void default_height() {
+    using Range = ui::List::RowRange;
+    unsigned labels{};
+    ui::Items items{1'000'000, [&](std::size_t i) { ++labels; return std::to_wstring(i); }};
+    auto list = std::make_shared<ui::List>(L"Mail", items, 20, 100, ui::ListRole::list, ui::ListSelection::multiple);
+    ElementTree tree(list);
+    tree.set_viewport({200, 100});
+    list->select(42);
+    list->select(500'001, SelectionAction::add);
+    list->set_scroll_offset(10'000'005);
+    tree.update_layout();
+    require(list->request_focus(), "List focus");
+    auto* second = tree.hit_test({8, 20});
+    auto changes = list->on_selection([](ui::List::Index) { require(false, "A height change raised selection"); });
+    list->animate_rows({500'003, 500'004}, false, std::chrono::milliseconds{0}, {});
+    labels = 0;
+    list->set_default_row_height(32);
+    tree.update_layout();
+    require(!labels && list->default_row_height() == 32, "A new height read the rows again");
+    require(list->scroll_offset() == 16'000'005 && list->visible_rows() == Range{500'000, 500'004} &&
+        list->row_bounds(500'003).height == 32 && list->scroll_limit() == 31'999'900,
+        "A new height moved the first visible row, or kept a hidden one");
+    require(second && tree.hit_test({8, 30}) == second && list->focused() && list->current() == 500'001 &&
+        std::ranges::equal(list->selected_rows(), std::array{42u, 500'001u}), "A new height replaced a row or changed the selection");
+    const auto refused = [&](float height) {
+        try { list->set_default_row_height(height); } catch (const std::exception&) {
+            return list->default_row_height() == 32 && list->scroll_offset() == 16'000'005;
+        }
+        return false;
+    };
+    require(refused(0) && refused(-1) && refused(std::numeric_limits<float>::quiet_NaN()) && refused(std::numeric_limits<float>::max()),
+        "An impossible height was accepted, or changed the list");
+
+    // Separators keep theirs, and Items::height comes first.
+    changes.disconnect();
+    auto menu = ui::Items::strings({L"A", L"", L"B"});
+    menu.separator = [](std::size_t i) { return i == 1; };
+    list->set_items(menu);
+    list->set_default_row_height(24);
+    tree.update_layout();
+    require(list->row_bounds(0).height == 24 && list->row_bounds(1).height == ui::List::separatorHeight &&
+        list->row_bounds(2).y == 24 + ui::List::separatorHeight, "A new height changed a separator");
+    menu.height = [](std::size_t) { return 40.f; };
+    list->set_items(menu);
+    list->set_default_row_height(28);
+    tree.update_layout();
+    require(list->row_bounds(2).y == 80, "A new height replaced the heights of the items");
+    list->set_items(ui::Items::strings({L"A", L"B"}));
+    tree.update_layout();
+    require(list->row_bounds(1).y == 28, "New rows did not take the height");
+}
+
 int heights(const testing::Options&) {
     incremental_heights();
     height_batch();
+    default_height();
     // A 48 DIP heading over two 24 DIP rows, ten times: each group spans 96 DIPs.
     auto items = ui::Items{30, [](std::size_t i) { return L"Row " + std::to_wstring(i); }};
     items.height = [](std::size_t i) { return i % 3 == 0 ? 48.f : 24.f; };

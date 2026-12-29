@@ -17,6 +17,19 @@ an intermediate checkout should assign the wheel fields by name.
   keeps the caption buttons. Use `ElementWindow::set_title_bar` with a retained
   element or `Window::title_bar_metrics` for custom layout. The standard Windows
   frame remains the default.
+- `Window::set_minimum_size` sets the smallest client size in DIPs, in place of an answer to
+  `WM_GETMINMAXINFO`. That one counts the frame, in pixels of a DPI that changes.
+- `List::set_default_row_height` changes the height of all rows without an `Items::height` that
+  returns the same for each.
+- `Slider::on_commit` reports the value once a drag has ended, by release or by losing the
+  capture, and after a change by keys or UI Automation. The next layout update reports a lost
+  capture, unless the slider is hidden by then.
+- `Element::layout_updates` counts the layout updates that the tree has completed. An element that
+  was hidden can tell by it in `on_layout_updated` that it missed some.
+- `Window::on_key_unhandled` gives shortcuts on plain keys what the focused element, an editor or
+  a control inside the window left. An application no longer has to know which control uses which
+  keys.
+- `ContextMenu::set_measure` lets a look give a menu the width and row height that its text needs.
 - `ContextMenu::show_below` opens a menu below a button. A press on the button then closes the
   menu for good. A menu shown at a point under the button closed and opened again.
 - `PopupWindow::Below::leading_or_beside` places a popup beside its anchor rather than shorten it
@@ -268,6 +281,16 @@ an intermediate checkout should assign the wheel fields by name.
   where the element was. The window no longer focuses another element in place of the field.
 - A popup below a rectangle or an element that lies above or below the monitor's work area was
   placed off the screen as well.
+- A `Slider` had already stopped counting as pressed when `on_change` reported where the button went
+  up. It now stays pressed through that step too, so `state().pressed` tells every step of a drag.
+- A focused list without a current row left Space and Enter to the elements around it.
+- An open dropdown or menu button left letters and other keys that it did not use at once to the
+  elements around it. It now handles every key without Ctrl or Alt except Tab, the function keys and
+  those for media, volume and the browser.
+- Holding Space or Enter down on a windowed `Button` went on to default processing.
+- A `TextBox` handled only the keys that Rich Edit uses at once. It now also handles those that
+  type or edit but come as a character, such as Ctrl+C, and those that find nothing to change, so
+  that they no longer reach the elements around it.
 - A popup that a handler showed again while it closed ignored `close`, and presses outside it, until
   the handlers were through.
 - A dropdown opened with a key showed no focus cue in its popup window until something repainted

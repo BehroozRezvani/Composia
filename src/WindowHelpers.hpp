@@ -1,5 +1,6 @@
 #pragma once
 
+#include <composia/Input.hpp>
 #include <composia/Layout.hpp>
 #include <composia/Native.hpp>
 #include <climits>
@@ -16,6 +17,12 @@ inline bool effectively_enabled(HWND hwnd) noexcept {
         if (!(GetWindowLongPtrW(current, GWL_STYLE) & WS_CHILD)) { break; }
     }
     return true;
+}
+
+// The key press of a WM_KEYDOWN or WM_SYSKEYDOWN, with the modifiers held at that message.
+inline KeyEvent key_press(WPARAM key, LPARAM data) noexcept {
+    const auto down = [](int modifier) { return (GetKeyState(modifier) & 0x8000) != 0; };
+    return {static_cast<unsigned>(key), true, down(VK_SHIFT), down(VK_CONTROL), down(VK_MENU), data};
 }
 
 // Places a window at DIP bounds in its parent's client area, at the window's own DPI. Each edge

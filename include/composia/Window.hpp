@@ -4,6 +4,7 @@
 #include <composia/Input.hpp>
 #include <composia/Layout.hpp>
 #include <composia/Signal.hpp>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -85,6 +86,11 @@ public:
     void invalidate();
     void invalidate(layout::Rect);
     void set_bounds(layout::Rect);
+    // The smallest client size of a top-level window that the user can size, in DIPs at the DPI of
+    // its monitor. Windows keeps to it from the next change of size on. {} leaves it to Windows. A
+    // native menu bar counts with one row.
+    // An on_message that returns a result for WM_GETMINMAXINFO decides instead.
+    void set_minimum_size(layout::Size client);
     // Moves a top-level window to the middle of another (its owner, say), kept on that window's
     // monitor's work area, at its current size.
     void center_on(HWND other);
@@ -141,11 +147,24 @@ public:
     // Key presses before anything else sees them. Application::run gives each WM_KEYDOWN and
     // WM_SYSKEYDOWN aimed at this window, or at any window inside it, to these handlers before
     // the dialog manager, the focused control or a retained tree. The innermost window's handlers
-    // run first, in the order they were connected. A handler returns true to consume the key,
-    // which then reaches nothing else and produces no character. Use it for accelerators, such
-    // as Ctrl+N anywhere in a window, or arrow keys in a search field that move a list's
-    // selection. Keep the Connection for as long as the handler should run.
+    // run first, in the order they were connected. One that is connected during a key press starts
+    // with the next. A handler returns true to consume the key, which then reaches nothing else and
+    // produces no character. Use it for accelerators, such as Ctrl+N anywhere in a window, or arrow
+    // keys in a search field that move a list's selection. Keep the Connection for as long as the
+    // handler should run.
     Connection on_key_preview(std::function<bool(const KeyEvent&)> handler);
+    // Key presses that nothing used: aimed at this window, or at a Window inside it, whose focused
+    // element or on_message left them, or that has no focused element. The innermost window's
+    // handlers run first, in the order they were connected. A handler returns true to consume the
+    // key, which then types no character, also not into a menu or dialog that the handler ran.
+    // Application::run sees to that. Use it for shortcuts on plain keys, such as Space or M, which a
+    // button or an editor with the focus needs itself. Native controls and the dialog manager keep
+    // their keys: Tab without Ctrl, Alt by itself, and the arrows between native controls, do not
+    // come here. With a handler, Enter and Escape in a window without a focused element come here
+    // too, and no longer become the commands IDOK and IDCANCEL. Under Application::run, a handler
+    // that is connected during a key press starts with the next one. Keep the Connection for as long
+    // as the handler should run.
+    Connection on_key_unhandled(std::function<bool(const KeyEvent&)> handler);
 
     // The UI Automation provider returned for WM_GETOBJECT (UiaRootObjectId); null leaves the
     // system's default HWND provider. The window holds a reference until the provider is replaced
@@ -256,7 +275,9 @@ private:
     void remember_focus(HWND) noexcept;
     bool restore_focus();
     void notify_destroy();
-    bool preview_key(const KeyEvent&);
+    bool preview_key(const KeyEvent&, std::uint64_t press);
+    bool unhandled_key(const KeyEvent&, std::uint64_t press);
+    [[nodiscard]] bool has_unhandled_key_handlers() const noexcept;
 
     Application& application_;
     bool topLevel_{}, unredirected_{};
@@ -265,6 +286,7 @@ private:
     std::exception_ptr callbackError_;
     IRawElementProviderSimple* automationProvider_{};
     std::optional<RECT> paintRect_;
+    layout::Size minimum_{};
     HWND lastFocus_{}, lastPane_{}, focusSource_{};
     unsigned showings_{};
     bool hovered_{}, tracking_{}, captured_{}, reportedEnabled_{true}, destroyNotified_{};
@@ -279,8 +301,15 @@ private:
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);   // False once destroyed.
     Signal<bool> hoverChanged_, focusChanged_, enabledChanged_;
     Signal<> captureLost_, destroying_;
-    struct KeyPreview { std::shared_ptr<bool> active; std::function<bool(const KeyEvent&)> handler; };
-    std::vector<std::shared_ptr<KeyPreview>> keyPreviews_;
+    struct KeyHandler {
+        std::shared_ptr<bool> active;
+        std::uint64_t since{};   // The last key press before it was connected.
+        std::function<bool(const KeyEvent&)> handler;
+    };
+    using KeyHandlers = std::vector<std::shared_ptr<KeyHandler>>;
+    Connection connect(KeyHandlers&, std::function<bool(const KeyEvent&)>) const;
+    static bool offer(const KeyHandlers&, const KeyEvent&, std::uint64_t press);
+    KeyHandlers keyPreviews_, unhandledKeys_;
 };
 
 // Disables a window while a dialog it owns is open, as a modal dialog does, and enables it again
