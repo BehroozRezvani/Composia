@@ -510,6 +510,10 @@ else. An `ElementWindow` lays its tree out before it opens its surface to paint 
 snapshot, so the hook may draw surfaces of its own (Composition draws one surface at a time). A painter can use the supplied surface's brushes and must balance any drawing
 state it changes.
 
+Layout skips collapsed subtrees, but a callback queued before an ancestor collapsed can still run.
+To detect a missed update, save `layout_updates()` and compare it in `on_layout_updated`. The count
+advances after the last layout callback of a successful update.
+
 `set_focusable(true)` adds an element to keyboard navigation. A left press focuses the
 nearest focusable ancestor, including the hit itself, unless that element called
 `set_focus_on_press(false)`, as a splitter does: the press then leaves the focus where it was,
@@ -610,7 +614,7 @@ auto follow = app.on_appearance_changed([&](const composia::Appearance& appearan
 | Button | A left release over the pressed button, Space, Enter or UIA Invoke runs its command. Losing capture cancels a pointer press. |
 | Toggle | Pointer release, Space, Enter or UIA Toggle changes the checked state. `on_change` also observes programmatic changes. |
 | RadioGroup | One Tab stop for a fixed set of choices. Arrows wrap past disabled options, Home and End go to the first and last enabled options. A press, `select` or UIA SelectionItem makes the same choice. `on_selection` runs once per change. |
-| Slider | Drag on either axis, including past its ends. Arrows, Home, End and Page Up/Down adjust the same value exposed by RangeValue. Vertical sliders increase upwards. `on_change` reports each step of a drag, `on_commit` the value it ends with, for saving it. |
+| Slider | Drag on either axis, including past its ends. Arrows, Home, End and Page Up/Down adjust the same value exposed by RangeValue. Vertical sliders increase upwards. `on_change` reports each step of a drag, `on_commit` the value it ends with, for saving it. After a lost capture, `on_commit` runs in the next layout update, unless the slider is hidden by then. |
 | Progress | A noninteractive indicator with a read-only range. `ui::Progress transfer{L"Copy", 0, 100}` starts busy. Use `transfer.set_value(50)` for halfway and `transfer.set_value(std::nullopt)` to return to busy. |
 | Splitter | Drag to size the pane before the divider, keeping the keyboard where it was. Tab reaches the divider for arrows, Home, End and Page Up/Down. The axis is the direction of travel. Right, Down and Page Down increase the size. |
 | TextBox | The retained editor handles text selection, clipboard, undo, IME and UIA Text. |

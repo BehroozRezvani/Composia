@@ -2,6 +2,7 @@
 #include <composia/Appearance.hpp>
 #include <composia/Command.hpp>
 #include <composia/Element.hpp>
+#include <cstdint>
 
 namespace composia {
 class TextBox;
@@ -172,8 +173,10 @@ private:
     void on_detaching() noexcept override { lost_.reset(); }
     void edit(double);
     layout::Axis axis_;
-    bool moved_{};                 // The drag has changed the value.
-    std::optional<double> lost_;   // The value of one that ended without a release, to be reported.
+    bool moved_{};   // The drag has changed the value.
+    // One that ended without a release, to be reported by the first layout update after it.
+    struct Lost { double value; std::uint64_t updates; };
+    std::optional<Lost> lost_;
     Signal<double> changed_, committed_;
 };
 

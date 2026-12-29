@@ -515,6 +515,76 @@ void slider_commits() {
     require(!ends, "A slider was committed after it was removed, or by the end of its tree");
 }
 
+// A drag that lost the capture is reported by the next update or never: not while the slider is hidden,
+// and not when it shows again.
+void slider_commits_while_shown() {
+    struct Other final : Element {   // Its callback runs before that of the slider.
+        Other() { observe_layout(); set_hit_testable(false); }
+        std::function<void()> act;
+        void on_layout_updated() override { if (const auto now = std::exchange(act, {})) { now(); } }
+    };
+    using Kind = PointerEvent::Kind;
+    using Mouse = PointerEvent::Button;
+    auto root = std::make_shared<Element>();
+    auto pane = std::make_shared<Element>();
+    auto slider = std::make_shared<ui::Slider>(L"Volume", 0, 100, 0);
+    auto other = std::make_shared<Other>();
+    slider->set_preferred_size({100, 32});
+    pane->add(slider);
+    root->add(pane);
+    root->add(other);
+    ElementTree tree(root);
+    tree.set_viewport({100, 32});
+    std::vector<double> commits;
+    auto committed = slider->on_commit([&](double value) { commits.push_back(value); });
+    const auto drag = [&](float x) {
+        slider->set_enabled(true);
+        slider->set_value(0);   // A press without a change is no drag to report.
+        tree.update_layout();
+        commits.clear();
+        tree.pointer({Kind::down, {x, 16}, Mouse::left});
+        require(x != 0 && slider->state().pressed && slider->value() == x, "The drag did not change the value");
+    };
+    const auto during_update = [&](std::function<void()> act) {
+        other->act = std::move(act);
+        other->invalidate_measure();
+    };
+    enum class Hidden { by_itself, before_update, during_update };
+    for (Element* hidden : {static_cast<Element*>(slider.get()), pane.get()}) {
+        for (const auto when : {Hidden::by_itself, Hidden::before_update, Hidden::during_update}) {
+            drag(20);
+            if (when != Hidden::by_itself) { slider->set_enabled(false); }   // Takes the capture first.
+            if (when == Hidden::during_update) { during_update([&] { hidden->set_collapsed(true); }); }
+            else { hidden->set_collapsed(true); }
+            tree.update_layout();
+            require(hidden->collapsed() && !slider->state().pressed && commits.empty(), "A hidden slider was committed");
+            // The application can come back to the same value meanwhile.
+            slider->set_value(80);
+            tree.update_layout();
+            slider->set_value(20);
+            hidden->set_collapsed(false);
+            tree.update_layout();
+            require(commits.empty(), "Showing a slider again committed an earlier drag");
+        }
+        // Shown again by the time of the next update, it was never away.
+        drag(60);
+        hidden->set_collapsed(true);
+        hidden->set_collapsed(false);
+        tree.update_layout();
+        tree.update_layout();
+        require(commits == std::vector{60.}, "A drag was not committed once by the next update");
+    }
+    // An update that failed before it came to the slider goes on with the next.
+    drag(30);
+    slider->set_enabled(false);
+    during_update([] { throw std::runtime_error("A layout callback failed"); });
+    bool failed{};
+    try { tree.update_layout(); } catch (const std::runtime_error&) { failed = true; }
+    require(failed && commits.empty(), "The layout callback did not fail before the slider");
+    tree.update_layout();
+    require(commits == std::vector{30.}, "A drag was forgotten after another element failed");
+}
+
 void labels() {
     auto button = std::make_shared<ui::Button>(L"Hi", [] {});
     auto row = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack, layout::Axis::horizontal});
@@ -539,6 +609,7 @@ void labels() {
 int style(const testing::Options&) {
     labels();
     slider_commits();
+    slider_commits_while_shown();
     Appearance dark;
     dark.dark = true;
     dark.accent = 0xffd700;

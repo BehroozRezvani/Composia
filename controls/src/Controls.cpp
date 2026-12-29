@@ -422,14 +422,18 @@ void Slider::on_capture_lost() noexcept {
     Control::on_capture_lost();
     if (!std::exchange(moved_, false)) { return; }
     // Not from here: the slider can be on its way out of the tree, or its window closing.
-    lost_ = value();
+    lost_ = Lost{value(), layout_updates()};
     observe_layout();
     try { invalidate_measure(); } catch (...) { LOG_CAUGHT_EXCEPTION(); }
 }
 void Slider::on_layout_updated() {
     observe_layout(false);
-    // The application can have gone on from there.
-    if (std::exchange(lost_, std::nullopt) == value()) { committed_.emit(value()); }
+    const auto lost = std::exchange(lost_, std::nullopt);
+    // Another callback of this update can have hidden it.
+    for (const Element* p = this; p; p = p->parent()) { if (p->collapsed()) { return; } }
+    // It was hidden during an update since then, or the application has gone on from there.
+    if (!lost || lost->updates != layout_updates() || lost->value != value()) { return; }
+    committed_.emit(value());
 }
 bool Slider::on_pointer(const PointerEvent& e) {
     if (e.kind == PointerEvent::Kind::down && e.button == PointerEvent::Button::left) {

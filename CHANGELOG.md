@@ -18,7 +18,10 @@ an intermediate checkout should assign the wheel fields by name.
 - `List::set_default_row_height` changes the height of all rows without an `Items::height` that
   returns the same for each.
 - `Slider::on_commit` reports the value once a drag has ended, by release or by losing the
-  capture, and after a change by keys or UI Automation.
+  capture, and after a change by keys or UI Automation. The next layout update reports a lost
+  capture, unless the slider is hidden by then.
+- `Element::layout_updates` counts the layout updates that the tree has completed. An element that
+  was hidden can tell by it in `on_layout_updated` that it missed some.
 - `Window::on_key_unhandled` gives shortcuts on plain keys what the focused element, an editor or
   a control inside the window left. An application no longer has to know which control uses which
   keys.
