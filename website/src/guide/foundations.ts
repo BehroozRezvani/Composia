@@ -242,7 +242,7 @@ draw.context()->DrawTextLayout(
     {$4, $5}, line.layout().get(),
     draw.solid_brush($3));`,
     context:
-      'TextLayout owns the DirectWrite format and layout. resize sets the maximum dimensions. With word wrapping off, longer lines extend beyond the box. Font metrics in the browser approximate Segoe UI. In a busy paint path, cache the layout until its inputs change.',
+      'TextLayout owns the DirectWrite format and layout. resize sets the maximum dimensions. With word wrapping off, longer lines extend beyond the box. Font metrics in the browser approximate Segoe UI. In a busy paint path, cache the layout until its inputs change. For a retained element tree, Text wraps DirectWrite measurement, wrapping, trimming and UI Automation.',
     preview(v) {
       const [, size, , , x, y] = v.map(Number)
       return {

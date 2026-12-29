@@ -9,6 +9,7 @@ for API contracts, the [examples](../examples) for complete applications and the
 - [Drawing](#drawing)
 - [Content inside one window](#content-inside-one-window)
 - [Lookless controls](#lookless-controls)
+- [Lists and trees](#lists-and-trees)
 - [Accessibility](#accessibility)
 - [Text input and native controls](#text-input-and-native-controls)
 - [System appearance](#system-appearance)
@@ -36,12 +37,16 @@ that are tab stops, as in a dialog. It also watches for graphics device removal 
 idle (see [Graphics device loss](#graphics-device-loss)), and rethrows the first
 exception that escaped a window's message handler or a posted callback.
 
+### When to commit
+
 The message loop commits Composition changes after dispatch. Reuse transient windows
 when possible. Creating and destroying many before their first commit can accumulate
 [pending work](../benchmarks/README.md#window-lifetime-and-input). To submit changes
 before returning from a callback, use `app.update(window, layout)`. The outermost
 update paints pending changes and commits them. Keep the window alive throughout.
 The display may present the frame later.
+
+### Shutdown order
 
 To shut down, destroy the window objects and any Composition objects you hold, then call
 `app.close()`. It drops posted callbacks that have not run, drains the dispatcher queue
@@ -50,6 +55,8 @@ rethrows a callback error not yet reported. The destructor closes an application
 was not closed, but can only log errors. The application must outlive its windows and
 any thread that calls `post`. A thread can create another `Application` after one has
 been destroyed.
+
+### DPI awareness
 
 Embed a manifest that declares PerMonitorV2 DPI awareness, such as
 `resources/composia.manifest` (`COMPOSIA_MANIFEST` in CMake). Layout uses DIPs,
@@ -62,6 +69,8 @@ with its owning `unique_ptr`. If `Window::dispatching()` is true, destruction wa
 for nested messages and paint cleanup to finish. Otherwise it happens immediately.
 Hide the window first if necessary. Calling `app.close()` during that dispatch
 throws `std::logic_error`.
+
+### Create a window
 
 `Window` owns an HWND: a top-level window, or a child when given a parent HWND. Child
 windows are tab stops. Derive from it and override the hooks you need: `on_paint`,
@@ -80,7 +89,12 @@ dialog or a popup needs: Windows takes an owner and `WS_EX_NOREDIRECTIONBITMAP` 
 changing styles later redraws the frame. `center_on(owner)` places a dialog over its owner, and
 a `ModalScope` disables the owner for as long as the dialog is open, as a modal dialog does,
 without a nested message loop. `set_minimum_size` keeps the client area at least as large as the
-content needs, in DIPs, when the user sizes the window.
+content needs, in DIPs, when the user sizes the window. For example,
+`window.set_minimum_size({480, 320})` reserves room for the client area on the
+next resize. Pass `{}` to restore the system minimum. If you return a result for
+`WM_GETMINMAXINFO` in `on_message`, your handler decides the minimum instead.
+
+### Pointer, focus and enabled state
 
 The window tracks the state every control needs, before `on_message` sees the message,
 so an override can handle a raw message and still read the state:
@@ -113,6 +127,8 @@ subscribes to the same changes with `on_hover_changed`, `on_focus_changed`,
 the window's hook, and each returns a `Connection`: the callback runs for as long as the
 connection lives.
 
+### Keyboard accelerators
+
 Keyboard accelerators go through `on_key_preview`. `Application::run` offers each key
 press (`WM_KEYDOWN` and `WM_SYSKEYDOWN`) to the previews of the window it is aimed at and of
 every window that contains it, innermost first, before the dialog manager, the focused
@@ -126,12 +142,14 @@ auto shortcuts = window.on_key_preview([&](const composia::KeyEvent& key) {
 });
 ```
 
-A shortcut on a plain key, such as Space or M in a player, must leave the key to a button or an
-editor that has the focus. `on_key_unhandled` gets what nothing used: the focused element and
-the elements around it, or a window's `on_message`, left the key, or nothing has the focus.
-Handlers run innermost window first as well, and under `Application::run`, a consumed key types
-nothing. With such a handler, the character of any other key follows the work that its press
-did.
+### Shortcuts on unhandled keys
+
+For a shortcut on a plain key, let the focused control try it first. For example,
+Space should activate a focused button or insert a space in an editor before a
+media player considers pausing. Connect `on_key_unhandled` to handle keys left
+over after input routing, including when no element has focus. The innermost
+window gets the first chance. Under `Application::run`, returning true also
+suppresses the corresponding character.
 
 ```cpp
 auto playback = window.on_key_unhandled([&](const composia::KeyEvent& key) {
@@ -141,11 +159,14 @@ auto playback = window.on_key_unhandled([&](const composia::KeyEvent& key) {
 });
 ```
 
-An editor uses each key that types, and an open dropdown or menu each key without Ctrl or Alt
-but the function keys and those for media. A letter that a shortcut takes does not search in a
-list. A range uses the arrows also at its ends, and a list Up and Down, while a `ScrollView`
-leaves them there. Keys in native controls do not get here, nor do Tab and what the dialog
-manager does with the arrows between them.
+Editors keep typing keys. Open dropdowns and menus keep unmodified typing and
+navigation keys but leave function and media keys available. A list keeps Up and
+Down even at its ends. A `ScrollView` lets the key through when it cannot scroll
+any farther. Native controls and the dialog manager keep their keys, including
+Tab traversal. With an unhandled-key subscription and no focused element, Enter
+and Escape reach the handler instead of becoming `IDOK` and `IDCANCEL`.
+
+### After destruction
 
 After the native window is destroyed, by `DestroyWindow`, with its parent, or by the
 `Window` destructor, `hwnd()` is null, `dpi()` is zero, and operations that need the
@@ -157,7 +178,9 @@ Use `Window::Frame::extended` for a search box or other commands beside the
 Windows minimize, maximize and close buttons. Windows draws those buttons and
 handles their input, including Snap Layouts on Windows 11. The application draws
 the rest of the title bar. The title passed to the constructor still names the
-window for the taskbar and accessibility.
+window for the taskbar and accessibility. Choose a frame or an explicit
+`Options::style`. An extended frame supplies its own DWM margin and ignores
+`Options::shadow`.
 
 If you override `Window::on_message`, leave `WM_NCPAINT` to Composia. Windows
 needs to process it to keep the caption buttons responsive.
@@ -320,20 +343,29 @@ Add your own visuals above the canvas through `root().Children()`.
 The canvas uses a virtual drawing surface so a partial repaint in one window
 keeps its pixels while another window resizes. A change in client pixel size
 replaces the surface. Keep the brush or call `surface()` again after a resize.
+Use `logical_size()` for the client size in DIPs. During a synchronized drag
+the root visual can size itself relative to the window, leaving `root().Size()`
+at zero. See [frame timing](resizing.md#frame-timing).
 
 `render(window, painter)` paints the canvas in one call. It sizes the surface to the
 client area at the window's DPI, opens a drawing scope through `Application::render`
 (which retries once after device loss), and passes the scope and the client size in
 DIPs to the painter. It skips minimized and empty windows.
 
+### Partial repaints
+
 `invalidate()` schedules a repaint of the whole client area and
 `invalidate(layout::Rect)` of a DIP rectangle, rounded out to whole pixels. Requests
-coalesce into one `WM_PAINT`; while `on_paint` runs, `paint_rect()` reports the pixels
-being repainted. Once the surface holds a complete frame, `render` called from
+coalesce. A normal repaint runs through `WM_PAINT`. A synchronized resize can
+call `on_paint` directly before the HWND changes size. In both cases
+`paint_rect()` reports the client pixels being repainted. Once the surface holds a complete frame, `render` called from
 `on_paint` updates only that area: Composition keeps the rest of the surface, the scope
 clips drawing to the area, and `ScopedSurfaceDraw::update_bounds()` reports it so a
 painter can skip anything outside. A painter that always draws the whole scene stays
-correct. A resize, a DPI change, or a replaced graphics device repaints everything.
+correct. A resize, a DPI change, a replaced graphics device or an uncommitted
+`VirtualSurface` update can require a full repaint.
+
+### Drawing scope
 
 `ScopedSurfaceDraw` is one balanced `BeginDraw`/`EndDraw` on any Composition drawing
 surface. Its Direct2D context draws in DIPs from the surface's top-left corner, with the
@@ -344,9 +376,13 @@ the frame. Call `finish()` to see `EndDraw` failures; the destructor ends an unf
 scope during exception unwinding. Do not nest scopes on one graphics device or call the
 context's own `BeginDraw` or `EndDraw`.
 
+### Measure and draw text
+
 `TextLayout` keeps a DirectWrite layout across frames, with a font family, weight, and
 locale; `resize` sets the box it wraps in, and `metrics()` measures it. It needs only the
 DirectWrite factory, so it survives device replacement.
+
+### Animations and timers
 
 `AnimationHelpers.hpp` has shortcuts for building a visual tree: `container` and `sprite`
 visuals, `implicit_offset` (later offset changes animate), and `center_in_parent`
@@ -358,10 +394,17 @@ callback's are, and without the `WM_TIMER` a window procedure would have to tell
 
 ## Content inside one window
 
+Combine retained elements on one composition surface. Use an `ElementWindow`
+to handle layout, painting, input and accessibility for the tree.
+
+### Labels, images and panels
+
 For labels, use `Text` from `<composia/Text.hpp>`. It measures its content, keeps a
 DirectWrite layout across paints and exposes the full text to UI Automation. Its
 preferred size sets a minimum before parent constraints. Set the final font size
-and color again when the application's appearance changes.
+and color again with `set_style` when the application's appearance changes.
+The default style uses a single line with an ellipsis. Set `wrap` for a
+multiline label or `ellipsis = false` to turn off trimming.
 
 ```cpp
 auto label = std::make_shared<composia::Text>(L"Ready", composia::Text::Style{
@@ -371,14 +414,19 @@ panel->add(label);
 label->set_text(L"Changes saved");
 ```
 
-`Image` from `<composia/Image.hpp>` takes decoded, premultiplied pixels. For
+`Image` from `<composia/Image.hpp>` takes one premultiplied `0xAARRGGBB`
+value per pixel, starting with the top row. For
 example, `std::make_shared<composia::Image>(w, h, std::move(pixels), L"Map", 192)`
 uses a natural size of half the pixel dimensions in DIPs. Give it a description
 unless it is decorative. The image uploads again when the drawing device changes.
-The application chooses where to load and decode the data.
+The application chooses where to load and decode the data. By default
+`Image::Stretch::uniform` fits the whole image into its slot. Call
+`set_stretch` with `uniformToFill` to crop around the center, `fill` to
+stretch each axis independently or `none` to keep the natural size.
 
 Use `Panel` from `<composia/Panel.hpp>` for a background, separator or custom
-drawing behind children. Only panels store the callback.
+drawing behind children. Call `invalidate()` when data captured by the painter
+changes. Replacing the callback with `set_painter` invalidates the panel for you.
 
 ```cpp
 auto surface = std::make_shared<composia::Panel>(
@@ -387,11 +435,17 @@ auto surface = std::make_shared<composia::Panel>(
     }, composia::ElementLayout{composia::ElementLayout::Kind::stack});
 ```
 
+### Hosting a retained tree
+
 `ElementWindow` hosts a tree in a top-level window or a child pane. It sizes the root
 to the client area, forwards mouse and keyboard input, and schedules partial paints.
 Pass a parent HWND to place a pane in the tab order beside native controls.
 A subclass whose `takes_focus` returns false keeps out of the keyboard focus, as a popup that
 leaves it with its owner: presses reach its elements but focus neither the window nor them.
+Call `request_frame()` to present pending tree damage and reposition hosted
+visuals together. Repeated requests share one dispatcher update.
+
+### Expanding damage for effects
 
 When an effect samples neighbouring pixels, repaint the entire effect and its
 source area together. This example covers a button sampling eight DIPs beyond
@@ -413,22 +467,32 @@ The callback runs after layout for partial paint requests. The window keeps
 the original area, rounds out to pixels and clips to the client. Return the
 input unchanged to leave an update alone. Pass `{}` to remove the callback.
 
-`PopupWindow` is an `ElementWindow` for a popup that can reach past its owner's edges, such as
-a menu or a field's suggestions. It is owned by the owner's top-level window, made hidden, and
-shown again and again: `show_at` places it below and to the right of a screen point, flipped to
-stay on the monitor's work area, and `show_below` places it under a screen rectangle, or above it
-when there is more room there, shortened to fit, starting at the rectangle's left edge, as wide
-as it (`Below::match_width`), or ending at its right edge inside the owner's window
-(`Below::trailing_inside_owner`). `Below::leading_or_beside` starts at the left edge too, but
-goes beside the rectangle rather than be shortened, if there is room for its width. It also
-takes an element, such as a button, instead of the rectangle, which
-`ElementWindow::screen_bounds` gives for other uses. Sizes are DIPs at the target monitor's DPI.
-The popup paints `Options::background` under its content, rounds its corners and casts a shadow
-on Windows 11, and `set_dark` gives it the dark frame.
+### Popup windows
+
+`PopupWindow` is an `ElementWindow` owned by a top-level window. Menus and
+suggestions can extend beyond the owner's edges. Pass screen pixels for points
+and rectangles, and DIPs for the popup size. Windows uses the target monitor's DPI.
+Use `show_at` for a pointer position or `show_below` for a rectangle or element.
+The popup can flip or shrink to stay in the monitor's work area.
+
+| Placement for `show_below` | Effect |
+| --- | --- |
+| `Below::leading` (default) | Start at the anchor's left edge. |
+| `Below::match_width` | Match the width of the anchor. |
+| `Below::trailing_inside_owner` | Align the right edges and stay inside the owner. |
+| `Below::leading_or_beside` | Try the side if the full height cannot fit above or below. |
+
+Use `popup.show_below(window, *button, {240, 180})` for a retained button.
+This overload uses its visible area and returns false if none is visible.
+For other uses, `window.screen_bounds(*button, true)` gives the clipped
+rectangle in screen pixels. Omit `true` for the full bounds. Both use the last
+layout, so call `window.elements().update_layout()` after changing the tree.
 
 To position a specific point inside the popup over its trigger, call
 `popup.show_aligned(anchor, size, y)` with the screen rectangle in pixels and
-size and vertical offset in DIPs. The popup stays inside the monitor work area.
+size and vertical offset in DIPs. The popup centers horizontally and aligns
+that offset with the anchor's vertical center where space allows.
+Use `Options::background` for the fill and `set_dark` for a dark frame.
 After a successful `set_backdrop`, `set_background(rgb, opacity)` can tint
 the material. Leave the background opaque when a backdrop is unavailable.
 
@@ -453,9 +517,22 @@ Reuse the popup across showings. `on_closed` can run inside a popup handler.
 Use `Application::retire` if you must release it there. Post any modal dialog
 to open after the handler returns.
 
+### Native menu bars
+
 For a window with a native Win32 menu bar, pass `Window::Content::native` before
 the root element. Windows can then paint the menu into the window's backing bitmap
 while Composia renders the document into a standalone Composition target.
+
+```cpp
+composia::ElementWindow window{app, L"Notes", 720, 480,
+    composia::Window::Content::native, root};
+SetMenu(window.hwnd(), menu);
+```
+
+### A row of swatches
+
+For custom content, derive from `Element` and draw in local DIPs. These
+three swatches divide the available width and show keyboard focus.
 
 ```cpp
 #include <composia/ElementWindow.hpp>
@@ -471,7 +548,7 @@ private:
     void paint(composia::ScopedSurfaceDraw& draw) override {
         const D2D1_RECT_F box{0, 0, bounds().width, bounds().height};
         draw.context()->FillRectangle(box, draw.solid_brush(rgb_));
-        if (focused()) { draw.context()->DrawRectangle(box, draw.solid_brush(0xffffff), 2); }
+        if (focus_visible()) { draw.context()->DrawRectangle(box, draw.solid_brush(0xffffff), 2); }
     }
     unsigned rgb_;
 };
@@ -487,6 +564,8 @@ for (unsigned rgb : {0x005a9eu, 0x28754eu, 0x884477u}) {
 ElementWindow window{app, L"Swatches", 320, 80, row};
 window.show();
 ```
+
+### Layout containers
 
 `ElementTree` retains custom-drawn elements on one surface. Each parent owns its
 children through `shared_ptr`. Remove a child before adding it elsewhere. Work with the
@@ -510,6 +589,8 @@ events can supply their own times. Equal times give no velocity sample.
 | Grid | Equal-width columns in insertion order. Each row takes the height of its tallest child. The gap applies in both directions. |
 | Scroll | One child measured without a limit on the scrolling axis. The viewport clips its content and clamps the offset. Nest scroll containers for two axes. |
 
+### Context menus and tooltips
+
 A right click, Shift+F10 or the menu key reaches the tree as `on_context_menu`. It starts at
 the element under the pointer, or at the focused element for the keyboard, and bubbles like
 other input until a handler returns true. The position is local to each recipient: the
@@ -523,6 +604,10 @@ tooltip of its own, for the system's hover time, and below the element when keyb
 reaches it. A press, a key, the wheel, or the pointer leaving hides it, and it shows again
 only after the pointer or focus moves on. The text is also the element's UI Automation help
 text when its accessibility description has none, so icon-only controls are described.
+Use `window.set_dark_tooltips(true)` for a dark native tooltip. The setting
+applies even before the first tooltip creates its HWND.
+
+### Collapsing content and reserving space
 
 Use `findBar->set_collapsed(true)` to hide a subtree without removing it. Its slot,
 gap and Tab stops disappear. Collapse clears focus and capture, and hides the subtree
@@ -531,9 +616,16 @@ a parent leaves independently collapsed children hidden. Code can still set what
 inside, such as the choice in a radio group or a list, before showing it. Use
 `set_clip` instead to keep the reserved space.
 
+In a custom element, `on_enabled_changed` observes changes to the element's
+own flag. Check `enabled()` before handling user actions because an ancestor
+can also disable or collapse the subtree. Use `enabled_when_shown()` for a
+programmatic choice that can be prepared while the subtree is collapsed.
+
 In a flex row with a long label and a button, `button->set_flex_shrink(false)` lets
 the label shrink first. If reserved items alone exceed the available length, they
 shrink proportionally. The default remains proportional shrinking of all children.
+
+### Alignment, scrolling and padding
 
 Stack and flex containers align their children. `crossAlign` places them across the axis:
 `stretch` (the default) fills it, while `start`, `center` and `end` keep each child at its
@@ -553,6 +645,8 @@ for the same space on each edge). The padding adds to the container's intrinsic 
 padded element without children is as large as its padding, and a scroll viewport scrolls its
 content inside it.
 
+### Hit testing and input
+
 `set_offset` translates a whole subtree after layout. Every ancestor clips both drawing
 and hit-testing. An element takes the pointer in its whole area, also where it paints
 nothing. Call `set_hit_testable(false)` on a container that only arranges content over
@@ -568,6 +662,8 @@ control. Keep the tree alive throughout dispatch. Use `Application::retire` to
 release a window handling a message. A posted callback or timer can run inside a
 nested modal loop, even while the window is disabled. See [callback lifetime](architecture.md#callback-lifetime).
 
+### Layout callbacks
+
 `measure_content`, `arrange` and `paint` must leave tree properties and
 structure alone. An element that calls `observe_layout()` hears of its own layout in
 `on_layout_updated`, once its bounds are final. Moving an ancestor can leave the element's
@@ -581,7 +677,11 @@ state it changes.
 
 Layout skips collapsed subtrees, but a callback queued before an ancestor collapsed can still run.
 To detect a missed update, save `layout_updates()` and compare it in `on_layout_updated`. The count
-advances after the last layout callback of a successful update.
+advances after the last layout callback of a successful update and reads zero
+when detached. If a callback resizes a child, check `layout_pending()` before
+relying on the element's arrangement again.
+
+### Keyboard navigation
 
 `set_focusable(true)` adds an element to keyboard navigation. A left press focuses the
 nearest focusable ancestor, including the hit itself, unless that element called
@@ -617,6 +717,8 @@ parent's, and a `TextBox` has the text cursor. Override `cursor_at` for parts wi
 their own, such as a link inside a label. The window shows the shape of the element under the
 pointer, or of the one that captured it for as long as it holds the pointer.
 
+### Hosting your own tree
+
 For a custom host, pass a callback to the tree that queues an update. Set the viewport
 in DIPs at resize, then call `take_dirty_bounds()` in the queued update and invalidate
 the returned window rectangle. Hit-testing, painting, and taking damage resolve pending
@@ -624,11 +726,6 @@ layout. Call `tree.paint(draw)` inside the target's render callback. This recons
 the surface's actual update area, including exposed layers after a move and full frames
 after device loss. Use `invalidate(localRect)` for paint changes and
 `invalidate_measure()` when custom content changes its desired size.
-
-Give an empty `TextBox` a hint with `TextBox::Options{.name = L"City", .placeholder = L"Enter a city"}`.
-`draw_text` shows it outside IME composition. The hint stays outside the document,
-selection and undo history. It supplies UI Automation help when no help text or tooltip
-is present. A style can change `placeholderColor` without changing the hint.
 
 ## Lookless controls
 
@@ -640,6 +737,8 @@ package exports the same target as a source build. Configure Composia with
 find_package(Composia CONFIG REQUIRED COMPONENTS Controls)
 target_link_libraries(my_app PRIVATE Composia::Controls)
 ```
+
+### Renderers and style tokens
 
 The controls live in `composia::controls`. Every control raises `on_context_requested` for
 a context menu request on it or inside it, and handles the request while a callback is
@@ -656,7 +755,7 @@ The glyphs keep their smoothing. On Intel HD Graphics 5500, `D2D1_DRAW_TEXT_OPTI
 can leave gaps in later fills when an edge falls between pixels. At 125% scale, for
 example, 10 DIPs span 12.5 pixels.
 
-Composia draws nothing for a control without a renderer. The tokens hold the colors for the
+Supply a renderer to paint the control itself. The tokens hold the colors for the
 foreground, background, accent and the text on it, hover, pressed, border, focus ring and
 disabled content, with padding, corner radius and font size. A control passes its renderer
 its own tokens, else those of the nearest ancestor control or `StyleScope` that has some,
@@ -678,21 +777,25 @@ auto follow = app.on_appearance_changed([&](const composia::Appearance& appearan
 });
 ```
 
+### Control behavior
+
 | Control | Interaction |
 | --- | --- |
 | Button | A left release over the pressed button, Space, Enter or UIA Invoke runs its command. Losing capture cancels a pointer press. |
 | Toggle | Pointer release, Space, Enter or UIA Toggle changes the checked state. `on_change` also observes programmatic changes. |
 | RadioGroup | One Tab stop for a fixed set of choices. Arrows wrap past disabled options, Home and End go to the first and last enabled options. A press, `select` or UIA SelectionItem makes the same choice. `on_selection` runs once per change. |
-| Slider | Drag on either axis, including past its ends. Arrows, Home, End and Page Up/Down adjust the same value exposed by RangeValue. Vertical sliders increase upwards. `on_change` reports each step of a drag, `on_commit` the value it ends with, for saving it. After a lost capture, `on_commit` runs in the next layout update, unless the slider is hidden by then. |
-| Progress | A noninteractive indicator with a read-only range. `ui::Progress transfer{L"Copy", 0, 100}` starts busy. Use `transfer.set_value(50)` for halfway and `transfer.set_value(std::nullopt)` to return to busy. |
+| Slider | Drag on either axis. Arrows, Home, End and Page Up/Down adjust the same value exposed by RangeValue. Vertical sliders increase upwards. |
+| Progress | Display a read-only range or an operation with no known end. The renderer chooses how a busy indicator moves. |
 | Splitter | Drag to size the pane before the divider, keeping the keyboard where it was. Tab reaches the divider for arrows, Home, End and Page Up/Down. The axis is the direction of travel. Right, Down and Page Down increase the size. |
 | TextBox | The retained editor handles text selection, clipboard, undo, IME and UIA Text. |
 | AutoSuggest | Connect a single-line editor to a query. Up, Down and Page Up/Down preview results. Enter, Tab or a click accepts a choice. Escape dismisses the suggestions. |
 | ScrollView | Set its content, axis and preferred viewport length. Wheel, arrows, paging and UIA Scroll share its offset. While the content overflows, a scrollbar over the far edge widens under the pointer; drag its thumb, or press its track to page. `set_scrollbar_renderer` draws it from its track, thumb and state, instead of the thin bar in the foreground color. `set_scrollbar(false)` hides it. |
 | List | One tab stop supports arrows, paging, Home/End, prefix search and single or multiple selection. Double-click or Enter activates the current row. The list keeps Space and Enter also without one. Headings can be current without being selected. In multiple selection, Ctrl+Up and Ctrl+Down move the current row independently. Shift+Up and Shift+Down extend the range. A right click moves to the row under it before `on_context_requested` runs. A keyboard request appears below the current row. |
 | Dropdown | Without a `PopupHost` above it, the list shows in a `PopupWindow` below the trigger and as wide as it, which can reach past the window's edges; the trigger keeps the keyboard either way. Open with a press, Enter, Space, F4 or an arrow. Preview with arrows or typing. Click or Enter commits. Escape discards the preview. A row that cannot be selected, such as a heading, is never committed: choosing it leaves the popup open. |
-| ContextMenu | A menu of commands at a point, in a `PopupWindow` that takes the keyboard, for a context menu request: `show` at a viewport point, or where a request on an element asks. `show_below` opens it under a button, or beside it when the menu is too high for the room below and above, and a press on that button closes it again. `set_measure` lets the menu grow with its text. A keyboard request makes the first enabled command current. A choice closes the menu, raises `on_activate`, then runs the row's command. |
+| ContextMenu | A keyboard request makes the first enabled command current. A choice closes the menu, raises `on_activate`, then runs the row's command. |
 | Menu | The popup uses menu-item roles, skips disabled commands during navigation and dismisses before executing a choice. Every choice raises `on_selection`, the same row again included. A row whose `Items::staysOpen` is true, such as a checked option, toggles in place and leaves the popup open. |
+
+### Switches and radio groups
 
 To draw a toggle as a sliding switch, give it the horizontal distance in
 DIPs between the thumb centers. In the renderer, use the preview during a drag.
@@ -720,11 +823,38 @@ for (std::size_t i = 0; i < order->children().size(); ++i) {
 auto changed = order->on_selection([&](std::size_t i) { sortByDate(i == 0); });
 ```
 
+### Sliders and progress indicators
+
+Use `Slider::on_change` to preview a value and `on_commit` to save it once
+the user finishes a drag or changes the value by keyboard or UI Automation.
+Keep both connections alive.
+
+```cpp
+ui::Slider volume{L"Volume", 0, 100, 50};
+auto preview = volume.on_change([&](double level) { player.set_volume(level); });
+auto save = volume.on_commit([&](double level) { settings.save_volume(level); });
+```
+
+`set_value` raises only `on_change` when the value changes. If a drag loses
+capture after changing the value, the next layout update reports the commit
+provided the slider is still shown with that value. Closing the window ends
+the drag without a commit.
+
+For a read-only indicator, use `ui::Progress transfer{L"Copy", 0, 100}` from
+`<composia/Progress.hpp>`. It starts busy. Call `transfer.set_value(50)` for
+halfway and `transfer.set_value(std::nullopt)` to return to busy. The renderer
+can use `value()` and the range to calculate the fill fraction. UI Automation exposes a read-only
+RangeValue only while a value is available.
+
+### Splitters
+
 Put a `Splitter` between the panes in a row or column. Its `on_resize` handler receives
 the size in DIPs and a flag. Size the pane on each change and save the size when the flag
 is true, on release, a key or an automation request. If capture is lost, the last size
 stands without a final notification. When the window changes size,
 `set_range(minimum, maximum, value)` updates the limits and size silently.
+
+### Suggestions for a text field
 
 `AutoSuggest` keeps the keyboard in an existing `TextBox`. Give it the editor's
 `ElementWindow`, the editor and a query. It asks for suggestions on a nonempty edit
@@ -754,6 +884,22 @@ and acceptance keys.
 UI Automation links the editor to the open list. Use `set_tokens` to match the
 window's theme and call `close()` if layout moves the editor within the window.
 
+### Context menus
+
+Use `ContextMenu::show` with a viewport point in DIPs or pass the source
+element and its `ContextMenuEvent`. For a toolbar button, call
+`menu.show_below(window, *button)`. The menu can open above or beside the
+button when space is tight. A second press on the button closes the menu.
+If the button is completely clipped out, the call returns false.
+
+`set_measure` receives the current `List` each time the menu opens. Return
+the required menu width and default row height in DIPs, allowing room for
+icons and shortcuts. The configured width and row height are lower bounds.
+Separators and explicit row heights keep their sizes. Use
+`set_vertical_padding` for space above and below the rows.
+
+### Dropdowns and popups
+
 Wrap the window content in one `PopupHost` to host dropdowns and menus above sibling
 controls. It places each popup below or above its trigger according to the available
 space, clips it to the host and dismisses it on outside press, focus loss or Tab.
@@ -776,6 +922,8 @@ namespace ui = composia::controls;
 auto device = std::make_shared<ui::Dropdown>(
     L"Output device", ui::Items::strings({L"Headphones", L"Speakers"}));
 device->set_selected(0);
+device->set_popup_presentation({.minimumRowHeight = 36, .alignSelection = true,
+                                .verticalPadding = 4});
 device->set_renderer(draw_device_field);
 device->set_row_renderer(draw_device_row);
 auto selection = device->on_selection([&](ui::List::Index index) {
@@ -788,10 +936,14 @@ auto root = std::make_shared<ui::PopupHost>(content);
 composia::ElementWindow window(app, L"Audio output", 360, 240, root);
 ```
 
+### Commands and subscriptions
+
 `Command` combines an action with observable availability. Share a command between buttons
 and menu entries. Its availability combines with inherited disabled state. `Observable<T>`
 publishes unequal values on the UI thread. Change and activation subscriptions return a
 `Connection` whose lifetime controls the subscription.
+
+## Lists and trees
 
 A list becomes a tree when its `Items` give each row a `level` and, for rows with children, an
 `expanded` state. The rows stay flat, in order, with each row's children after it: the owner
@@ -802,11 +954,15 @@ also reports its level; the owner changes its rows and sets them again. The list
 rows for the pointer: a renderer draws the expander, and the owner toggles from `on_activate`
 or from a control in the row.
 
+### Row transitions
+
 `List::animate_rows` reveals or closes a contiguous range from its top edge. Supply the expanded
 rows for the transition and remove the departing rows on completion. The Windows compositor
 drives the reveal amount. The list applies its latest value to retained layout, clipping and input,
 and presents the painted rows with their hosted visuals. Calling it again on the same range
 reverses from the displayed extent. A zero duration applies the destination immediately.
+
+### Automation and menu items
 
 A list is a List of ListItems to UI Automation, or a Tree of TreeItems when its items have
 levels or expansion states. `ListRole::menu` makes it a Menu of MenuItems instead, for a popup
@@ -829,6 +985,8 @@ and UI Automation sees a Separator that is not content. It is `List::separatorHe
 unless `Items::height` says otherwise, and draws a line in the border color, or what
 `set_separator_renderer` draws.
 
+### Viewport overlays
+
 Use `set_overlay_renderer` on a `ScrollView` or `List` for cues that stay fixed to
 the viewport. The regular renderer draws behind the content. The overlay draws
 on the same surface after the children and any scrollbar, even if the content fits
@@ -845,6 +1003,10 @@ view.set_overlay_renderer([](ScopedSurfaceDraw& draw, const ui::Control& control
 
 Pass `{}` to remove the renderer. This draws on the canvas. A separate
 `HostedVisual`, including one installed with `List::set_overlay`, stays above it.
+To keep buttons in a row clear of the scrollbar's pointer area, call
+`list.set_reserve_scrollbar_gutter(true)`. Rows otherwise occupy the full width.
+
+### Visible rows
 
 `on_scroll` on a `ScrollView`, and so a `List`, reports where the view is scrolled to, how far
 it can scroll and how long its viewport is, after each layout that changed one of them: from the
@@ -853,6 +1015,8 @@ reports after realizing the rows of its new position.
 `List::visible_rows()` gives the partially or fully visible rows as a half-open range after
 layout. `on_visible_rows_changed` reports a change to either end, including after row heights
 change at the same scroll offset. An empty list or viewport has the range `{0, 0}`.
+
+### Selection and keyboard position
 
 Lists default to single selection. Pass `ListSelection::multiple` to a list to enable
 Ctrl-click and Ctrl+Space to toggle, Shift-click and Shift+navigation to extend from the
@@ -870,6 +1034,8 @@ bring an item into view. Selection and enumeration leave the number of row eleme
 by the viewport and the current row.
 When row indices change, the four-argument `replace_items` restores the selected indices,
 current row and `selection_anchor()` together, without a selection notification.
+
+### Dragging and row content
 
 `on_drag_started` receives the pressed row and the original press position in list-local
 DIPs once the pointer crosses the Windows drag threshold. Capture has already been released,
@@ -894,10 +1060,16 @@ messages.set_row_renderer(draw_message, [](ScopedSurfaceDraw& draw, std::size_t,
 });
 ```
 
-`set_default_row_height` changes the height of all rows at once, as for another text size, and
-keeps the first visible row where it is. If the rows change, it ends a running `animate_rows`. Leave out
-`Items::height` when all rows are as high: without it and without separators, a list of any
-length finds its rows by arithmetic.
+### Default row height
+
+`set_default_row_height` changes the height in DIPs of rows without an
+`Items::height` callback. Separators keep their own height. The list preserves
+the first visible row, selection and keyboard position. A height change ends a
+running `animate_rows` transition. Read the current default with
+`default_row_height()`. A list with uniform rows and no separators locates
+any row by arithmetic.
+
+### Variable heights
 
 For a batch of changed heights, call `list.refresh_heights({first, end})` with
 an exclusive end. The list reads only those heights. It keeps the first visible
@@ -919,6 +1091,8 @@ gives each row's place in it, so an application can glide an indicator from row 
 compositor animation on its own visual. These document coordinates are floats. For exact
 alignment far down a long list, put a visual in the row's `Items::content`.
 
+### Virtualization
+
 For large lists, supply an `Items` count and indexed label callback. The list realizes
 the rows covering the viewport, including partially visible rows. A single-selection list also
 retains its selected row when it scrolls offscreen. Rows take the list's row height, or each its own
@@ -934,6 +1108,11 @@ If selection is required, the list rejects attempts to clear the last selected r
 `set_items` starts a new model with no selection. Select the initial row explicitly
 or supply it to `replace_items`.
 The control owns the child elements used for realization and popup placement.
+
+When writing a virtualized scroller, keep offsets and limits as `double`.
+Override `scroll_layout` to report the document extent and an origin near
+the viewport so child coordinates stay small. A virtual item can return its
+document position from `scroll_item_start()` to help the tree reveal it.
 
 ## Accessibility
 
@@ -969,6 +1148,7 @@ host window determine whether it can take focus or perform an action.
 | Invoke | Set `invoke` to the control's action. Enter and Space also activate a focused control. |
 | Value | Set `value` to an `ElementAccessibility::Value` containing its current text and an optional setter. |
 | RangeValue | Supply the current value, limits and small/large increments. Arrow keys, Page Up/Down and Home/End use the same setter as automation. |
+| Toggle and ExpandCollapse | Set `toggle` or `expansion` to an `ElementAccessibility::Switch` with its current state and a callback that applies the requested change. |
 | Level | Set `level` to an item's depth in a tree or outline, from 1. |
 | Position in set | Set `positionInSet` and `sizeOfSet` to an item's one-based place among its peers and their number. Read both with `Element::position_in_set()`. A tree row counts its siblings on the first request. |
 | Accelerator key | Set `acceleratorKey` to the keys that run the command, such as `Ctrl+R` on a menu item. |
@@ -1004,6 +1184,20 @@ disconnects when the native window is destroyed or the `Window` object goes away
 whichever comes first; after that, `window()` is null and the provider reports the
 element as unavailable. A window has at most one `Accessible`.
 
+### Announcing a result
+
+Use `Accessible::announce` on a window provider or `composia::announce` with
+an element's `automation_peer` to report a completed action without moving
+focus. Reuse the activity ID for related messages. Supply public text only.
+
+```cpp
+auto peer = composia::automation_peer(*status);
+composia::announce(peer.get(), L"Download complete", L"download");
+```
+
+The call returns `S_FALSE` for a missing provider, empty text or no listeners.
+Even a successful request leaves the decision to speak to the screen reader.
+
 ## Text input and native controls
 
 `TextBox` paints directly into an `ElementWindow`. It takes part in retained layout,
@@ -1025,8 +1219,20 @@ ElementWindow window{app, L"Compose", 460, 200, body};
 auto changed = body->on_text_changed([&] { save_draft(body->text()); });
 ```
 
+### Placeholders and editing
+
+Give an empty `TextBox` a hint with `TextBox::Options{.name = L"City", .placeholder = L"Enter a city"}`.
+`draw_text` shows it outside IME composition. The hint stays outside the document,
+selection and undo history. It supplies UI Automation help when no help text or tooltip
+is present. A style can change `placeholderColor` without changing the hint.
+
+Use `Options::passwordChar` for masking and `set_max_length` to limit future
+input in UTF-16 code units. Zero removes the limit. Programmatic `set_text`
+can still load a longer document. See [data exposed to Windows](architecture.md#data-exposed-to-windows).
+
 The editor wraps multiline text to its arranged width and scrolls to keep the caret
-visible. With `set_word_wrap(false)` a long line keeps its length and the view follows
+visible. Set `Options::wordWrap` at construction or call `set_word_wrap(false)`
+to keep long lines intact without losing the selection or undo history. The view follows
 the caret sideways. The box draws no scrollbars. Call `TxGetVScroll` and `TxGetHScroll`
 on `text_services()` for the range, position and page to draw your own over it, and send
 `EM_SETSCROLLPOS` to move the view. Selection offsets count UTF-16 code units, with one carriage return per
@@ -1034,18 +1240,44 @@ paragraph. `select(0, -1)` selects the document. `replace_selection` participate
 undo and redo. `set_text` installs a new document and clears its history. Attached
 editors coalesce text change callbacks on the application thread, and so does
 `on_selection_changed`, which a status bar can use to follow the caret. `set_read_only(true)`
-keeps selection and copying available.
+keeps selection and copying available. Selecting a match scrolls it into view even
+when a separate search field has focus. Use `on_focus` to follow focus changes
+and `composing()` to leave input method keys to the editor.
 
-With `Options::richText` each part of the text has a format of its own. `rtf()` and
-`set_rtf` read and replace the document with its fonts, paragraphs, lists, tables and
-pictures, and the clipboard carries them. Rich Edit does the formatting, as undoable edits:
+For an Edit menu, check `can_undo()` and `can_redo()` before enabling the
+corresponding commands. Check `modified()` for unsaved edits and call
+`mark_saved()` after saving the current document.
+
+### Rich text and RTF
+
+Choose `Options::richText` when constructing the editor. The mode is fixed for
+its lifetime and cannot be combined with password masking. Use a multiline
+editor for paragraphs, lists and tables. Here a selection gets its own bold
+formatting as an undoable edit.
 
 ```cpp
+auto rich = std::make_shared<composia::TextBox>(
+    composia::TextBox::Options{.name = L"Notes", .multiline = true, .richText = true},
+    L"Important notes");
+rich->select(0, 9);
 CHARFORMAT2W bold{};
 bold.cbSize = sizeof(bold);
 bold.dwMask = bold.dwEffects = CFM_BOLD;
-body->send(EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&bold));
+rich->send(EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&bold));
+std::string document = rich->rtf();
 ```
+
+Save `rtf()` to keep fonts, paragraphs, lists, tables and pictures. Use
+`text()` for the words alone. A picture counts as one selection unit. The
+clipboard carries formatting by default. Use
+`rich->send(EM_PASTESPECIAL, CF_UNICODETEXT)` for plain text.
+
+`set_rtf(document)` replaces the document and resets undo history. If Rich Edit
+cannot read the input, the call throws `std::invalid_argument` and leaves the
+document empty. Keep a copy before replacing unsaved work. Both RTF operations
+throw `std::logic_error` on a plain text box.
+
+### Custom painting
 
 The default painter uses the font, padding and colors in `Options`. `set_style` changes
 them for the whole document without an undo step, including the font weight and italics.
@@ -1067,6 +1299,8 @@ body->set_painter([](ScopedSurfaceDraw& draw, TextBox& box) {
 });
 ```
 
+### Automation ranges
+
 An `ElementWindow` exposes its editors as UI Automation fragments. In ordinary text
 fields, Composia uses live Rich Edit ranges for the Text and Text2 patterns. Edits
 before a range move its endpoints. If the field leaves the tree, discard its old
@@ -1077,6 +1311,8 @@ Clients can read or replace the entire document through Value. A Value change
 subscription copies the full document on each change. For large documents,
 subscribe to text changes and read the ranges you need. Applications that install
 their own provider on the window take ownership of its automation tree.
+
+### Native controls
 
 For interfaces built from child windows, `NativeControl` can host a standard EDIT:
 
@@ -1091,7 +1327,8 @@ auto changed = name.on_command([&](UINT code) { if (code == EN_CHANGE) { /* name
 DIPs, and applies a font sized in points for the window's monitor (Segoe UI 9 pt by
 default), rebuilt when the DPI changes. It delivers `WM_COMMAND` notification codes to
 `on_command` and `WM_NOTIFY` headers to `on_notify`. Windows does not move child windows
-when the DPI changes, so set the bounds again from `on_resize`, as `examples/clock` does.
+when the DPI changes, so set the bounds again from `on_resize` for a manually
+positioned control. Use `HostedWindow` for a control placed by retained layout.
 `text`, `set_text`, `show`, `set_enabled`, `focus`, and `send` cover the common operations,
 and `hwnd()` serves everything else, such as `EM_SETCUEBANNER` or `BM_GETCHECK`. The
 control is destroyed with its wrapper or with the parent window, after which calls throw
@@ -1136,7 +1373,8 @@ slot->set_preferred_size({0, 32});
 form->add(slot);
 ```
 
-After each layout the window moves to the element's bounds. Ancestors clip it with a
+Layout moves the window to the element's bounds. During synchronized resizing,
+native children move once the parent has its new size. Ancestors clip it with a
 rectangular window region, which shared composition targets follow, so a hosted window
 scrolls with its container. It is hidden while it is clipped out of view, while its element
 is detached, and before the element is first placed, and it is disabled with the element.
@@ -1182,7 +1420,8 @@ progress->set_preferred_size({0, 3});
 a surface of its own, for a transition: put it in a `HostedVisual` over the area, change the
 tree underneath, and animate the picture away in the compositor (sliding rows apart, fading
 out a page), then drop it. It holds the tree's own drawing only and keeps what it showed.
-Custom hosts paint an area with `ElementTree::paint(draw, area)`.
+Hosted visuals and child windows are excluded. Rebuild the snapshot if device
+loss clears it. Custom hosts paint an area with `ElementTree::paint(draw, area)`.
 
 ## System appearance
 
@@ -1197,11 +1436,15 @@ asks for. `Application::appearance()` is an `Appearance`:
 - `colors`: the system colors, such as `window`, `windowText`, `buttonFace`, `highlight`, and
   `grayText`, as 0xRRGGBB like every color `ScopedSurfaceDraw::solid_brush` takes.
 
+### Respond to settings changes
+
 When the user changes a setting, Windows tells the top-level windows, and `UISettings` reports
 changes to colors and text size. The application reads the settings again and, only if they
 changed, runs every window's `on_appearance_changed`, invalidates every window, and then runs
 the `Application::on_appearance_changed` subscribers. A window that paints from
 `appearance()` is therefore repainted with the new settings without code of its own.
+
+### Title bar color
 
 The title bar and frame belong to Windows by default. `Window::set_dark_title_bar(bool)` draws them dark
 or light; Composia does not follow the system by itself, so call it with
@@ -1219,6 +1462,8 @@ auto clicked = close.on_click([&] { PostMessageW(window.hwnd(), WM_CLOSE, 0, 0);
 pointer capture and cancellation, Space and Enter, Tab and Shift+Tab focus, its enabled state
 (including a disabled parent), and an `Accessible` with the button role and the Invoke pattern.
 `set_label` changes the label and the UI Automation name.
+
+### Customize the painter
 
 How it looks is up to its painter, a function that draws the whole client area from a
 `Button::State`: the label, already laid out and centered, the appearance, and whether the
@@ -1264,6 +1509,8 @@ frame.present([&](ID3D11RenderTargetView* target, ID3D11Texture2D*) {
 });
 ```
 
+### Frame timing and recovery
+
 Neither surface runs a render loop or a frame clock. Composition keeps showing the last
 frame and runs its own animations without new frames, so present only when the content
 changes: after input, new data such as a decoded video frame, a resize, or a device
@@ -1293,6 +1540,8 @@ app.render([&] {
 auto brush = app.compositor().CreateSurfaceBrush(document.surface());
 ```
 
+### Document coordinates
+
 Sizes, viewports, and tiles are in document pixels, independent of DPI; the painter draws
 in tile-local pixels at 96 DPI, which keeps precision at distant coordinates. Show the
 surface through a surface brush with `Stretch(None)` and zero alignment ratios, and scroll
@@ -1301,6 +1550,12 @@ by the next `update`; `clear()` releases every tile; `resize()` changes the docu
 and releases every tile. A device replacement invalidates the cache on the next `update`.
 Call `update` on the UI thread, inside `Application::render`, and do not reenter the
 surface from the painter.
+
+Moving within the same retained tiles can skip drawing entirely. The next
+`update` paints only missing or invalidated tiles. An empty viewport releases
+them all.
+
+### Cache limits
 
 Dimensions are at most 2²⁴ pixels. Tiles are 64 to 2048 pixels square, 512 by default, and
 one viewport may retain at most 256 tiles by default; a larger viewport throws
@@ -1320,6 +1575,14 @@ frame pool and session. It takes a `GraphicsCaptureItem` from the system picker,
 `next_frame()`, and follows the target's size. Frames are BGRA textures on the device
 passed to `start`.
 
+For event-driven capture, see [Lens](../examples/lens/README.md). Its
+`frame_pool().FrameArrived` callback posts a window message. The UI thread
+then calls `next_frame()` to take the latest frame, skipping older ones.
+A null result can mean the pool is adapting to a resize or there is no new
+frame. Check `target_closed()` before treating it as the end of capture.
+
+### Frame lifetime and device changes
+
 To show captured content, copy each frame on the GPU into a texture of your own before
 closing the frame; that keeps the capture's buffers independent of the compositor. Close
 every frame before polling again, recreating, or stopping. After a device replacement,
@@ -1335,6 +1598,8 @@ message queue, also while idle. `Application::render` runs a drawing operation a
 fails with device loss, replaces the device and runs it once more; a second loss, or any
 other error, propagates. `CompositionWindowTarget::render` and `SwapChainSurface` draw
 through it; call `VirtualSurface::update` and your own drawing inside it.
+
+### Resource lifetime
 
 `GraphicsDevice::recreate` replaces the Direct3D and Direct2D devices and moves the
 Composition graphics device onto them, so visuals and surfaces survive and only their

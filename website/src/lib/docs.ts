@@ -37,12 +37,18 @@ function projectLinks(markdown: string, path: string) {
       const file = posix.join(posix.dirname(path), href)
       const routes: Record<string, string> = {
         'docs/architecture.md': '/docs/architecture/',
+        'docs/engineering-principles.md': '/docs/engineering-principles/',
         'docs/resizing.md': '/docs/resizing/',
         'docs/releases.md': '/docs/releases/',
+        'docs/testing.md': '/docs/testing/',
+        'CHANGELOG.md': '/docs/changelog/',
+        'CONTRIBUTING.md': '/docs/contributing/',
         'benchmarks/README.md': '/docs/benchmarks/',
         'examples/clock/README.md': '/docs/examples/#composia-clock',
         'examples/lens/README.md': '/docs/examples/#composia-lens',
         'README.md#using-composia': '/docs/installation/',
+        'README.md#requirements': '/docs/installation/#requirements',
+        'README.md#building': '/docs/installation/#build-from-source',
       }
       const [name, hash] = file.split('#')
       const url = routes[file] ?? (routes[name] ? routes[name] + (hash ? '#' + hash : '') : repo + '/' + file)
@@ -100,55 +106,10 @@ const firstPages = start.map((body, i) => {
 })
 
 const guideSource = 'docs/guide.md'
-const guide = projectLinks(read(guideSource), guideSource)
-  .replace('](#graphics-device-loss)),', '](/docs/recovery/)),')
-  .replace('A list becomes a tree when', '## Lists and trees\n\nA list becomes a tree when')
-  .replace(/^### /gm, '## ')
-
-// Place subheadings at paragraph breaks in the upstream guide, outside sample code.
-const sections: Record<string, string> = {
-  'The message loop commits': 'When to commit',
-  'To shut down,': 'Shutdown order',
-  'Embed a manifest': 'DPI awareness',
-  '`Window` owns an HWND': 'Create a window',
-  'The window tracks': 'Pointer, focus and enabled state',
-  'Keyboard accelerators go': 'Keyboard accelerators',
-  'After the native window': 'After destruction',
-  '`invalidate()` schedules': 'Partial repaints',
-  '`ScopedSurfaceDraw` is': 'Drawing scope',
-  '`TextLayout` keeps': 'Measure and draw text',
-  '`AnimationHelpers.hpp` has': 'Animations and timers',
-  '`PopupWindow` is': 'Popup windows',
-  'For a window with a native': 'Native menu bars',
-  '`ElementTree` retains': 'Layout containers',
-  'A right click,': 'Context menus and tooltips',
-  'Stack and flex containers': 'Alignment, scrolling and padding',
-  '`set_offset` translates': 'Hit testing and input',
-  '`set_focusable(true)` adds': 'Keyboard navigation',
-  'For a custom host,': 'Hosting your own tree',
-  'The controls live in': 'Renderers and style tokens',
-  '| Control | Interaction |': 'Control behavior',
-  'Wrap the window content': 'Dropdowns and popups',
-  '`Command` combines': 'Commands and subscriptions',
-  '`List::animate_rows` reveals': 'Row transitions',
-  'A list is a List of': 'Automation and menu items',
-  '`on_scroll` on': 'Visible rows',
-  'Lists default to': 'Selection and keyboard position',
-  '`on_drag_started` receives': 'Dragging and row content',
-  'For a batch of changed': 'Variable heights',
-  'For large lists,': 'Virtualization',
-  'The default painter uses': 'Custom painting',
-  'An `ElementWindow` exposes': 'Automation ranges',
-  'For interfaces built from': 'Native controls',
-  'When the user changes': 'Respond to settings changes',
-  'The title bar and frame': 'Title bar color',
-  'How it looks is up': 'Customize the painter',
-  'Neither surface runs': 'Frame timing and recovery',
-  'Sizes, viewports, and tiles': 'Document coordinates',
-  'Dimensions are at most': 'Cache limits',
-  'To show captured content': 'Frame lifetime and device changes',
-  '`GraphicsDevice::recreate` replaces': 'Resource lifetime',
-}
+const guide = projectLinks(read(guideSource), guideSource).replaceAll(
+  '](#graphics-device-loss)',
+  '](/docs/recovery/)',
+)
 
 function chapter(
   slug: string,
@@ -159,14 +120,10 @@ function chapter(
   to: string,
   headers: string[],
 ): DocPage {
-  const begin = guide.indexOf('## ' + from + '\n')
-  const end = to ? guide.indexOf('## ' + to + '\n', begin + 1) : guide.length
-  if (begin < 0 || end < 0) throw new Error(`Missing guide section for ${slug}`)
-  let markdown = guide.slice(begin, end).trim()
-  if (slug === 'elements') markdown = markdown.replace('```cpp', '## A row of swatches\n\n```cpp')
-  for (const [prefix, heading] of Object.entries(sections)) {
-    markdown = markdown.replace('\n' + prefix, '\n\n## ' + heading + '\n\n' + prefix)
-  }
+  const begin = guide.indexOf('\n## ' + from + '\n')
+  const end = to ? guide.indexOf('\n## ' + to + '\n', begin + 1) : guide.length
+  if (begin < 0 || end <= begin) throw new Error(`Missing guide section for ${slug}`)
+  let markdown = guide.slice(begin, end).trim().replace(/^### /gm, '## ')
   if (markdown.startsWith('## ' + title + '\n')) markdown = markdown.slice(markdown.indexOf('\n')).trim()
   markdown +=
     '\n\n## Related API\n\n' +
@@ -221,10 +178,10 @@ export const pages: DocPage[] = [
     'windows',
     'Windows and input',
     core,
-    'Handle HWND lifetime, focus, pointer capture and keyboard shortcuts.',
+    'Choose a window frame, extend content into the title bar and handle focus, pointer capture and keyboard shortcuts.',
     'Windows',
     'Drawing',
-    ['Window', 'Input', 'PopupWindow'],
+    ['Window', 'ElementWindow', 'Input', 'PopupWindow'],
   ),
   chapter(
     'drawing',
@@ -239,7 +196,7 @@ export const pages: DocPage[] = [
     slug: 'best-practices',
     title: 'Best practices',
     group: core,
-    source: guideSource,
+    source: 'website/src/lib/docs/practices.md',
     description:
       'Keep the UI responsive, manage callback lifetimes and decide how much work belongs in a repaint.',
     markdown: read('website/src/lib/docs/practices.md'),
@@ -248,16 +205,16 @@ export const pages: DocPage[] = [
     'elements',
     'Retained elements',
     ui,
-    'Compose a tree of custom elements with shared layout, painting, hit testing and focus.',
+    'Lay out labels, images, panels and custom elements with shared painting, hit testing and focus.',
     elements,
     controls,
-    ['Element', 'ElementWindow', 'Layout', 'HostedVisual', 'HostedWindow'],
+    ['Element', 'ElementWindow', 'Layout', 'Text', 'Image', 'Panel', 'PopupWindow', 'HostedVisual', 'HostedWindow'],
   ),
   project(
     'resizing',
     'Resizable panes',
     ui,
-    'Coordinate the placement, clipping and painting of child windows during a resize.',
+    'Understand automatic synchronized resizing and coordinate the layout and painting of shared panes.',
     'docs/resizing.md',
   ),
   chapter(
@@ -285,7 +242,7 @@ export const pages: DocPage[] = [
     'Pair reusable control behavior with custom painters, shared style tokens and commands.',
     controls,
     lists,
-    ['Controls', 'Command', 'Control', 'Picker', 'List'],
+    ['Controls', 'Command', 'Control', 'Progress', 'Picker', 'List'],
   ),
   chapter(
     'lists',
@@ -300,7 +257,7 @@ export const pages: DocPage[] = [
     'text-input',
     'Text input',
     ui,
-    'Edit Unicode text inside a retained surface or host standard Win32 controls as child windows.',
+    'Edit plain or rich text, read and write RTF, or host native Win32 controls in a retained tree.',
     text,
     appearance,
     ['TextBox', 'NativeControl', 'HostedWindow', 'HostedVisual'],
@@ -351,6 +308,20 @@ export const pages: DocPage[] = [
     ['GraphicsDevice', 'Application', 'Log'],
   ),
   ...referencePages,
+  project(
+    'engineering-principles',
+    'Engineering principles',
+    'Project',
+    'Decide where a feature belongs and how to keep layout, painting and input work proportional to the change.',
+    'docs/engineering-principles.md',
+  ),
+  project(
+    'contributing',
+    'Contributing',
+    'Project',
+    'Trace an issue, test a change and prepare a contribution to Composia.',
+    'CONTRIBUTING.md',
+  ),
   project(
     'testing',
     'Testing',

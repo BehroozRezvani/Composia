@@ -10,11 +10,14 @@ Use `Application::post` to hand work back from a worker.
 | --- | --- | --- |
 | Geometry, input values, signals, callback guards | `Layout.hpp`, `Input.hpp`, `Signal.hpp`, `Lifetime.hpp` | `Composia::UI` |
 | Retained layout, hit testing, input and focus | `Element.hpp` | `Composia::UI` |
-| Measured, accessible labels | `Text.hpp` | `Composia::UI` |
+| Measured labels, decoded images and painted backgrounds | `Text.hpp`, `Image.hpp`, `Panel.hpp` | `Composia::UI` |
+| Plain text, rich text and native child controls | `TextBox.hpp`, `NativeControl.hpp`, `HostedWindow.hpp` | `Composia::UI` |
+| Window frames, keyboard shortcuts and popups | `Window.hpp`, `PopupWindow.hpp` | `Composia::UI` |
 | Native window, composition and UI Automation | `ElementWindow.hpp`, `ElementAccessibility.hpp` | `Composia::UI` |
 | Observable state and actions | `Command.hpp` | `Composia::Controls` |
-| Buttons, toggles, sliders and scrolling | `Control.hpp` | `Composia::Controls` |
-| Lists, dropdowns and menus | `List.hpp`, `Picker.hpp` | `Composia::Controls` |
+| Buttons, toggles, radio groups, sliders, splitters and scrolling | `Control.hpp` | `Composia::Controls` |
+| Read-only progress and busy indicators | `Progress.hpp` | `Composia::Controls` |
+| Lists, dropdowns, menus and search suggestions | `List.hpp`, `Picker.hpp` | `Composia::Controls` |
 
 `Controls.hpp` includes the optional controls API. UI builds independently.
 Each public header compiles on its own. Value types, element declarations,

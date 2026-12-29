@@ -67,11 +67,12 @@ To debug a single scenario, run its executable directly, for example
 | Change | Where to start |
 | --- | --- |
 | Dependencies and packaging | `layers` checks [include direction](architecture.md#choosing-a-dependency). `package-consumer` checks a relocated install and version selection. `subproject-consumer` builds UI alone with the host's DLL runtime. |
-| Lifetime and input | `core-signal`, `window-retire`, `element-routing` and `popup-window-*` cover reentry, capture, focus and dismissal. |
-| Layout and painting | `element-*`, `foundation-*`, `surface-pixels` and [pane tests](resizing.md#regression-coverage) check layout, clips, partial updates and composed pixels. |
+| Lifetime and input | `core-signal`, `window-retire`, `element-routing`, `element-window-unhandled-keys` and `popup-window-*` cover reentry, capture, focus, keyboard routing and dismissal. |
+| Layout and painting | `element-*`, `foundation-*` and `surface-pixels` check layout, clips, partial updates and composed pixels. [Resize and pane tests](resizing.md#regression-coverage) cover synchronized resizing, opt-out and shared child windows. |
+| Labels, images and backgrounds | `core-retained-text`, `display-panel`, `display-image` and `display-placeholder` check text measurement and retained drawing. |
 | Frames and display changes | `window-frame`, `window-extended`, `window-transparent`, `window-backdrop`, `dpi-*` and `appearance-*` exercise window styles, scaling and system settings. |
-| Editing and accessibility | `text-box-*` covers editing, IME, clipboard and text ranges. `element-accessibility-*` and `controls-selection-providers` inspect the UI Automation tree. |
-| Controls and large lists | `controls-*` covers selection, tree positions, variable heights, popup interaction and bounded realization across a million rows. |
+| Editing and accessibility | `text-box-*` covers plain and rich text, RTF, IME, clipboard and text ranges. `element-accessibility-*` and `controls-selection-providers` inspect the UI Automation tree. |
+| Controls and large lists | `controls-*` covers progress, selection, tree positions, variable heights, row overlays and bounded realization across a million rows. Start with `controls-auto-suggest`, `controls-menu-below` and `controls-menu-measure` for popups. |
 | Graphics | `application-*`, `virtual-*`, `foundation-swapchain*`, `texture-surface` and `capture-*` cover recovery, tile reuse, presentation and capture. |
 | Examples | `clock-*` and `lens-*` exercise the applications. |
 

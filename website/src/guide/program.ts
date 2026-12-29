@@ -77,6 +77,7 @@ ${clear}${paint ? indent(paint, 12) + '\n' : ''}        });
     chrono: /\d(ms|s)\b|std::chrono/,
     cmath: /std::(lround|round|floor|ceil|abs)/,
     cstddef: /std::size_t/,
+    cstdint: /std::uint32_t/,
     functional: /std::function/,
     memory: /std::(make_shared|make_unique|shared_ptr|unique_ptr)/,
     optional: /std::(optional|nullopt)/,

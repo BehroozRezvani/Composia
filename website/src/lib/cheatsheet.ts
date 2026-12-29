@@ -1,5 +1,6 @@
 import type { Tokens } from 'marked'
 import { pages } from './docs.ts'
+import { examples } from './docs/api.ts'
 import { sections } from './sections.ts'
 import { lessons } from '../guide/lessons.ts'
 
@@ -7,8 +8,8 @@ import { lessons } from '../guide/lessons.ts'
 // signatures from the reference and fail the build if one disappears.
 const groups: Record<string, Record<string, string>> = {
   'Windows & lifecycle': {
-    Application: 'run update post close',
-    Window: 'show set_bounds invalidate on_key_preview',
+    Application: 'run update post retire close',
+    Window: 'show set_bounds set_minimum_size invalidate on_key_preview on_key_unhandled set_synchronized_resize',
     Appearance: 'current',
     Timer: 'start stop running',
     Signal: 'connect emit disconnect',
@@ -16,7 +17,7 @@ const groups: Record<string, Record<string, string>> = {
     Log: 'set_log_handler',
   },
   'Drawing & motion': {
-    CompositionWindowTarget: 'render root',
+    CompositionWindowTarget: 'render root logical_size',
     ScopedSurfaceDraw: 'clear_opaque context solid_brush',
     AnimationHelpers: 'sprite implicit_offset center_in_parent',
     TextLayout: 'resize metrics layout',
@@ -24,15 +25,18 @@ const groups: Record<string, Record<string, string>> = {
   },
   'Elements & input': {
     Layout: 'stack contains',
-    Element: 'add set_layout set_preferred_size set_flex_grow',
-    ElementWindow: 'focus_element request_frame snapshot',
+    Element: 'add set_layout set_preferred_size set_flex_grow set_collapsed',
+    Text: 'Text set_text set_style',
+    Image: 'Image set_stretch',
+    Panel: 'Panel set_painter',
+    ElementWindow: 'set_title_bar focus_element screen_bounds request_frame snapshot',
     Input: '',
     HostedWindow: 'HostedWindow',
     HostedVisual: 'HostedVisual',
     PopupWindow: 'show_at show_below close',
   },
   'Text & accessibility': {
-    TextBox: 'select replace_selection on_text_changed',
+    TextBox: 'select replace_selection set_rtf on_text_changed',
     Button: 'set_label on_click invoke',
     NativeControl: 'set_bounds set_font send',
     Accessible: 'set_name set_value raise_invoked',
@@ -41,9 +45,10 @@ const groups: Record<string, Record<string, string>> = {
   Controls: {
     Controls: '',
     Command: 'set on_change execute',
-    Control: 'set_renderer set_tokens',
-    List: 'set_items set_row_renderer selected',
-    Picker: 'open close set_selected on_selection',
+    Control: 'set_renderer set_tokens set_name select on_commit on_resize set_content',
+    Progress: 'Progress set_value',
+    List: 'set_items replace_items set_row_renderer selected on_activate',
+    Picker: 'open close set_selected on_selection show_below on_accept',
   },
   'Graphics & capture': {
     GraphicsDevice: 'generation recreate on_recreated',
@@ -61,7 +66,7 @@ export const sheet = Object.entries(groups).map(([name, headers]) => ({
     const { headings, tokens } = sections(page)
     const blocks = tokens
       .filter((t): t is Tokens.Code => t.type === 'code')
-      .slice(1, header === 'AnimationHelpers' ? -1 : undefined)
+      .slice(1, header in examples ? -1 : undefined)
       .map((block, i) => ({
         ...headings[i],
         text: block.text
@@ -80,7 +85,23 @@ export const sheet = Object.entries(groups).map(([name, headers]) => ({
       Signal: { connect: 'Signal<Args...>', emit: 'Signal<Args...>', disconnect: 'Connection' },
       Command: { set: 'Observable<T>', on_change: 'Observable<T>', execute: 'Command' },
       Layout: { contains: 'Rect' },
-      Picker: { open: 'Picker', close: 'Picker', set_selected: 'Picker', on_selection: 'Picker' },
+      Control: {
+        set_renderer: 'Control',
+        set_tokens: 'Control',
+        set_name: 'Control',
+        select: 'RadioGroup',
+        on_commit: 'Slider',
+        on_resize: 'Splitter',
+        set_content: 'ScrollView',
+      },
+      Picker: {
+        open: 'Picker',
+        close: 'Picker',
+        set_selected: 'Picker',
+        on_selection: 'Picker',
+        show_below: 'ContextMenu',
+        on_accept: 'AutoSuggest',
+      },
     }
     const summary = methods
       ? methods

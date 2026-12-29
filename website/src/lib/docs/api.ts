@@ -9,19 +9,19 @@ const ui: Header[] = [
     'Application',
     'Own the UI thread’s message loop, compositor, dispatcher and graphics device.',
     'application-lifecycle',
-    'Create one instance before constructing any windows. Queue worker results with `post` and use `update` when layout and painting must finish before the next commit.',
+    'Create one instance before constructing any windows. Queue worker results with `post` and use `update` when layout and painting must finish before the next commit. To release a window from its own handler, pass its owning pointer to `retire`.',
   ],
   [
     'Window',
-    'Wrap a top-level or child HWND with DPI conversion, keyboard focus and pointer capture.',
+    'Wrap a top-level or child HWND with custom frames, DPI conversion, keyboard focus and pointer capture.',
     'windows',
-    'Override the protected hooks inside a derived window, or keep a `Connection` to receive state changes from another object. Use `ModalScope` to disable an owner while its dialog is open.',
+    'Override the protected hooks inside a derived window, or keep a `Connection` to receive state changes from another object. Choose a frame in `Window::Options` at construction. In `on_resize` and painting, read `client_bounds()` or `client_pixels()`, since a synchronized resize runs before Windows changes the HWND. Use `on_key_preview` for accelerators and `on_key_unhandled` for plain keys that a focused editor or button may need.',
   ],
   [
     'CompositionWindowTarget',
     'Attach a DPI-scaled visual tree and canvas to an HWND.',
     'resizing',
-    'Choose shared hosting for coordinated panes and construct the parent target first. In `on_paint`, call `render` with the window that owns this target.',
+    'Choose shared hosting for coordinated panes and construct the parent target first. In `on_paint`, call `render` with the window that owns this target. Read the client size from `logical_size()`, because `root().Size()` can be relative to the live frame.',
   ],
   [
     'ScopedSurfaceDraw',
@@ -39,7 +39,7 @@ const ui: Header[] = [
     'TextLayout',
     'Shape, wrap, measure and draw reusable DirectWrite text.',
     'drawing',
-    'Call `resize` before reading metrics. Keep this layout across paints and device replacements, and get the brush from the current drawing scope.',
+    'Call `resize` before reading metrics. Keep this layout across paints and device replacements, and get the brush from the current drawing scope. For a label in a retained tree, use [Text](/docs/text/).',
   ],
   [
     'Appearance',
@@ -49,9 +49,9 @@ const ui: Header[] = [
   ],
   [
     'TextBox',
-    'Edit plain Unicode text in a retained tree with Rich Edit selection, IME and undo history.',
+    'Edit plain or rich text in a retained tree with Rich Edit selection, IME and undo history.',
     'text-input',
-    'Selection offsets count UTF-16 code units. Use `replace_selection` to record an edit in history and `set_text` to replace the entire document and reset history.',
+    'Selection offsets count UTF-16 code units. Use `replace_selection` to record an edit in history and `set_text` to replace the entire document and reset history. Set `Options::richText` at construction to keep formatting, then load and save it with `set_rtf` and `rtf`.',
   ],
   [
     'Button',
@@ -75,7 +75,7 @@ const ui: Header[] = [
     'Element',
     'Define a retained Element, choose an ElementLayout and route events through an ElementTree.',
     'elements',
-    'Parents own their children. Remove a child from its old parent before moving it. For a custom element, measure in DIPs and paint relative to the local origin.',
+    'Parents own their children. Remove a child from its old parent before moving it. Use `set_collapsed` to hide a subtree and close its gap while keeping it attached. For a custom element, measure in DIPs and paint relative to the local origin. A [Panel](/docs/panel/) paints a background without a subclass.',
   ],
   [
     'Layout',
@@ -90,10 +90,28 @@ const ui: Header[] = [
     'Pointer coordinates change as an event bubbles. Each recipient sees a position relative to its own origin. Assign wheel fields by name to keep positional initializers portable.',
   ],
   [
-    'ElementWindow',
-    'Host a retained element tree in one window or child pane and repaint its dirty regions.',
+    'Text',
+    'Show a measured, accessible label in a retained tree.',
     'elements',
-    'Use `focus_element` to give the window and the retained element keyboard focus together. A snapshot captures the tree’s drawing at one point in time. Hosted visuals and HWNDs are separate.',
+    'The font size is final, so apply the text scale yourself. Set the style again when the appearance changes. `set_text` also updates the UI Automation name.',
+  ],
+  [
+    'Image',
+    'Show decoded pixels in a retained tree across DPI changes and device replacement.',
+    'elements',
+    'Decode the file yourself and pass exactly width × height premultiplied pixels. The `dpi` argument sets the natural size, so 192 gives half the pixel dimensions in DIPs. Leave the description empty only for a decorative image.',
+  ],
+  [
+    'Panel',
+    'Paint a background, separator or custom drawing behind child elements.',
+    'elements',
+    'Capture colors and other state by value, or call `invalidate()` when captured state changes. The painter receives the size in DIPs. Include [ScopedSurfaceDraw.hpp](/docs/scoped-surface-draw/) to draw in it.',
+  ],
+  [
+    'ElementWindow',
+    'Host a retained element tree in one window or child pane, with an optional title bar, tooltips and partial repaints.',
+    'elements',
+    'Use `focus_element` to give the window and the retained element keyboard focus together. A snapshot captures the tree’s drawing at one point in time. Hosted visuals and HWNDs are separate. For `Frame::extended`, pass a dedicated element to `set_title_bar`. Set a damage expander only when an effect samples pixels outside the area being repainted.',
   ],
   [
     'ElementAccessibility',
@@ -115,9 +133,9 @@ const ui: Header[] = [
   ],
   [
     'PopupWindow',
-    'Show a reusable owned popup at a screen point or beside an anchor rectangle.',
+    'Show a reusable owned popup at a screen point or next to an element or screen rectangle.',
     'elements',
-    'Choose whether to activate the popup or leave focus on its owner. Anchor coordinates use screen pixels and the requested size uses DIPs. A close handler can run during message dispatch.',
+    'Choose whether to activate the popup or leave focus on its owner. Pass an element to `show_below` to anchor the popup without converting coordinates. Anchor rectangles use screen pixels and the requested size uses DIPs. A close handler can run during message dispatch, so keep the popup for reuse or release it with `Application::retire`.',
   ],
   [
     'GraphicsDevice',
@@ -165,7 +183,7 @@ const ui: Header[] = [
     'Lifetime',
     'Guard deferred callbacks against use after their owner closes.',
     'architecture',
-    'Keep a Lifetime member in the owner. End it before teardown that may reenter the message loop. A guard checks once on entry. Use `watch()` again after a call that could destroy the owner.',
+    'Keep a Lifetime member in the owner. End it before teardown that may reenter the message loop. A guard checks once on entry. Before a call that could destroy the owner, save `auto alive = lifetime.watch()`. Check `alive()` after the call before using the owner again.',
   ],
   [
     'Log',
@@ -203,7 +221,7 @@ const controls: Header[] = [
     'Controls',
     'Include the complete optional controls API through one umbrella header.',
     'controls',
-    'For smaller dependencies choose [Command](/docs/command/), [Control](/docs/control/), [List](/docs/list/) or [Picker](/docs/picker/). The retained [TextBox](/docs/text-box/) is also available from the UI library.',
+    'For smaller dependencies choose [Command](/docs/command/), [Control](/docs/control/), [List](/docs/list/), [Picker](/docs/picker/) or [Progress](/docs/progress/). The retained [TextBox](/docs/text-box/) is also available from the UI library.',
   ],
   [
     'Command',
@@ -213,21 +231,27 @@ const controls: Header[] = [
   ],
   [
     'Control',
-    'Draw buttons, toggles, sliders and scroll views with shared style tokens and interaction state.',
+    'Draw buttons, toggles, radio groups, sliders, splitters and scroll views with shared style tokens and interaction state.',
     'controls',
-    'Supply a renderer and preferred size. Use `State::focusVisible` for keyboard focus cues. Set tokens on a `StyleScope` to theme its descendants together.',
+    'Supply a renderer, then set a preferred size or use `set_label_measure` to size a control from its name. Use `State::focusVisible` for keyboard focus cues. Set tokens on a `StyleScope` to theme its descendants together. Preview with `Slider::on_change` and save in `on_commit`.',
   ],
   [
     'List',
     'Present indexed Items through a virtual list, tree or menu with keyboard and automation support.',
     'lists',
-    'The application owns the model. Keep it stable while the list builds a row. Use `refresh` for label changes and `refresh_heights` for a half-open range of changed heights.',
+    'The application owns the model. Keep it stable while the list builds a row. Use `refresh` for label changes, `refresh_heights` for a half-open range of changed heights and `set_default_row_height` for a new text size. After inserting or removing rows, call `replace_items` to keep the scroll position.',
   ],
   [
     'Picker',
-    'Build dropdowns, menus and context menus from a list of commands or choices.',
+    'Build dropdowns, menus, context menus and text suggestions from a list of commands or choices.',
     'controls',
-    'Wrap the content in a `PopupHost` to keep pickers on the same surface. Without a host the picker creates a separate popup window that can extend beyond the owner.',
+    'Wrap the content in a `PopupHost` to keep pickers on the same surface. Without a host the picker creates a separate popup window that can extend beyond the owner. `ContextMenu` and `AutoSuggest` always use a popup window.',
+  ],
+  [
+    'Progress',
+    'Report determinate or busy progress through a control you draw.',
+    'controls',
+    'Leave the value empty while the total is unknown. Setting a value outside the range throws, so clamp it first. The control takes no input or focus. It draws nothing until you supply a renderer.',
   ],
 ]
 
@@ -243,12 +267,16 @@ const topics: Record<string, Record<string, string>> = {
     'class Window {': 'Window options',
     'Window(Application&': 'Construction',
     'void show(': 'Showing and invalidation',
+    'void rethrow_callback_error(': 'Native handle and state',
     'void focus(': 'Focus and capture',
     'float scale(': 'DPI conversions',
     'Connection on_hover_changed(': 'Event subscriptions',
     'Connection on_key_preview(': 'Key preview',
+    'Connection on_key_unhandled(': 'Unhandled keys',
     'void set_automation_provider(': 'Providers and notifications',
     'void set_dark_title_bar(': 'Title bar',
+    'bool set_backdrop(': 'Backdrops and custom frames',
+    'void set_synchronized_resize(': 'Synchronized resizing',
     'protected:\n    Window(': 'Window hooks',
     'class ModalScope': 'ModalScope',
   },
@@ -277,6 +305,7 @@ const topics: Record<string, Record<string, string>> = {
     'Element* hit_test(': 'Tree input and focus',
   },
   ElementWindow: {
+    'void set_title_bar(': 'Title bar',
     'bool focus_element(': 'Focus, frames and snapshots',
     'void set_dark_tooltips(': 'Tooltips',
     'protected:': 'Window hooks',
@@ -318,6 +347,7 @@ const topics: Record<string, Record<string, string>> = {
     'PopupWindow(Window&': 'Construction',
     'void show_at(': 'Placement and dismissal',
     'RECT owner_area(': 'Owner, appearance and events',
+    'protected:': 'Popup hooks',
   },
   ScreenCapture: { 'capture::Direct3D11CaptureFrame next_frame(': 'Frames and session state' },
   VirtualSurface: { 'void update(': 'Update and invalidate', 'RECT retained_region(': 'Cache statistics' },
@@ -336,6 +366,7 @@ const topics: Record<string, Record<string, string>> = {
     'class Splitter final': 'Splitter',
     'class ScrollView :': 'ScrollView',
     'explicit ScrollView(': 'Scrolling and scrollbars',
+    'protected:\n    bool on_key(': 'ScrollView hooks',
   },
   List: {
     'expanded{}': 'Expansion and row content',
@@ -449,14 +480,18 @@ function excerpts(name: string, text: string) {
         .replace(/^ *\/\/ ?/gm, '')
         .trim()
         .replace(/(?<!\n)\n(?!\n)/g, ' ')
-      return ['## ' + title, prose, code(excerptCode(excerpt.slice(comment.length)))]
-        .filter(Boolean)
-        .join('\n\n')
+      const before = text.slice(0, start)
+      const hooks = before.lastIndexOf('\nprotected:') > before.lastIndexOf('\n};')
+      const body = excerpt.slice(comment.length)
+      const declaration = hooks ? 'protected:\n' + body.replace(/\n};$/, '') : excerptCode(body)
+      return ['## ' + title, prose, code(declaration)].filter(Boolean).join('\n\n')
     })
     .join('\n\n')
 }
 
-const example = `## Animate a sprite
+// Each example ends with one code sample. The cheat sheet leaves it out.
+export const examples: Record<string, string> = {
+  AnimationHelpers: `## Animate a sprite
 
 Inside a window with a live \`CompositionWindowTarget\` named \`target\`, add the sprite once. In a later input handler, change its offset. Windows interpolates each change over 300 ms by default.
 
@@ -473,7 +508,65 @@ marker.Offset({120, 32, 0});
 
 The helper assigns an implicit animation collection to the visual. If you already manage implicit animations on that visual, account for this replacement.
 
-[Try changing the duration and destination in the interactive guide](/guide/animation/).`
+[Try changing the duration and destination in the interactive guide](/guide/animation/).`,
+  Text: `## Update a label
+
+\`\`\`cpp
+auto status = std::make_shared<composia::Text>(L"Saving", composia::Text::Style{
+    .fontSize = 14 * app.appearance().textScale,
+    .foreground = app.appearance().colors.windowText,
+    .wrap = true});
+root->add(status);
+// After the save completes:
+status->set_text(L"Saved");
+\`\`\``,
+  Image: `## Show a bitmap
+
+The natural size of this bitmap is 64 × 64 DIPs at 192 DPI. Every pixel is opaque blue.
+\`uniformToFill\` scales and crops it to cover the slot.
+
+\`\`\`cpp
+std::vector<std::uint32_t> pixels(128 * 128, 0xff3366ff);
+auto swatch = std::make_shared<composia::Image>(
+    128, 128, std::move(pixels), L"Blue swatch", 192.0f);
+swatch->set_stretch(composia::Image::Stretch::uniformToFill);
+root->add(swatch);
+\`\`\``,
+  Panel: `## Paint a card behind its content
+
+\`\`\`cpp
+auto card = std::make_shared<composia::Panel>(
+    [](composia::ScopedSurfaceDraw& draw, composia::layout::Size size) {
+        draw.context()->FillRoundedRectangle(
+            {{0, 0, size.width, size.height}, 8, 8}, draw.solid_brush(0xf0f5ff));
+    },
+    composia::ElementLayout{
+        .kind = composia::ElementLayout::Kind::stack,
+        .padding = composia::layout::Insets::all(16)});
+card->add(content);
+\`\`\``,
+  Progress: `## Draw a progress bar
+
+\`\`\`cpp
+namespace ui = composia::controls;
+auto transfer = std::make_shared<ui::Progress>(L"Copying files");
+transfer->set_renderer([](composia::ScopedSurfaceDraw& draw, const ui::Control& control,
+                          ui::State, const ui::StyleTokens& tokens) {
+    const auto& bar = static_cast<const ui::Progress&>(control);
+    const auto size = bar.bounds();
+    draw.context()->FillRectangle({0, 0, size.width, size.height},
+                                  draw.solid_brush(tokens.pressed));
+    if (const auto value = bar.value()) {
+        const auto done = (*value - bar.minimum()) / (bar.maximum() - bar.minimum());
+        draw.context()->FillRectangle({0, 0, size.width * float(done), size.height},
+                                      draw.solid_brush(tokens.accent));
+    }
+});
+root->add(transfer);
+transfer->set_value(50);           // Halfway.
+transfer->set_value(std::nullopt); // Busy again, with no known fraction.
+\`\`\``,
+}
 
 export function reference(read: (path: string) => string, version: string): DocPage[] {
   function headers(catalog: Header[], optional: boolean) {
@@ -500,7 +593,7 @@ export function reference(read: (path: string) => string, version: string): DocP
         code('#include <composia/' + title + '>'),
         note,
         excerpts(name, declarations(name, read(source), version)),
-        name === 'AnimationHelpers' ? example : '',
+        examples[name] ?? '',
         `[Read the related guide](/docs/${guide}/) · [All headers](/docs/api/)`,
       ]
         .filter(Boolean)
@@ -530,11 +623,12 @@ export function reference(read: (path: string) => string, version: string): DocP
         '[Open the searchable API cheat sheet](/cheatsheet/) for common calls, includes and related lessons.',
         '## Find a type',
         [
-          '- **Window infrastructure** · [ModalScope](/docs/window/#modalscope) · [NotificationHandler](/docs/window/#notificationhandler) · [Connection](/docs/signal/#connection)',
+          '- **Window infrastructure** · [ModalScope](/docs/window/#modalscope) · [NotificationHandler](/docs/window/#notificationhandler) · [Title bars and frames](/docs/window/#backdrops-and-custom-frames) · [Connection](/docs/signal/#connection)',
+          '- **Labels and drawing** · [Text](/docs/text/) · [Image](/docs/image/) · [Panel](/docs/panel/)',
           '- **Layout and input** · [ElementLayout](/docs/element/#elementlayout) · [ElementTree](/docs/element/#elementtree) · [PointerEvent](/docs/input/#pointerevent) · [KeyEvent](/docs/input/#keyevent)',
           '- **Control styling** · [State](/docs/control/#state) · [StyleTokens](/docs/control/#styletokens) · [StyleScope](/docs/control/#stylescope)',
-          '- **Controls** · [Observable](/docs/command/#observable) · [Button](/docs/control/#button) · [Toggle](/docs/control/#toggle) · [Slider](/docs/control/#slider) · [ScrollView](/docs/control/#scrollview)',
-          '- **Lists and menus** · [Items](/docs/list/#items) · [PopupHost](/docs/picker/#popuphost) · [Dropdown](/docs/picker/#dropdown) · [Menu](/docs/picker/#menu) · [ContextMenu](/docs/picker/#contextmenu)',
+          '- **Controls** · [Observable](/docs/command/#observable) · [Button](/docs/control/#button) · [Toggle](/docs/control/#toggle) · [RadioGroup](/docs/control/#radiogroup) · [Slider](/docs/control/#slider) · [Splitter](/docs/control/#splitter) · [Progress](/docs/progress/) · [ScrollView](/docs/control/#scrollview)',
+          '- **Lists and menus** · [Items](/docs/list/#items) · [PopupHost](/docs/picker/#popuphost) · [Dropdown](/docs/picker/#dropdown) · [Menu](/docs/picker/#menu) · [ContextMenu](/docs/picker/#contextmenu) · [AutoSuggest](/docs/picker/#autosuggest)',
         ].join('\n'),
         '## UI library',
         'Link `Composia::UI` for the foundation. Start at [Application](/docs/application/) for the message loop or [Element](/docs/element/) for retained layout.',

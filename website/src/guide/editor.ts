@@ -24,7 +24,7 @@ export function editorMarkup(lesson: Lesson, values: string[]) {
     .split('\n')
     .map((line) => {
       const tokens = line.split(
-        /(\$\d+|\/\/.*|\b(?:const|constexpr|auto|for|if|return|int|unsigned|float|bool|void|true|false)\b|\b(?:0x[\dA-F]+|\d+(?:\.\d+f)?)\b|\b\w+(?=\())/g,
+        /(\$\d+|\/\/.*|\b(?:const|constexpr|auto|for|if|else|return|class|int|unsigned|float|double|bool|void|true|false)\b|\b(?:0x[\dA-F]+|\d+(?:\.\d+f)?)\b|\b\w+(?=\())/g,
       )
       return (
         '<div class="lesson-line">' +

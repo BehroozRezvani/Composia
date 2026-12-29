@@ -13,11 +13,17 @@ You can reach the underlying HWND, COM interfaces and C++/WinRT objects directly
 | I want to… | Start with |
 | --- | --- |
 | Draw a custom window with Direct2D | [Your first window](/docs/quickstart/) |
+| Put a search field beside the Windows caption buttons | [Extended title bars](/docs/windows/#extending-content-into-the-title-bar) |
+| Add shortcuts that leave typing keys to the editor | [Unhandled keys](/docs/windows/#shortcuts-on-unhandled-keys) |
 | Lay out interactive content on one surface | [Retained elements](/docs/elements/) |
-| Edit Unicode text with native selection and IME | [Text input](/docs/text-input/) |
+| Display text, a bitmap or a custom background | [Labels, images and panels](/docs/elements/#labels-images-and-panels) |
+| Edit Unicode text with native selection and IME | [Text input](/docs/text-input/) · [Rich text and RTF](/docs/text-input/#rich-text-and-rtf) |
 | Reuse control behavior and draw my own interface | [Lookless controls](/docs/controls/) |
+| Show search results as someone types | [AutoSuggest](/docs/controls/#suggestions-for-a-text-field) |
+| Browse a large collection or tree | [Lists and trees](/docs/lists/) |
 | Resize several panes together | [Resizable panes](/docs/resizing/) |
 | Present Direct3D 11 content | [GPU content](/docs/gpu/) |
+| Capture a window and inspect pixels | [Screen capture](/docs/capture/) · [Lens](/docs/examples/#composia-lens) |
 | Compare redraw latency, throughput and memory | [Benchmarks](/docs/benchmarks/) |
 | Find a specific type or callback | [API reference](/docs/api/) |
 
@@ -29,7 +35,7 @@ You can reach the underlying HWND, COM interfaces and C++/WinRT objects directly
 
 ## Which version is this?
 
-These pages describe **{{dev}}** from the development checkout. The release overlay in this repository installs **{{release}}**. Check [release compatibility](/docs/releases/) before using the newer list, lifetime and style APIs in an existing application.
+These pages and the interactive guide describe **{{dev}}** from the development checkout. The release overlay installs **{{release}}**. Build from source for extended title bars, retained labels and images, rich text and the latest controls. When upgrading, [check resize callbacks](/docs/resizing/#check-resize-handlers-when-upgrading) and review the [migration guide](/docs/releases/#moving-a-03-application-to-04).
 
 [Install Composia](/docs/installation/) to run the examples on Windows, or explore the [interactive guide](/guide/) in your browser.
 
@@ -55,7 +61,7 @@ Run the first example from the Composia root.
 .\out\build\release\examples\clock\composia-clock.exe
 ```
 
-Try switching to Timer with the keyboard, then use Float to keep the timer above other windows.
+Press **2** for Timer and **S** to start it. Press **F** for Mini view to keep the timer above other windows. Press **F** again for Full view.
 
 Continue to [Your first window](/docs/quickstart/) to use the checkout in your own project.
 
@@ -136,13 +142,15 @@ cmake --build build
 
 ## 4. Change the result
 
-Change the brush color from `0x6FE6C8` to `0xFFB454`, build again and launch the executable. Resize the window. The left and right insets stay at 24 DIPs. Composia prepares each new size automatically for this resizable composition window.
+Change the brush color from `0x6FE6C8` to `0xFFB454`, build again and launch the executable. Resize the window. The left and right insets stay at 24 DIPs. Composia prepares each new size automatically for this resizable composition window. Use the size passed to the painter because the HWND can still report the previous size. See [resize timing](/docs/resizing/#keep-the-content-with-the-edge-of-the-window).
 
 ## What to keep in a real application
 
 - Keep `Application` alive through every window and release window objects before calling `close()`. The inner scope in the example enforces this order.
 - Store device-independent state between paints. A brush returned by `solid_brush` belongs to the current drawing scope.
 - Handle exceptions at the entry point. The [Clock example](/docs/examples/#composia-clock) also follows Windows appearance settings and adds an accessible button.
+
+To try a program from the [interactive guide](/guide/), replace `main.cpp` with its download. For a lesson marked `Composia::Controls`, change the link line to `target_link_libraries(first_window PRIVATE Composia::Controls)`. This target also links UI.
 
 # Configuration
 

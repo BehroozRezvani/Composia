@@ -41,7 +41,7 @@ npm test
 npm run preview
 ```
 
-The tests launch a separate preview on port 4391. They exercise both demos, reduced-motion playback, keyboard search, theme persistence, mobile navigation, all 45 lesson solutions, full-source editing, C++ downloads and the API cheat sheet. The suite also checks internal links and anchors, headings, metadata, redirects, static assets and narrow-screen overflow. Axe scans desktop and phone views in both themes, including search results, navigation drawers, multi-table documentation, invalid lesson inputs, the lesson picker, full source and the cheat sheet.
+The tests launch a separate preview on port 4391. They exercise both demos, reduced-motion playback, keyboard search, theme persistence, mobile navigation, every lesson solution, full-source editing, C++ downloads and the API cheat sheet. They compare the reference and cheat sheet with the public headers and check links, anchors, headings, metadata, redirects, static assets and narrow-screen overflow. Axe scans desktop and phone views in both themes, including search results, navigation drawers, multi-table documentation, invalid lesson inputs, the lesson picker, full source and the cheat sheet.
 
 ## Publish with GitHub Pages
 
@@ -66,12 +66,12 @@ The URL determines the base path for internal links and assets, canonical links,
 
 ## Content and examples
 
-- [Documentation assembly](src/lib/docs.ts) reads the repository README, Markdown guides, release notes, version manifests, examples and CMake options. [Getting started](src/lib/docs/start.md) and [best practices](src/lib/docs/practices.md) add project walkthroughs.
+- [Documentation assembly](src/lib/docs.ts) reads the repository README, Markdown guides, release notes, version manifests, examples and CMake options. In the [guide](../docs/guide.md), level-two headings delimit chapters and level-three headings become searchable sections in each chapter. [Getting started](src/lib/docs/start.md) and [best practices](src/lib/docs/practices.md) add project walkthroughs.
 - [API excerpts](src/lib/docs/api.ts) are grouped using declarations from the public headers. When a declaration changes, check the corresponding markers and rebuild. Review the excerpts when adding new members. The source links show the original headers.
 - [Section indexing](src/lib/sections.ts) and [Markdown rendering](src/lib/markdown.ts) share the same heading IDs. Only trusted repository content is rendered. Shiki runs at build time.
 - The [API cheat sheet](src/lib/cheatsheet.ts) resolves short signature lists against the same public declarations used by the reference and links each header to a lesson. A missing signature fails the build.
 - Each [guide page](src/pages/guide/[...lesson].astro) includes the initial preview, editable excerpt, explanatory text and the complete C++ source for browsers with JavaScript disabled. The browser imports only the active topic. Lesson navigation reuses the workspace and preserves drafts in memory. The original `/guide/#layout` style of link remains supported. The catalog loads its own keyword index on first open.
-- [Guide lessons](src/guide/lessons.ts) share editable values between the snippets and the complete downloadable programs. [Preview logic](src/guide/workspace.ts) models the relevant C++ operations. The GPU demonstration uses Canvas and CSS, with the animation code extracted from the native GPU example.
+- [Guide lessons](src/guide/lessons.ts) share editable values between the snippets and the complete downloadable programs. [Preview logic](src/guide/workspace.ts) models the relevant C++ operations. The [GPU demonstration](src/components/Gpu.astro) uses Canvas and CSS and includes a C++ snippet for animating opacity with Windows Composition.
 - To run the native programs, follow the website’s first-window walkthrough on Windows and substitute the downloaded `main.cpp`. Link `Composia::Controls` for optional controls lessons. The browser simulations do not compile C++ or use Windows Composition.
 - The **Full code** editor starts with the generated program, including the current controls. Free-form edits stay in memory per lesson until reload and take precedence for full downloads. Use **Restore generated code** to switch back to the live parameters.
 

@@ -18,30 +18,76 @@ export const windows: Lesson[] = [
       num('Width', 640, 240, 1440),
       num('Height', 480, 180, 960),
       choice('Dark frame', 'false', 'true'),
+      choice('Frame', 'standard', 'extended', 'resizable_borderless', 'borderless'),
     ],
     task: 'Build a widescreen window with a 960 × 540 client area.',
     solution: [null, 960, 540],
-    result: 'The content area has a 16∶9 aspect ratio. The frame adds space outside it.',
-    headers: ['Window'],
-    docs: ['window', 'application', 'quickstart'],
-    code: `Window window{app, $0, $1, $2};
-window.set_dark_title_bar($3);`,
+    result: 'The client area has a 16∶9 aspect ratio. An extended frame includes the title bar in that area.',
+    headers: ['ElementWindow', 'Text', 'Panel', 'ScopedSurfaceDraw'],
+    docs: ['window', 'windows', 'element-window', 'resizing'],
+    code: `const auto title = $0;
+const bool dark = $3;
+Window::Options options;
+options.frame = Window::Frame::$4;
+auto root = std::make_shared<Element>(
+    ElementLayout{ElementLayout::Kind::flex});
+ElementWindow window{app, title, $1, $2, root, options};
+window.elements().set_background(0xffffff);
+window.set_minimum_size({240, 180});
+window.set_dark_title_bar(dark);
+if (options.frame == Window::Frame::extended) {
+    auto bar = std::make_shared<Panel>(
+        [dark](ScopedSurfaceDraw& d, layout::Size size) {
+            d.context()->FillRectangle({0, 0, size.width, size.height},
+                d.solid_brush(dark ? 0x1d2532 : 0xe4ebfa));
+        });
+    auto caption = std::make_shared<Text>(title,
+        Text::Style{.foreground = dark ? 0xffffffu : 0x161c27u,
+            .vertical = DWRITE_PARAGRAPH_ALIGNMENT_CENTER});
+    caption->set_hit_testable(false);
+    bar->add(caption);
+    root->add(bar);
+    window.set_title_bar(bar);
+} else if (options.frame != Window::Frame::standard) {
+    window.set_frame_hit_test([](layout::Point p) {
+        return p.y < 32 ? HTCAPTION : HTCLIENT;
+    });
+}`,
     context:
-      'Application starts the dispatcher. Create the top-level Window before calling show and run. The constructor takes the client size in DIPs and Windows adds the non-client frame. The dark title bar is a request to Windows. Close the last window to exit the loop.',
+      'ElementWindow synchronizes resizing by default when the frame is resizable. On an extended frame, set_title_bar reserves space for the Windows caption buttons. The label lets a press reach the draggable bar. On a borderless frame, drag the top 32 DIPs to move the window and use Alt+F4 to close it.',
     preview(v) {
       const scale = Math.min(360 / +v[1], 154 / +v[2]),
         w = +v[1] * scale,
         h = +v[2] * scale,
         x = 210 - w / 2,
-        y = 96 - h / 2,
-        dark = v[3] === 'true'
-      return {
-        svg:
-          rect(x - 1, y - 1, w + 2, h + 30, '#9eacc1', 5) +
-          rect(x, y, w, h + 28, dark ? '#1d2532' : '#e4ebfa', 4) +
+        frame = v[4],
+        standard = frame === 'standard',
+        y = (standard ? 96 : 110) - h / 2,
+        dark = v[3] === 'true',
+        chrome = dark ? '#1d2532' : '#e4ebfa',
+        ink = dark ? '#fff' : '#161c27',
+        border = frame === 'borderless' ? '#c8d0dd' : '#9eacc1'
+      const buttons =
+        w >= 84
+          ? `<path d="M${x + w - 58} ${y + 13}h8M${x + w - 37} ${y + 9}h7v7h-7ZM${x + w - 16} ${y + 9}l7 7M${x + w - 16} ${y + 16}l7-7" fill="none" stroke="${ink}" stroke-width="1.2"/>`
+          : ''
+      const titleClip = (barH: number, reserve: number) =>
+        `<svg x="${x}" y="${y}" width="${Math.max(0, w - reserve)}" height="${barH}" overflow="hidden">${label(9, barH / 2, v[0], 12, ink, 'start')}</svg>`
+      const body = standard
+        ? rect(x - 1, y - 1, w + 2, h + 30, border, 5) +
+          rect(x, y, w, h + 28, chrome, 4) +
           rect(x, y + 28, w, h, '#fff') +
-          label(x + 9, y + 14, v[0], 12, dark ? '#fff' : '#161c27', 'start'),
-        readout: v[1] + ' × ' + v[2] + ' DIP · scaled view',
+          titleClip(28, w >= 84 ? 66 : 8) + buttons
+        : frame === 'extended'
+          ? rect(x - 1, y - 1, w + 2, h + 2, border, 5) +
+            rect(x, y, w, h, '#fff', 4) +
+            rect(x, y, w, Math.min(26, h), chrome, 4) +
+            titleClip(Math.min(26, h), w >= 84 ? 66 : 8) +
+            buttons
+          : rect(x - 1, y - 1, w + 2, h + 2, border, 5) + rect(x, y, w, h, '#fff', 4)
+      return {
+        svg: body,
+        readout: v[1] + ' × ' + v[2] + ' DIP · ' + frame.replace('_', ' '),
       }
     },
   },
@@ -143,6 +189,8 @@ edit.send(EM_SETREADONLY, $4);`,
       str('Insert', 'Composia'),
       num('Font size', 24, 12, 40),
       num('Padding', 24, 2, 72),
+      str('Placeholder', 'Type a message'),
+      choice('Italic', 'false', 'true'),
     ],
     task: 'Insert at the beginning without deleting anything. Set both start and length to zero.',
     solution: [null, 0, 0],
@@ -154,6 +202,8 @@ edit.send(EM_SETREADONLY, $4);`,
 options.name = L"Message";
 options.fontSize = $4;
 options.padding = $5;
+options.placeholder = $6;
+options.italic = $7;
 auto box = std::make_shared<TextBox>(
     options, $0);
 ElementWindow window{app, L"Composia",
@@ -161,14 +211,19 @@ ElementWindow window{app, L"Composia",
 box->select($1, $1 + $2);
 box->replace_selection($3);`,
     context:
-      'The end offset is exclusive. A range beyond the end collapses to the end of this single line. Use offsets between whole characters. replace_selection participates in undo history, while set_text resets it. Compare alternates the preview between before and after.',
+      'The end offset is exclusive. replace_selection participates in undo history, while set_text resets it. placeholder shows an empty-field hint outside the document and supplies fallback UI Automation help text. TextBox also supports on_selection_changed, set_word_wrap, richText (rtf/set_rtf) and AutoSuggest for single-line completion.',
     preview(v, step) {
-      const [s, a, b, t, size, p] = v,
+      const [s, a, b, t, size, p, hint, italic] = v,
         after = step % 2 === 0,
-        text = after ? s.slice(0, +a) + t + s.slice(+a + +b) : s
+        text = after ? s.slice(0, +a) + t + s.slice(+a + +b) : s,
+        empty = !text && hint
       return {
-        svg: label(+p, +p + +size * 0.6, text, +size, '#141921', 'start'),
-        readout: (after ? 'After' : 'Before') + ' · ' + text.length + ' UTF-16 units',
+        svg:
+          `<g font-style="${italic === 'true' ? 'italic' : 'normal'}">` +
+          label(+p, +p + +size * 0.6, empty ? hint : text, +size, empty ? '#6b768a' : '#141921', 'start') +
+          '</g>',
+        readout:
+          (after ? 'After' : 'Before') + ' · ' + (empty ? 'placeholder shown' : text.length + ' UTF-16 units'),
       }
     },
   },
@@ -201,7 +256,7 @@ draw.clear_opaque(paper);
 draw.context()->FillEllipse(
     {{210, 110}, $4, $4}, draw.solid_brush(ink));`,
     context:
-      'Windows reports appearance changes to Application. Composia invalidates windows after notifying their hooks, so read the current values inside the painter. High contrast takes priority. Its simulated colors illustrate one possible system palette.',
+      'Windows reports appearance changes to Application. Composia invalidates windows after notifying their hooks, so read the current values inside the painter. High contrast takes priority; use an opaque background then even if the window requests a Mica or Acrylic backdrop with set_backdrop. For lookless controls, StyleTokens::from(appearance) derives a matching palette.',
     preview(v, step) {
       const mode = step % 3
       return {
@@ -255,12 +310,13 @@ provider.set_value($2);`,
   {
     group: events,
     id: 'keyboard',
-    title: 'Preview a keyboard shortcut',
-    intro: 'Try a virtual key before it reaches the focused control. The chosen key toggles a status label.',
+    title: 'Route a keyboard shortcut',
+    intro: 'Try a shortcut before or after the focused control handles input. The chosen key toggles a status label.',
     fields: [
       choice('Shortcut', 'VK_F2', 'VK_F3', 'VK_F4', 'VK_F6'),
       str('Off', 'Original'),
       str('On', 'Preview'),
+      choice('Stage', 'on_key_preview', 'on_key_unhandled'),
     ],
     action: 'Press key',
     task: 'Bind the action to F6.',
@@ -277,7 +333,7 @@ auto toggle = [&] {
     mode.set_label(active ? $2 : $1);
 };
 auto click = mode.on_click(toggle);
-auto key = window.on_key_preview(
+auto key = window.$3(
     [&](const KeyEvent& event) {
         if (!event.down || event.key != $0)
             return false;
@@ -285,9 +341,13 @@ auto key = window.on_key_preview(
         return true;
     });`,
     context:
-      'The preview handler gets first refusal for a key in the window. Return true for the handled key and false to preserve normal dispatch. The native button shares the same action. Press key simulates a single key-down without intercepting browser shortcuts.',
+      'on_key_preview gets first refusal before controls see a key, suited to accelerators such as Ctrl+N or F6. on_key_unhandled runs only after the focused element leaves a key unused, suited to plain-key shortcuts such as Space or letters that should not steal typing from a TextBox or Button. Return true to consume the key.',
     preview(v, step) {
-      return { svg: button(v[1 + (step % 2)]), readout: v[0].slice(3) + ' · ' + step + ' key presses' }
+      const stage = v[3] === 'on_key_unhandled' ? 'unhandled' : 'preview'
+      return {
+        svg: button(v[1 + (step % 2)]),
+        readout: v[0].slice(3) + ' · ' + stage + ' · ' + step + ' key presses',
+      }
     },
   },
   {

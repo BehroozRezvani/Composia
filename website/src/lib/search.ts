@@ -22,6 +22,10 @@ export function createSearch(data: SearchEntry[]) {
     const words = term.split(' ').filter(Boolean)
     // Prefer a declared API over incidental matches such as "activation" + "painter" for on_paint.
     const signature = /^[a-z_]\w*$/.test(member) ? new RegExp('\\b' + member + '\\s*\\(') : null
+    // A use of Frame::extended in a comment can otherwise outrank the enum declaration.
+    const owner = parts.at(-2)
+    const declaration =
+      owner && /^[a-z_]\w*$/.test(owner) ? new RegExp('\\b(?:struct|class) ' + owner + '\\b') : null
     const matches = entries
       .map((item) => {
         const { entry, title, heading, text, raw } = item
@@ -40,6 +44,7 @@ export function createSearch(data: SearchEntry[]) {
         if (!entry.heading && title.replace('.hpp', '') === term) score += 120
         else if (heading === term) score += 100
         else if (entry.namespace && signature?.test(raw)) score += 65
+        if (entry.namespace && declaration?.test(raw)) score += 45
         if (raw.includes(name)) score += 35
         else if (text.includes(term)) score += 3
         return { item, score }

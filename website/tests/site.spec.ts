@@ -81,6 +81,17 @@ test('search opens on shortcut, navigates to API and copies code', async ({ page
     ['composia::Button', '/docs/button/'],
     ['composia::controls::Button', '/docs/control/#button'],
     ['Window::set_bounds', '/docs/window/#showing-and-invalidation'],
+    ['Window::Frame::extended', '/docs/window/#window-options'],
+    ['Image::Stretch::uniformToFill', '/docs/image/#image'],
+    ['composia::Text', '/docs/text/'],
+    ['Image', '/docs/image/'],
+    ['Panel', '/docs/panel/'],
+    ['composia::controls::Progress', '/docs/progress/'],
+    ['ElementWindow::set_title_bar', '/docs/element-window/#title-bar'],
+    ['Window::on_key_unhandled', '/docs/window/#unhandled-keys'],
+    ['Window::set_synchronized_resize', '/docs/window/#synchronized-resizing'],
+    ['Slider::on_commit', '/docs/control/#slider'],
+    ['TextBox::rtf', '/docs/text-box/#document-and-selection'],
     ['composia::animations::implicit_offset()', '/docs/animation-helpers/#implicit_offset'],
   ]) {
     await box.fill(query)
@@ -293,6 +304,18 @@ test('benchmark tables report the recorded medians for each workload', async ({ 
       await expect(table.locator(`td:nth-child(${index + 2})`)).toHaveText(expected)
     }
   }
+})
+
+test('guide sections keep their examples and links to the public API', async ({ page }) => {
+  await page.goto(sitePath('/docs/elements/'))
+  await expect(page.locator('#a-row-of-swatches ~ .snippet').first()).toContainText('class Swatch')
+  await expect(page.locator('#labels-images-and-panels ~ .snippet').first()).toContainText('composia::Text')
+  await expect(page.locator('#expanding-damage-for-effects ~ .snippet').first()).toContainText('set_damage_expander')
+  await page.goto(sitePath('/docs/text-input/'))
+  await expect(page.locator('#rich-text-and-rtf ~ .snippet').first()).toContainText('.richText = true')
+  await page.goto(sitePath('/docs/controls/'))
+  await expect(page.locator('#sliders-and-progress-indicators ~ .snippet').first()).toContainText('on_commit')
+  await expect(page.locator('.prose a[href$="/docs/progress/"]')).toHaveText('Progress.hpp')
 })
 
 test('documentation redirects, example images and static resources', async ({ page, request }) => {

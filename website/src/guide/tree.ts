@@ -3,19 +3,12 @@ import { choice, color, label, num, rect, str, type Lesson } from './model.ts'
 // Each standalone program gets its own copy of the leaf used by its container.
 const swatches = {
   group: 'Element trees',
-  headers: ['ElementWindow', 'ScopedSurfaceDraw'],
-  helpers: `class Swatch final : public Element {
-public:
-    explicit Swatch(unsigned rgb) : rgb_(rgb) {}
-
-private:
-    unsigned rgb_;
-    void paint(ScopedSurfaceDraw& draw) override {
-        draw.context()->FillRectangle(
-            {0, 0, bounds().width, bounds().height},
-            draw.solid_brush(rgb_));
-    }
-};`,
+  headers: ['ElementWindow', 'Panel', 'ScopedSurfaceDraw'],
+  helpers: `std::shared_ptr<Panel> swatch(unsigned rgb) {
+    return std::make_shared<Panel>([rgb](ScopedSurfaceDraw& draw, layout::Size size) {
+        draw.context()->FillRectangle({0, 0, size.width, size.height}, draw.solid_brush(rgb));
+    });
+}`,
 }
 
 const host = `ElementWindow window{app, L"Composia", 420, 220, root};
@@ -32,10 +25,10 @@ export const tree: Lesson[] = [
     title: 'Align a stack of elements',
     intro:
       'Arrange a pair of swatches in a column. Move the group vertically and the individual swatches horizontally.',
-    docs: ['element', 'element-window', 'layout'],
-    task: 'Center the pair on both axes without stretching either swatch.',
+    docs: ['element', 'panel', 'element-window', 'layout'],
+    task: 'Center the pair on both axes without stretching either swatch. Keep both visible.',
     result: 'The stack centers the group along its main axis and each swatch across it.',
-    solution: ['center', 'center'],
+    solution: ['center', 'center', null, null, null, null, null, null, 'false'],
     fields: [
       choice('Main axis', 'start', 'center', 'end'),
       choice('Cross axis', 'stretch', 'start', 'center', 'end'),
@@ -45,6 +38,7 @@ export const tree: Lesson[] = [
       num('Height', 48, 16, 64),
       color('First'),
       color('Second', '#8cb0ff'),
+      choice('Collapse second', 'false', 'true'),
     ],
     code: `ElementLayout column{ElementLayout::Kind::stack};
 column.mainAlign = layout::Align::$0;
@@ -52,23 +46,27 @@ column.crossAlign = layout::Align::$1;
 column.padding = layout::Insets::all($2);
 column.gap = $3;
 auto root = std::make_shared<Element>(column);
-for (unsigned rgb : {$6u, $7u}) {
-    auto tile = std::make_shared<Swatch>(rgb);
-    tile->set_preferred_size({$4, $5});
-    root->add(tile);
-}
+auto first = swatch($6);
+auto second = swatch($7);
+first->set_preferred_size({$4, $5});
+second->set_preferred_size({$4, $5});
+second->set_collapsed($8);
+root->add(first);
+root->add(second);
 ${host}`,
     context:
-      'ElementWindow gives the root the whole client area. A vertical stack measures the children before arranging them. With stretch, their preferred width gives way to the available width inside the padding. Resize the Windows app to see alignment adapt.',
+      'ElementWindow gives the root the whole client area. Each swatch uses Panel to paint a background without subclassing Element. With stretch, preferred width gives way to the available width inside padding. set_collapsed(true) hides a subtree without leaving a gap, layout slot or active input.',
     preview(v) {
       const [main, cross] = v
       const [, , p, gap, w, h] = v.map(Number)
+      const collapsed = v[8] === 'true'
       const width = cross === 'stretch' ? 420 - 2 * p : w
       const x = p + aligned(420 - 2 * p - width, cross)
-      const y = p + aligned(220 - 2 * p - 2 * h - gap, main)
+      const y = p + aligned(220 - 2 * p - (collapsed ? h : 2 * h + gap), main)
       return {
-        svg: rect(x, y, width, h, v[6]) + rect(x, y + h + gap, width, h, v[7]),
-        readout: `First swatch at (${x}, ${y}) · ${width} × ${h} DIP`,
+        svg: rect(x, y, width, h, v[6]) + (collapsed ? '' : rect(x, y + h + gap, width, h, v[7])),
+        readout:
+          `First swatch at (${x}, ${y}) · ${width} × ${h} DIP` + (collapsed ? ' · second collapsed' : ''),
       }
     },
   },
@@ -89,28 +87,42 @@ ${host}`,
       num('Right weight', 2, 0, 6, ''),
       color('Left'),
       color('Right', '#96baff'),
+      choice('Right shrinks', 'true', 'false'),
     ],
     code: `ElementLayout row{ElementLayout::Kind::flex,
     layout::Axis::horizontal, $1};
 auto root = std::make_shared<Element>(row);
-auto add = [&](unsigned rgb, float weight) {
-    auto tile = std::make_shared<Swatch>(rgb);
+auto add = [&](unsigned rgb, float weight, bool shrink) {
+    auto tile = swatch(rgb);
     tile->set_preferred_size({$0, 0});
     tile->set_flex_grow(weight);
+    tile->set_flex_shrink(shrink);
     root->add(tile);
 };
-add($4, $2);
-add($5, $3);
+add($4, $2, true);
+add($5, $3, $6);
 ${host}`,
     context:
-      'Flex distributes extra length in proportion to the grow weights. Both weights at zero leave extra space at the end. If the preferred widths exceed the room available, Composia shrinks them in proportion to their original widths, regardless of weight.',
+      'Grow weights divide extra space. Zero weights leave it at the end. Increase both starting widths to see them shrink together. Set Right shrinks to false to reserve the right tile’s width while the left tile shrinks.',
     preview(v) {
       const [base, gap, a, b] = v.map(Number)
-      const free = 420 - gap - 2 * base
-      const width = (weight: number) =>
-        free < 0 ? (420 - gap) / 2 : base + (a + b ? (free * weight) / (a + b) : 0)
-      const left = width(a)
-      const right = width(b)
+      const room = Math.max(0, 420 - gap)
+      const free = room - 2 * base
+      let left = base,
+        right = base
+      if (free < 0) {
+        if (v[6] === 'true') left = right = room / 2
+        else if (room < base) {
+          left = 0
+          right = room
+        } else {
+          left = room - base
+          right = base
+        }
+      } else if (a + b > 0) {
+        left = base + (free * a) / (a + b)
+        right = base + (free * b) / (a + b)
+      }
       return {
         svg: rect(0, 0, left, 220, v[4]) + rect(left + gap, 0, right, 220, v[5]),
         readout: `Widths · ${+left.toFixed(1)} / ${+right.toFixed(1)} DIP`,
@@ -141,8 +153,7 @@ grid.columns = $0;
 grid.gap = $4;
 auto root = std::make_shared<Element>(grid);
 for (int i = 0; i < $1; ++i) {
-    auto tile = std::make_shared<Swatch>(
-        i == 0 ? $5 : $6);
+    auto tile = swatch(i == 0 ? $5 : $6);
     float height = i == 0 ? $2.0f : $3.0f;
     tile->set_preferred_size({0, height});
     root->add(tile);
@@ -186,8 +197,8 @@ ${host}`,
     ],
     code: `auto root = std::make_shared<Element>(
     ElementLayout{ElementLayout::Kind::canvas});
-auto base = std::make_shared<Swatch>($7);
-auto tile = std::make_shared<Swatch>($6);
+auto base = swatch($7);
+auto tile = swatch($6);
 base->set_preferred_size({160, 160});
 base->set_offset({$4, $5});
 tile->set_preferred_size({160, 160});
@@ -198,7 +209,7 @@ root->add(base);
 root->add(tile);
 ${host}`,
     context:
-      'Canvas children keep their measured size. Their offsets locate them in parent DIPs. A local clip limits drawing and pointer hits without changing those measurements. Higher z-indices paint later. At equal indices the last child added paints on top.',
+      'Canvas children keep their measured size. Their offsets locate them in parent DIPs. A local clip limits drawing and pointer hits without changing those measurements; use set_collapsed(true) instead to omit an element from layout. Higher z-indices paint later. At equal indices the last child added paints on top.',
     preview(v) {
       const [x, clip, z, y, bx, by] = v.map(Number)
       const base = rect(bx, by, 160, 160, v[7])
@@ -234,8 +245,7 @@ ElementLayout stack{ElementLayout::Kind::stack};
 stack.gap = $3;
 auto list = std::make_shared<Element>(stack);
 for (int i = 0; i < $1; ++i) {
-    auto row = std::make_shared<Swatch>(
-        i % 2 == 0 ? $4 : $5);
+    auto row = swatch(i % 2 == 0 ? $4 : $5);
     row->set_preferred_size({0, $2});
     list->add(row);
 }
@@ -251,6 +261,46 @@ ${host}`,
       let svg = ''
       for (let i = 0; i < count; ++i) svg += rect(0, i * (height + gap) - offset, 420, height, v[4 + (i % 2)])
       return { svg, readout: `Offset ${offset} / ${limit} DIP · Requested ${requested}` }
+    },
+  },
+  {
+    id: 'image',
+    group: 'Element trees',
+    title: 'Fit a bitmap into a window',
+    intro:
+      'Draw three bands of pixels. Compare the natural size at different DPI settings with fitting, stretching and cropping.',
+    headers: ['Image', 'ElementWindow'],
+    docs: ['image', 'elements', 'element-window'],
+    fields: [
+      choice('Stretch', 'uniform', 'none', 'fill', 'uniformToFill'),
+      num('Image DPI', 96, 72, 240, 'dpi'),
+      color('Top', '#173993'),
+      color('Middle', '#87b4ff'),
+      color('Bottom', '#f3b64d'),
+    ],
+    task: 'Keep the natural size and set the image resolution to 192 DPI.',
+    solution: ['none', 192],
+    result: 'The 240 × 180 pixels occupy 120 × 90 DIPs. Each band is 30 DIPs tall.',
+    code: `std::vector<std::uint32_t> pixels;
+for (unsigned rgb : {$2, $3, $4}) {
+    pixels.insert(pixels.end(), 240 * 60, 0xff000000u | rgb);
+}
+auto root = std::make_shared<Image>(
+    240, 180, std::move(pixels), L"Three bands", $1);
+root->set_stretch(Image::Stretch::$0);
+${host}`,
+    context:
+      'Image accepts top-down rows of premultiplied 0xAARRGGBB pixels. These bands are opaque. The image keeps the pixels to recover from device loss. With uniform, all three bands fit. With uniformToFill, the window clips the top and bottom bands. Only none keeps the natural size in this fixed slot.',
+    preview([mode, dpi, ...colors]) {
+      const scale = mode === 'none' ? 96 / +dpi : mode === 'uniform' ? 220 / 180 : 420 / 240
+      const width = 240 * scale
+      const height = mode === 'fill' ? 220 : 180 * scale
+      const x = (420 - width) / 2
+      const y = (220 - height) / 2
+      return {
+        svg: colors.map((color, i) => rect(x, y + (i * height) / 3, width, height / 3, color)).join(''),
+        readout: `${mode} · ${+width.toFixed(1)} × ${+height.toFixed(1)} DIP before clipping`,
+      }
     },
   },
   {
@@ -272,6 +322,7 @@ ${host}`,
       num('Press Y', 76, 0, 219),
       color('Idle', '#b3caff'),
       color('Pressed'),
+      choice('Hit testable', 'true', 'false'),
     ],
     code: `class Target final : public Element {
     bool active{};
@@ -294,6 +345,7 @@ auto tile = std::make_shared<Target>();
 tile->set_preferred_size({$1, 140});
 tile->set_offset({$0, 40});
 tile->set_cursor(Cursor::hand);
+tile->set_hit_testable($6);
 root->add(tile);
 ${host}
 auto& tree = window.elements();
@@ -301,16 +353,22 @@ tree.set_viewport({420, 220});
 tree.pointer({PointerEvent::Kind::down,
     {$2, $3}, PointerEvent::Button::left});`,
     context:
-      'ElementTree hit-tests the synthetic press after layout. Each recipient sees a local position. Returning true stops the event from bubbling up. The crosshair marks the test point only in the preview. Click the tile in the Windows app to toggle it again.',
+      'ElementTree hit-tests the synthetic press after layout. Each recipient sees a local position, and returning true stops bubbling. Call set_hit_testable(false) on a layout or overlay container so pointer input passes through its empty space while its children still take hits. The crosshair marks the test point only in the preview.',
     preview(v) {
       const [left, width, x, y] = v.map(Number)
-      const hit = x >= left && x < left + width && y >= 40 && y < 180
+      const testable = v[6] === 'true'
+      const inside = x >= left && x < left + width && y >= 40 && y < 180
+      const hit = testable && inside
       const marker = `M${x - 10} ${y}h20 M${x} ${y - 10}v20`
       return {
         svg:
           rect(left, 40, width, 140, hit ? v[5] : v[4]) +
           `<path d="${marker}" stroke="white" stroke-width="5"/><path d="${marker}" stroke="#192440" stroke-width="2"/>`,
-        readout: hit ? `Hit · Local position (${x - left}, ${y - 40})` : 'Miss · Press reaches the canvas',
+        readout: hit
+          ? `Hit · Local position (${x - left}, ${y - 40})`
+          : !testable && inside
+            ? 'Pass-through · set_hit_testable(false)'
+            : 'Miss · Press reaches the canvas',
       }
     },
   },
@@ -321,8 +379,8 @@ tree.pointer({PointerEvent::Kind::down,
     title: 'Expose progress to UI Automation',
     intro:
       'Connect the filled width of a progress bar to its accessible value. Inspect the name and help text in the preview readout.',
-    docs: ['element-accessibility', 'accessibility', 'element'],
-    headers: [...swatches.headers, 'ElementAccessibility'],
+    docs: ['element-accessibility', 'text', 'progress', 'accessibility'],
+    headers: [...swatches.headers, 'ElementAccessibility', 'Text'],
     task: 'Set the name to Download and the value to 75 percent.',
     result: 'The visible bar and its read-only RangeValue now both report three quarters complete.',
     solution: ['Download', 75],
@@ -336,7 +394,10 @@ tree.pointer({PointerEvent::Kind::down,
     ],
     code: `auto root = std::make_shared<Element>(
     ElementLayout{ElementLayout::Kind::canvas});
-auto track = std::make_shared<Swatch>($5);
+auto heading = std::make_shared<Text>($0, Text::Style{
+    .fontSize = 16, .foreground = 0x192440});
+heading->set_offset({30, 82 - $3 / 2.0f});
+auto track = swatch($5);
 track->set_preferred_size({360, $3});
 track->set_offset({30, 110 - $3 / 2.0f});
 track->set_tooltip($2);
@@ -344,22 +405,27 @@ constexpr double progress = $1;
 ElementAccessibility info;
 info.name = $0;
 info.controlType = UIA_ProgressBarControlTypeId;
+info.labeledBy = heading;
 info.value = ElementAccessibility::RangeValue{
     progress, 0, 100};
 track->set_accessibility(std::move(info));
-auto fill = std::make_shared<Swatch>($4);
+auto fill = swatch($4);
 fill->set_clip(layout::Rect{
     0, 0, 360.0f * float(progress) / 100, $3});
 track->add(fill);
+root->add(heading);
 root->add(track);
 ${host}`,
     context:
-      'The track owns one UI Automation description. Its decorative child needs none. Leaving the RangeValue setter empty makes the value read-only. The tooltip supplies help text when the description omits it. For live updates, change the clip and call set_accessible_value on the track.',
+      'Text measures, paints and exposes a retained label to UI Automation, and labeledBy links it to the bar. Leaving the RangeValue setter empty makes the value read-only, while set_tooltip supplies help text. With Composia::Controls, controls::Progress provides a ready-made determinate or busy indicator.',
     preview(v) {
       const height = Number(v[3])
       const y = 110 - height / 2
       return {
-        svg: rect(30, y, 360, height, v[5]) + rect(30, y, (360 * Number(v[1])) / 100, height, v[4]),
+        svg:
+          `<svg x="30" y="${y - 28}" width="360" height="22" overflow="hidden">${label(0, 11, v[0], 16, '#192440', 'start')}</svg>` +
+          rect(30, y, 360, height, v[5]) +
+          rect(30, y, (360 * Number(v[1])) / 100, height, v[4]),
         readout: `${v[0]} · ${v[1]}% · ${v[2]}`,
       }
     },
@@ -393,7 +459,7 @@ winrt::Windows::UI::Color opaque(unsigned rgb) {
     ],
     code: `auto root = std::make_shared<Element>(
     ElementLayout{ElementLayout::Kind::canvas});
-auto track = std::make_shared<Swatch>($4);
+auto track = swatch($4);
 track->set_preferred_size({$0, $2});
 track->set_offset({
     (420 - $0) / 2.0f, (220 - $2) / 2.0f});
@@ -478,12 +544,13 @@ root->add(slot);`,
     result: 'The popup takes its width from the button and opens 8 DIPs below it when space permits.',
     solution: ['match_width', 8],
     fields: [
-      choice('Placement', 'leading', 'match_width', 'trailing_inside_owner'),
+      choice('Placement', 'leading', 'match_width', 'trailing_inside_owner', 'leading_or_beside'),
       num('Gap', 4, 0, 28),
       num('Popup width', 128, 60, 250),
-      num('Height', 76, 24, 112),
+      num('Height', 76, 24, 160),
       color('Swatch'),
       str('Button', 'Show color'),
+      choice('Border', 'system', 'none'),
     ],
     action: 'Toggle popup',
     code: `auto root = std::make_shared<Element>(
@@ -497,31 +564,45 @@ root->add(anchor);
 PopupWindow::Options options;
 options.background = $4;
 options.gap = $1;
+options.border = Window::Border::$6;
 PopupWindow popup{window, std::make_shared<Element>(),
     L"Swatch", options};
 auto click = button.on_click([&] {
-    RECT box{};
-    if (GetWindowRect(button.hwnd(), &box)) {
-        popup.show_below(box, {$2, $3},
-            PopupWindow::Below::$0);
-    }
+    popup.show_below(window, *anchor, {$2, $3},
+        PopupWindow::Below::$0);
 });`,
     context:
-      'The anchor rectangle uses screen pixels. The requested size and gap use DIPs. The preview assumes enough space below the button. Windows can flip the popup above the anchor or shorten it to fit the monitor. Press Escape or click outside to close it, then reuse the same popup.',
+      'Pass the visible anchor to show_below. The preview treats its edges as the monitor work area. With leading_or_beside, try a width of 90 and a height of 160 to see the popup move to the side. On Windows the popup can extend beyond the owner. Options::border controls the system outline.',
     preview(v, step) {
       const [placement] = v
       const [, gap, requested, height] = v.map(Number)
       const width = placement === 'match_width' ? 200 : requested
-      const x = placement === 'trailing_inside_owner' ? 310 - width : 110
+      const below = Math.max(0, 220 - 68 - gap)
+      const beside = placement === 'leading_or_beside' && height > below
+      const rightFits = 310 + gap + width <= 420
+      const leftFits = 110 - gap - width >= 0
+      const x =
+        beside && rightFits
+          ? 310 + gap
+          : beside && leftFits
+            ? 110 - gap - width
+            : placement === 'trailing_inside_owner'
+              ? 310 - width
+              : 110
+      const drawnH = beside && (rightFits || leftFits) ? Math.min(height, 220) : Math.min(height, below)
+      const y = beside && (rightFits || leftFits) ? Math.min(24, Math.max(0, 220 - drawnH)) : 68 + gap
       const open = step % 2 === 1
       const text = label(100, 22, v[5], 15)
+      const popup =
+        (v[6] === 'system' ? rect(x - 1, y - 1, width + 2, drawnH + 2, '#94a4bc', 7) : '') +
+        rect(x, y, width, drawnH, v[4], 6)
       return {
         svg:
           rect(110, 24, 200, 44, '#94a4bc', 5) +
           rect(111, 25, 198, 42, '#f2f6fc', 4) +
           `<svg x="110" y="24" width="200" height="44" overflow="hidden">${text}</svg>` +
-          (open ? rect(x, 68 + gap, width, height, v[4], 6) : ''),
-        readout: `${open ? 'Open' : 'Closed'} · Popup ${width} × ${height} DIP · Gap ${gap} DIP`,
+          (open ? popup : ''),
+        readout: `${open ? 'Open' : 'Closed'} · Popup ${width} × ${drawnH} DIP · Gap ${gap} DIP`,
       }
     },
   },

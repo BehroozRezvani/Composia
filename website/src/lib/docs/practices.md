@@ -33,6 +33,8 @@ A modal loop can run a queued callback while the original handler is still on th
 | --- | --- |
 | A swatch changes color | Invalidate its local rectangle. |
 | Text changes its preferred size | Call `invalidate_measure()` on the custom element. |
+| A blur samples pixels beyond the dirty rectangle | Use [a damage expander](/docs/elements/#expanding-damage-for-effects) to include all affected pixels. |
+| A transition moves painted elements and hosted visuals together | Call `ElementWindow::request_frame()` to present them together. |
 | A splitter moves several panes | Set bounds inside a single `Application::update`. |
 | A list row changes its label | Call `refresh(index)`. |
 | A range of rows changes height | Call `refresh_heights({first, end})` with an exclusive end. |
@@ -42,11 +44,17 @@ A partial paint still needs to reproduce every intersecting layer. Draw in the s
 
 [Drawing scopes](/docs/drawing/#drawing-scope) · [Device recovery](/docs/recovery/) · [Resizable panes](/docs/resizing/)
 
+## Choose when to save
+
+Use [`Slider::on_change` for a live preview and `on_commit` for saving](/docs/controls/#sliders-and-progress-indicators). A [splitter](/docs/controls/#splitters) supplies a final flag instead. If the pointer loses capture, the slider can still report a commit on the next layout update, while the splitter omits its final notification.
+
 ## Use the right coordinate space
 
 Place child windows and retained elements in DIPs. Use client pixels for swap-chain buffers, screen pixels for popup anchors and document pixels for virtual surface tiles. Convert at the boundary. For example, use `pointer_position_from_screen` for a wheel message and `pointer_position` for a client-relative mouse move.
 
 Keep a custom text painter’s origin aligned with the editor so the caret, selection, IME and accessibility geometry agree.
+
+During [synchronized resizing](/docs/resizing/#check-resize-handlers-when-upgrading) use `client_bounds()` for DIPs or `client_pixels()` for pixels. Defer screen placement until `WM_WINDOWPOSCHANGED`. For a popup anchored to a retained element, [pass the element directly](/docs/elements/#popup-windows).
 
 [Window conversions](/docs/window/#dpi-conversions) · [Text input](/docs/text-input/) · [Virtual surfaces](/docs/virtual-surfaces/)
 

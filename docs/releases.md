@@ -31,7 +31,9 @@ A development install cannot satisfy `0.4.0 EXACT`.
 Link `Composia::UI` for the foundation alone. An application using controls
 can link `Composia::Controls` alone, which brings in UI. The umbrella
 `<composia/Controls.hpp>` still works. For smaller dependencies, include
-`Command.hpp`, `Control.hpp`, `List.hpp` or `Picker.hpp` from `composia/`.
+`Command.hpp`, `Control.hpp`, `List.hpp`, `Picker.hpp` or `Progress.hpp` from `composia/`.
+The retained `Text`, `Image` and `Panel` elements and rich text editing
+with `TextBox` need only UI.
 
 Resizable top-level windows created with `Window::Content::composition` now
 [prepare content before Windows applies a size](resizing.md#keep-the-content-with-the-edge-of-the-window).
@@ -63,6 +65,16 @@ Store scroll offsets and limits as `double`. This applies to `Element` and
 `ScrollView::ScrollPosition`. Match the types in calls such as
 `std::clamp(offset, 0.0, limit)`. Whole-list overlays and `row_bounds()` still
 use single-precision coordinates.
+
+The second argument of `set_row_renderer` draws above the row's content.
+Ordinary one-argument calls still compile and clear the overlay. If you use
+a pointer to this member of `List`, `Picker`, `ContextMenu` or `AutoSuggest`,
+pass both renderers, using `{}` for an empty overlay.
+
+Resizable borderless windows now use the system outline by default.
+Set `options.border = composia::Window::Border::none` to hide it.
+Use `Window::Frame::extended` if you want to draw in the title bar and
+keep the Windows caption buttons.
 
 ## Installing release assets
 

@@ -117,7 +117,7 @@ group.Children().$1(b);`,
     ],
     mode: 'setup',
     headers: ['AnimationHelpers'],
-    docs: ['gpu', 'animation-helpers', 'composition'],
+    docs: ['drawing', 'animation-helpers', 'composition'],
     helpers: rgb,
     code: `auto c = app.compositor();
 auto panel = animations::sprite(
@@ -131,7 +131,7 @@ shape.CornerRadius({$2, $3});
 panel.Clip(c.CreateGeometricClip(shape));
 target.root().Children().InsertAtTop(panel);`,
     context:
-      'The clip masks the sprite in its local coordinates. Its size comes from a one-time copy of the sprite size. If your app resizes the sprite, update the geometry too. The GPU example uses the same technique for its panel and status dot.',
+      'The clip masks the sprite in its local coordinates. Its size comes from a one-time copy of the sprite size. If your app resizes the sprite, update the geometry too. Composition clips the visual on the GPU without redrawing its surface.',
     preview: ([width, height, rx, ry, fill]) => ({
       svg: `<rect x="${(420 - +width) / 2}" y="${(220 - +height) / 2}" width="${width}" height="${height}" rx="${rx}" ry="${ry}" fill="${fill}"/>`,
       readout: `${width} × ${height} DIP · radii ${rx} × ${ry}`,
@@ -157,7 +157,7 @@ target.root().Children().InsertAtTop(panel);`,
     mode: 'setup',
     action: 'Replay',
     headers: ['AnimationHelpers'],
-    docs: ['composition', 'animation-helpers', 'gpu'],
+    docs: ['composition', 'animation-helpers', 'drawing'],
     helpers: rgb,
     code: `auto c = app.compositor();
 constexpr float side = $3;
@@ -386,7 +386,7 @@ void on_graphics_recreated() override { stale = true; }`,
     stale = false;
 }`,
     context:
-      'The preview assumes a compatible Windows 11 runtime and device when enabled. The app tests both at runtime and rebuilds after device replacement. It writes pixels once, before wrapping. If you reuse the texture for later frames, wait for available() before writing or rotate several textures.',
+      'The preview assumes a compatible Windows 11 runtime and device when enabled. The app tests both at runtime and rebuilds after device replacement. It writes pixels once, before wrapping. If you reuse the texture for later frames, wait for available() before writing or rotate several textures. For CPU-decoded pixels in a retained tree without managing a Direct3D texture, use Image.',
     preview: ([enabled, stripe, first, second, fallback, width, height]) => {
       const left = (420 - +width) / 2
       const top = (220 - +height) / 2
