@@ -382,6 +382,31 @@ int updates(const testing::Options& options) {
         sheet.resizing = {};
     }
 
+    // The second window has its size already but shares the same automatic update.
+    other.forget();
+    other.painting = [&] { other.painting = {}; other.invalidate(); };
+    sheet.resizing = [&] { change(other.hwnd(), {20, 20}); };
+    change(sheet.hwnd(), {20, 20});
+    sheet.rethrow_callback_error();
+    other.rethrow_callback_error();
+    sheet.resizing = {};
+    other.painting = {};
+    const auto paints = other.paints.size();
+    require(paints == 1 && same(other.drawn(), applied(other.hwnd())), "The second window did not paint its size once");
+    other.settle();
+    require(other.paints.size() > paints, "The second window lost its next frame");
+
+    // A later paint can replace the device the first window just drew on.
+    sheet.forget();
+    other.painting = [&] { other.painting = {}; app.graphics().recreate(); };
+    sheet.resizing = [&] { change(other.hwnd(), {15, 10}); };
+    change(sheet.hwnd(), {30, 10});
+    sheet.rethrow_callback_error();
+    other.rethrow_callback_error();
+    sheet.resizing = {};
+    require(sheet.paints.size() >= 2 && same(sheet.drawn(), applied(sheet.hwnd())),
+        "A later device replacement left the first window stale");
+
     const auto grouped = [&](std::size_t sizes) {
         return waits == 1 && sheet.resizes.size() == sizes && std::ranges::equal(sheet.arrivals, sheet.resizes,
             [](const Sheet::Arrival& arrival, const Sheet::Resize& resize) { return arrival.committed && same(arrival.drawn, resize.told); });
@@ -417,12 +442,14 @@ int children(const testing::Options& options) {
     public:
         Pane(Application& app, HWND parent) : Window(app, L"Pane", 40, 40, Content::composition, parent) {}
         CompositionWindowTarget target{*this, CompositionWindowTarget::Hosting::shared};
+        std::function<void()> painting;
 
     private:
         void on_resize() override { invalidate(); }
         void on_paint() override {
             whole = paint_rect() && same({paint_rect()->right, paint_rect()->bottom}, client_pixels());
             target.render(*this, [](ScopedSurfaceDraw& draw, numerics::float2) { draw.context()->Clear(D2D1::ColorF(0x204060)); });
+            if (painting) { painting(); }
         }
 
     public:
@@ -461,6 +488,19 @@ int children(const testing::Options& options) {
         sheet.settle();
         require(left(edit.hwnd()) == before + by, "A native control did not follow");
     }
+    sheet.arriving = {};
+    sheet.forget();
+    // Two painters asking for each other's next frame must not keep Windows from resizing.
+    sheet.painting = [&] { pane.invalidate(); };
+    pane.painting = [&] { sheet.invalidate(); };
+    change(sheet.hwnd(), {20, 10});
+    sheet.rethrow_callback_error();
+    pane.rethrow_callback_error();
+    sheet.painting = {};
+    pane.painting = {};
+    require(sheet.paints.size() == 1 && sheet.resizes.size() == 1, "A pane kept its parent painting during resize");
+    sheet.settle();
+    require(sheet.paints.size() > 1, "A pane's request to repaint its parent was lost");
     return 0;
 }
 

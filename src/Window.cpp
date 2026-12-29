@@ -442,7 +442,7 @@ void Window::prepare_resize(const RECT& client) {
     application_.update(*this, [this] { on_resize(); }, !grouped_ || !frameAwaited_);
     if (!*alive) { return; }
     frameAwaited_ = true;
-    if (next_ && !paintPending_) { prepared_ = {next, dpi()}; }
+    if (next_) { prepared_ = {next, dpi()}; }
 }
 
 void Window::update_hover(bool inside) {
