@@ -456,10 +456,12 @@ int updates(const testing::Options& options) {
     other.forget();
     other.painting = [&] { other.painting = {}; other.invalidate(); };
     sheet.resizing = [&] { change(other.hwnd(), {20, 20}); };
+    sheet.painting = [&] { change(other.hwnd(), {5, 5}); };
     change(sheet.hwnd(), {20, 20});
     sheet.rethrow_callback_error();
     other.rethrow_callback_error();
     sheet.resizing = {};
+    sheet.painting = {};
     other.painting = {};
     const auto paints = other.paints.size();
     require(paints == 1 && same(other.drawn(), applied(other.hwnd())), "The second window did not paint its size once");
@@ -575,7 +577,9 @@ int children(const testing::Options& options) {
     require(sheet.paints.size() > 1, "A pane's request to repaint its parent was lost");
 
     Pane sibling{app, sheet.hwnd()};
-    sheet.settle();
+    Sheet driver{app};
+    driver.show(SW_SHOWNOACTIVATE);
+    driver.settle();
     // Whichever pane Windows visits last changes the size of the first.
     Pane* first{};
     auto paint = [&](Pane& current) {
@@ -586,7 +590,11 @@ int children(const testing::Options& options) {
     sibling.painting = [&] { paint(sibling); };
     pane.invalidate();
     sibling.invalidate();
-    change(sheet.hwnd(), {10, 10});
+    // The sheet first joins in a later batch, when another window paints.
+    driver.painting = [&] { change(sheet.hwnd(), {10, 10}); };
+    change(driver.hwnd(), {20, 20});
+    driver.painting = {};
+    driver.rethrow_callback_error();
     sheet.rethrow_callback_error();
     pane.painting = {};
     sibling.painting = {};

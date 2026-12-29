@@ -193,13 +193,16 @@ void Application::update(Window& root, const std::function<void()>& layout, bool
     }
     if (updateDepth_ != 1) { return; }
     // Keep commits deferred while synchronous paints call back into the application.
-    std::vector<HWND> earlier;
+    std::vector<HWND> earlier, resizedPanes;
     for (unsigned pass = 0; !updateRoots_.empty(); ++pass) {
         if (pass == 16) { throw std::logic_error("Layout invalidated itself during every paint"); }
         const auto generation = graphics().generation();
         const auto roots = std::exchange(updateRoots_, {});
         for (const auto handle : roots) {
             if (!IsWindow(handle) || GetWindowThreadProcessId(handle, nullptr) != thread_) { continue; }
+            // An earlier painter may have resized this root again. The paint below
+            // already sees its final size, so it needs no second turn for that change.
+            if (preparing && !updateRoots_.empty()) { std::erase(updateRoots_, handle); }
             const auto prepares = [handle](const Window* window) { return window->next_ && window->hwnd() == handle; };
             // Paint shared roots that joined a resize directly too. Calling UpdateWindow
             // and then painting its pending region could consume a second animation frame.
@@ -223,12 +226,14 @@ void Application::update(Window& root, const std::function<void()>& layout, bool
             if (preparing) {
                 // A later sibling may have resized a pane already painted. Catch up just
                 // that pane once, without consuming other painters' next frames.
-                if (!pass) {
-                    for (const auto window : windows_) {
-                        if (window->top_level() || !window->paintPending_ || window->painting_) { continue; }
-                        const auto pane = window->hwnd();
-                        if (pane && IsChild(handle, pane) && IsWindowVisible(pane) &&
-                            CompositionWindowTarget::pane_needs_resize(pane)) { queue(pane); }
+                for (const auto window : windows_) {
+                    if (window->top_level() || !window->paintPending_ || window->painting_) { continue; }
+                    const auto pane = window->hwnd();
+                    if (pane && IsChild(handle, pane) && IsWindowVisible(pane) &&
+                        CompositionWindowTarget::pane_needs_resize(pane) &&
+                        std::ranges::find(resizedPanes, pane) == resizedPanes.end()) {
+                        queue(pane);
+                        resizedPanes.push_back(pane);
                     }
                 }
                 continue;
