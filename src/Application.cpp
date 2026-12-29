@@ -220,7 +220,19 @@ void Application::update(Window& root, const std::function<void()>& layout, bool
             rethrow_callback_error();
             // A painter can request another frame for itself or a sibling. During resize,
             // leave that work to WM_PAINT. Explicit updates drain pending paints instead.
-            if (preparing) { continue; }
+            if (preparing) {
+                // A later sibling may have resized a pane already painted. Catch up just
+                // that pane once, without consuming other painters' next frames.
+                if (!pass) {
+                    for (const auto window : windows_) {
+                        if (window->top_level() || !window->paintPending_ || window->painting_) { continue; }
+                        const auto pane = window->hwnd();
+                        if (pane && IsChild(handle, pane) && IsWindowVisible(pane) &&
+                            CompositionWindowTarget::pane_needs_resize(pane)) { queue(pane); }
+                    }
+                }
+                continue;
+            }
             const bool pending = std::ranges::any_of(windows_, [handle](const Window* window) {
                 const auto hwnd = window->hwnd();
                 return window->paintPending_ && !window->painting_ && hwnd && IsWindowVisible(hwnd) &&

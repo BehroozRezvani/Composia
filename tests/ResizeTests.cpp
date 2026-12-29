@@ -501,6 +501,25 @@ int children(const testing::Options& options) {
     require(sheet.paints.size() == 1 && sheet.resizes.size() == 1, "A pane kept its parent painting during resize");
     sheet.settle();
     require(sheet.paints.size() > 1, "A pane's request to repaint its parent was lost");
+
+    Pane sibling{app, sheet.hwnd()};
+    sheet.settle();
+    // Whichever pane Windows visits last changes the size of the first.
+    Pane* first{};
+    auto paint = [&](Pane& current) {
+        if (!first) { first = &current; }
+        else if (first != &current) { change(first->hwnd(), {7, 5}); }
+    };
+    pane.painting = [&] { paint(pane); };
+    sibling.painting = [&] { paint(sibling); };
+    pane.invalidate();
+    sibling.invalidate();
+    change(sheet.hwnd(), {10, 10});
+    sheet.rethrow_callback_error();
+    pane.painting = {};
+    sibling.painting = {};
+    require(first && std::lround(first->target.logical_size().x * first->scale()) == applied(first->hwnd()).cx,
+        "A pane resized by a later painter kept its old surface");
     return 0;
 }
 

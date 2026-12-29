@@ -61,7 +61,9 @@ public:
     [[nodiscard]] const composition::Desktop::DesktopWindowTarget& target() const noexcept { return target_; }
 
 private:
+    friend class Application;
     friend class ElementWindow;
+    static bool pane_needs_resize(HWND);
     bool render_at_size(Window&, SIZE pixels, const RECT* requested, const Painter&);
     struct Host;
     void ensure_frame();

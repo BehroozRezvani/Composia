@@ -150,6 +150,13 @@ bool CompositionWindowTarget::hosts_children(HWND hwnd) noexcept {
     return hwnd && GetWindowThreadProcessId(hwnd, nullptr) == GetCurrentThreadId() && GetPropW(hwnd, hostProperty);
 }
 
+bool CompositionWindowTarget::pane_needs_resize(HWND hwnd) {
+    const auto host = static_cast<Host*>(GetPropW(hwnd, hostProperty));
+    if (!host || !host->parent) { return false; }
+    const auto pixels = host->window.client_pixels();
+    return pixels.cx != host->owner.pixels_.cx || pixels.cy != host->owner.pixels_.cy || host->window.dpi() != host->owner.dpi_;
+}
+
 CompositionWindowTarget::CompositionWindowTarget(Window& window, Hosting hosting)
     : CompositionWindowTarget(window.application().compositor(), window.application().graphics(), checked_window(window, hosting)) {
     if (hosting == Hosting::shared) {
