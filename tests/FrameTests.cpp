@@ -155,6 +155,12 @@ int extended(const testing::Options& options) {
     };
     const auto check = [&] {
         UpdateWindow(handle);
+        // The buttons can still answer hit tests until Windows processes the
+        // first non-client paint and reports the resulting frame change.
+        app.commit();
+        THROW_IF_FAILED(DwmFlush());
+        MSG message{};
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) { DispatchMessageW(&message); }
         window.rethrow_callback_error();
         const auto metrics = window.title_bar_metrics();
         require(metrics.height > metrics.padding.top && metrics.padding.right > 0, "No room for native caption buttons");

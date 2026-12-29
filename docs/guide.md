@@ -154,6 +154,9 @@ handles their input, including Snap Layouts on Windows 11. The application draws
 the rest of the title bar. The title passed to the constructor still names the
 window for the taskbar and accessibility.
 
+If you override `Window::on_message`, leave `WM_NCPAINT` to Composia. Windows
+needs to process it to keep the caption buttons responsive.
+
 Give `ElementWindow` a dedicated title bar at the top of the client area. Put
 your own layout inside it. In this example `search` is an ordinary focusable
 element, such as a `TextBox`, and `body` holds the rest of the window.
