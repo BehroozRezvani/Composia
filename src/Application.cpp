@@ -175,7 +175,12 @@ void Application::update(Window& root, const std::function<void()>& layout, bool
     THROW_HR_IF(E_INVALIDARG, &root.application() != this);
     (void)root.client_pixels();
     const auto hwnd = root.hwnd();
-    if (std::find(updateRoots_.begin(), updateRoots_.end(), hwnd) == updateRoots_.end()) { updateRoots_.push_back(hwnd); }
+    // Another window resized by the handler joins this update with its size already applied.
+    const bool preparing = root.next_.has_value();
+    const auto queue = [&](HWND handle) {
+        if (std::ranges::find(updateRoots_, handle) == updateRoots_.end()) { updateRoots_.push_back(handle); }
+    };
+    queue(hwnd);
     ++updateDepth_;
     auto leave = wil::scope_exit([&] {
         if (--updateDepth_ == 0) { updateRoots_.clear(); }
@@ -188,13 +193,21 @@ void Application::update(Window& root, const std::function<void()>& layout, bool
     }
     if (updateDepth_ != 1) { return; }
     // Keep commits deferred while synchronous paints call back into the application.
+    std::vector<HWND> earlier, resizedPanes;
     for (unsigned pass = 0; !updateRoots_.empty(); ++pass) {
         if (pass == 16) { throw std::logic_error("Layout invalidated itself during every paint"); }
+        const auto generation = graphics().generation();
         const auto roots = std::exchange(updateRoots_, {});
         for (const auto handle : roots) {
             if (!IsWindow(handle) || GetWindowThreadProcessId(handle, nullptr) != thread_) { continue; }
+            // An earlier painter may have resized this root again. The paint below
+            // already sees its final size, so it needs no second turn for that change.
+            if (preparing && !updateRoots_.empty()) { std::erase(updateRoots_, handle); }
             const auto prepares = [handle](const Window* window) { return window->next_ && window->hwnd() == handle; };
-            const bool ahead = std::ranges::any_of(windows_, prepares);
+            // Paint shared roots that joined a resize directly too. Calling UpdateWindow
+            // and then painting its pending region could consume a second animation frame.
+            const bool ahead = std::ranges::any_of(windows_, prepares) ||
+                (preparing && CompositionWindowTarget::hosts_children(handle));
             paint_window(handle, ahead);
             struct Context { Application* app; bool ahead; std::exception_ptr error; } context{this, ahead, {}};
             EnumChildWindows(handle, [](HWND child, LPARAM data) -> BOOL {
@@ -208,12 +221,38 @@ void Application::update(Window& root, const std::function<void()>& layout, bool
             }, reinterpret_cast<LPARAM>(&context));
             if (context.error) { std::rethrow_exception(context.error); }
             rethrow_callback_error();
+            // A painter can request another frame for itself or a sibling. During resize,
+            // leave that work to WM_PAINT. Explicit updates drain pending paints instead.
+            if (preparing) {
+                // A later sibling may have resized a pane already painted. Catch up just
+                // that pane once, without consuming other painters' next frames.
+                for (const auto window : windows_) {
+                    if (window->top_level() || !window->paintPending_ || window->painting_) { continue; }
+                    const auto pane = window->hwnd();
+                    if (pane && IsChild(handle, pane) && IsWindowVisible(pane) &&
+                        CompositionWindowTarget::pane_needs_resize(pane) &&
+                        std::ranges::find(resizedPanes, pane) == resizedPanes.end()) {
+                        queue(pane);
+                        resizedPanes.push_back(pane);
+                    }
+                }
+                continue;
+            }
             const bool pending = std::ranges::any_of(windows_, [handle](const Window* window) {
                 const auto hwnd = window->hwnd();
                 return window->paintPending_ && !window->painting_ && hwnd && IsWindowVisible(hwnd) &&
                     (hwnd == handle || IsChild(handle, hwnd)) && CompositionWindowTarget::hosts_children(hwnd);
             });
-            if (pending && std::find(updateRoots_.begin(), updateRoots_.end(), handle) == updateRoots_.end()) { updateRoots_.push_back(handle); }
+            if (pending) { queue(handle); }
+        }
+        // A later painter can replace the device used by every earlier root. Remember
+        // completed batches only when painting itself brought another root into the update.
+        if (generation != graphics().generation()) {
+            for (const auto handle : earlier) { queue(handle); }
+            for (const auto handle : roots) { queue(handle); }
+            earlier.clear();
+        } else if (!updateRoots_.empty()) {
+            earlier.insert(earlier.end(), roots.begin(), roots.end());
         }
     }
     if (atFrame) { await_frame(); }

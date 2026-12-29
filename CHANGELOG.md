@@ -55,9 +55,9 @@ an intermediate checkout should assign the wheel fields by name.
   their click and keyboard behaviour without any changes.
 - `PointerEvent::timeMs` carries the message time for gestures. The field
   follows all previous fields, so positional initializers keep their meaning.
-- `Window::set_synchronized_resize` lays out and paints a new size before Windows applies it, so
-  that content on the right and at the bottom stays with the edge of the window.
-  `Window::group_resizes` lets a change through several sizes fit between two frames.
+- `Window::set_synchronized_resize` controls whether to prepare content before Windows
+  applies a size. `synchronized_resize()` reports the mode. `Window::group_resizes` lets
+  a change through several sizes share one wait.
 - `PopupWindow::show_aligned` places a point inside a popup over its anchor.
   Popup backgrounds can tint a system backdrop with an optional opacity.
 - `ContextMenu` and `AutoSuggest` take a `set_vertical_padding`, and a popup presentation a
@@ -225,6 +225,14 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Changed
 
+- Resizable top-level windows created with `Window::Content::composition`, including ordinary
+  `ElementWindow` instances, now [synchronize resizing by default](docs/resizing.md#keep-the-content-with-the-edge-of-the-window).
+  Move layout from `WM_SIZE` to `on_resize` and drawing from `WM_PAINT` to `on_paint`.
+  In those callbacks, read `client_bounds()` or `client_pixels()`. `GetClientRect` can
+  still give the previous size. Call `set_synchronized_resize(false)` for the old timing.
+- When the canvas is the only visual under a shared top-level root, it fits the
+  window between synchronized paints during a drag. Read `CompositionWindowTarget::logical_size()`
+  for its prepared size in DIPs. The root and canvas use relative sizing in this mode.
 - The native examples are now Clock and Lens. Clock uses UI alone. Lens
   also uses Controls. The first window fits in the README.
 - The editor has moved to its own repository, BeEditor.

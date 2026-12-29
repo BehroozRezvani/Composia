@@ -70,6 +70,11 @@ windows are tab stops. Derive from it and override the hooks you need: `on_paint
 `on_message` for any raw message. `on_message` runs first; returning a result stops further
 processing.
 
+Resizable top-level composition windows, including ordinary `ElementWindow` instances,
+[prepare the new size automatically](resizing.md#keep-the-content-with-the-edge-of-the-window).
+In `on_resize` and painting, read `client_bounds()` or `client_pixels()`. The HWND can still
+have its previous size. Use `WM_WINDOWPOSCHANGED` for the new screen position.
+
 `Window::Options` gives a window its styles, extended styles and owner at creation, which a
 dialog or a popup needs: Windows takes an owner and `WS_EX_NOREDIRECTIONBITMAP` only then, and
 changing styles later redraws the frame. `center_on(owner)` places a dialog over its owner, and

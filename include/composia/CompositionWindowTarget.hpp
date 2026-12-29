@@ -51,7 +51,8 @@ public:
     // A fill under the canvas and children, including newly exposed space during a resize.
     // Adds an outer pixel-space container if needed; root() remains the DIP content root.
     void set_background(winrt::Windows::UI::Color);
-    // The client area in DIPs as of the last resize.
+    // The client area in DIPs as of the last resize. Read this rather than root().Size():
+    // a synchronized shared top-level target sizes its visuals relative to the live frame.
     [[nodiscard]] numerics::float2 logical_size() const noexcept { return logicalSize_; }
     [[nodiscard]] const composition::ContainerVisual& root() const noexcept { return root_; }
     [[nodiscard]] const composition::SpriteVisual& canvas() const noexcept { return canvas_; }
@@ -61,7 +62,10 @@ public:
     [[nodiscard]] const composition::Desktop::DesktopWindowTarget& target() const noexcept { return target_; }
 
 private:
+    friend class Application;
     friend class ElementWindow;
+    static bool pane_needs_resize(HWND);
+    void size_content(SIZE pixels, UINT dpi, bool followFrame);
     bool render_at_size(Window&, SIZE pixels, const RECT* requested, const Painter&);
     struct Host;
     void ensure_frame();

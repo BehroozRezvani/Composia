@@ -42,6 +42,7 @@ struct CompositionWindowTarget::Host {
     Window& window;
     HWND hwnd{}, parent{};
     bool addedTransparent{};
+    bool sizing{}, fitting{};
 
     Host(CompositionWindowTarget& target, Window& window) : owner(target), application(window.application()), window(window), hwnd(window.hwnd()) {
         auto rollback = wil::scope_exit([&] { detach(); });
@@ -134,6 +135,18 @@ struct CompositionWindowTarget::Host {
             return DefSubclassProc(hwnd, message, wparam, lparam);
         }
         if (message == WM_WINDOWPOSCHANGING) { reinterpret_cast<WINDOWPOS*>(lparam)->flags |= SWP_NOCOPYBITS; }
+        if (message == WM_ENTERSIZEMOVE) { self->sizing = true; }
+        if (message == WM_EXITSIZEMOVE) {
+            self->sizing = false;
+            if (self->fitting) {
+                try {
+                    // Restore the explicit DIP size for visual capture and expressions
+                    // before the application hears that the drag has ended.
+                    self->owner.resize(self->owner.pixels_, self->owner.dpi_);
+                    self->application.commit();
+                } catch (...) { self->application.report_error(std::current_exception()); }
+            }
+        }
         const auto result = DefSubclassProc(hwnd, message, wparam, lparam);
         if (GetPropW(hwnd, hostProperty) != self) { return result; }
         try {
@@ -148,6 +161,13 @@ struct CompositionWindowTarget::Host {
 
 bool CompositionWindowTarget::hosts_children(HWND hwnd) noexcept {
     return hwnd && GetWindowThreadProcessId(hwnd, nullptr) == GetCurrentThreadId() && GetPropW(hwnd, hostProperty);
+}
+
+bool CompositionWindowTarget::pane_needs_resize(HWND hwnd) {
+    const auto host = static_cast<Host*>(GetPropW(hwnd, hostProperty));
+    if (!host || !host->parent) { return false; }
+    const auto pixels = host->window.client_pixels();
+    return pixels.cx != host->owner.pixels_.cx || pixels.cy != host->owner.pixels_.cy || host->window.dpi() != host->owner.dpi_;
 }
 
 CompositionWindowTarget::CompositionWindowTarget(Window& window, Hosting hosting)
@@ -213,6 +233,10 @@ void CompositionWindowTarget::set_background(winrt::Windows::UI::Color color) {
 }
 
 void CompositionWindowTarget::resize(SIZE pixels, UINT dpi) {
+    size_content(pixels, dpi, false);
+}
+
+void CompositionWindowTarget::size_content(SIZE pixels, UINT dpi, bool followFrame) {
     if (pixels.cx <= 0 || pixels.cy <= 0 || dpi == 0) {
         return;
     }
@@ -232,9 +256,19 @@ void CompositionWindowTarget::resize(SIZE pixels, UINT dpi) {
     }
     const auto scale = static_cast<float>(dpi) / 96.0f;
     logicalSize_ = {static_cast<float>(pixels.cx) / scale, static_cast<float>(pixels.cy) / scale};
-    root_.Size(logicalSize_);
+    // A commit and the HWND can still land a frame apart. Let the compositor fit the
+    // canvas to the live frame in between. Its parent measures pixels, the root DIPs.
+    const auto size = followFrame ? numerics::float2{} : logicalSize_;
+    if (host_ && (followFrame || host_->fitting)) {
+        const float dips = followFrame ? 1.0f / scale : 0;
+        const float fill = followFrame ? 1.0f : 0;
+        root_.RelativeSizeAdjustment({dips, dips});
+        canvas_.RelativeSizeAdjustment({fill, fill});
+        host_->fitting = followFrame;
+    }
+    root_.Size(size);
     root_.Scale({scale, scale, 1.0f});
-    canvas_.Size(logicalSize_);
+    canvas_.Size(size);
 }
 
 bool CompositionWindowTarget::render(Window& window, const Painter& paint) {
@@ -251,7 +285,10 @@ bool CompositionWindowTarget::render_at_size(Window& window, SIZE pixels, const 
     bool painted{};
     application.render([&] {
         const auto dpi = window.dpi();
-        resize(pixels, dpi);
+        // Extra visuals can use the root's explicit Size in expressions such as center_in_parent.
+        const bool fit = host_ && host_->sizing && !host_->parent && window.synchronized_resize() &&
+            root_.Children().Count() == 1;
+        size_content(pixels, dpi, fit);
         auto& graphics = application.graphics();
         std::optional<RECT> update;
         // Composition keeps the content outside an update, so a partial repaint is enough while

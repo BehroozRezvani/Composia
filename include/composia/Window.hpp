@@ -82,7 +82,8 @@ public:
 
     void show(int command = SW_SHOWNORMAL);
     // Schedules a repaint of the whole client area, or of a DIP rectangle rounded out to whole
-    // pixels. Requests coalesce into one WM_PAINT; on_paint reads the area from paint_rect().
+    // pixels. Requests coalesce. A synchronized resize can call on_paint directly, before
+    // WM_PAINT. In either case on_paint reads the area from paint_rect().
     void invalidate();
     void invalidate(layout::Rect);
     void set_bounds(layout::Rect);
@@ -206,16 +207,17 @@ public:
     // outside it reach windows underneath. An empty span restores the full window.
     void set_shape(std::span<const layout::Rect>);
 
-    // Off at first. Windows shows a new size before the content for it, so whatever is laid out from
-    // the right or the bottom trails behind that edge. When this is on, a visible top-level window
-    // with composition content prepares its content first, aiming for the same frame on screen.
-    // on_resize and painting then run before Windows applies the size: client_pixels() and
-    // client_bounds() already give it, while GetClientRect and the position on screen are still the
-    // ones before. Each size waits for the compositor to begin a frame, 20 ms at most. Windows 10
+    // On by default for top-level windows created with Content::composition and WS_THICKFRAME,
+    // including ordinary ElementWindows. Fixed windows and popups do not wait by default.
+    // On a visible window, on_resize and painting then run before Windows applies the size.
+    // client_pixels() and client_bounds() already give it, while GetClientRect and the position
+    // on screen are still the ones before. Each size waits for a frame, 20 ms at most. Windows 10
     // has no such clock. The first showing is not prepared, nor is a size that changes inside
-    // Application::update, which paints and commits it at the end as usual. Other windows throw
-    // E_INVALIDARG.
+    // Application::update, which paints and commits it at the end as usual. Pass false to keep
+    // the old WM_SIZE timing. Only a top-level window created with WS_EX_NOREDIRECTIONBITMAP
+    // (as Content::composition sets) accepts this call. Other windows throw E_INVALIDARG.
     void set_synchronized_resize(bool);
+    [[nodiscard]] bool synchronized_resize() const noexcept { return synchronized_; }
     // Runs a change that passes through several sizes, such as from full screen to a maximized
     // window. Each is still prepared, but only the first one waits, so all can fit between two
     // frames. Call it outside Application::update.
@@ -236,6 +238,8 @@ protected:
     // Runs when the system appearance changes (see Application::appearance), before the window
     // is invalidated.
     virtual void on_appearance_changed() {}
+    // During synchronized resize, use client_bounds() or client_pixels(). GetClientRect
+    // still describes the previous size. Read the final screen position at WM_WINDOWPOSCHANGED.
     virtual void on_resize() {}
     virtual void on_paint() {}
     virtual void on_hover(bool) {}

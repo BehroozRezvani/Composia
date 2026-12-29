@@ -136,7 +136,7 @@ cmake --build build
 
 ## 4. Change the result
 
-Change the brush color from `0x6FE6C8` to `0xFFB454`, build again and launch the executable. Resize the window. The left and right insets stay at 24 DIPs as `on_resize` requests another coordinated update.
+Change the brush color from `0x6FE6C8` to `0xFFB454`, build again and launch the executable. Resize the window. The left and right insets stay at 24 DIPs. Composia prepares each new size automatically for this resizable composition window.
 
 ## What to keep in a real application
 
