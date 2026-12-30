@@ -298,9 +298,12 @@ void List::assign(Items items, std::vector<std::size_t> selected, Index current,
     double extent = double(items.count) * rowHeight_;
     if (items.count && (items.height || !separators.empty())) {
         std::vector<float> rows;
-        rows.reserve(items.count);
-        for (std::size_t i = 0; i < items.count; ++i) {
-            rows.push_back(items.height ? Heights::checked(items.height(i)) : isSeparator(i) ? separatorHeight : rowHeight_);
+        if (items.height) {
+            rows.reserve(items.count);
+            for (std::size_t i = 0; i < items.count; ++i) { rows.push_back(Heights::checked(items.height(i))); }
+        } else {
+            rows.assign(items.count, rowHeight_);
+            for (auto i : separators) { rows[i] = separatorHeight; }
         }
         heights = std::make_unique<Heights>(std::move(rows));
         extent = heights->top(items.count);

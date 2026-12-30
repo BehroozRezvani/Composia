@@ -129,7 +129,8 @@ With controls enabled, run the interaction benchmark from the repository root.
 ```
 
 The synthetic inbox has a million rows, a 24 DIP separator every 50 rows and
-72 DIP messages. A 380 × 720 DIP viewport starts halfway down the list. The
+72 DIP messages. The `replace_separators` case uses the default separator height
+without a height callback. A 380 × 720 DIP viewport starts halfway down the list. The
 benchmark replaces the model, changes one preview height above the viewport,
 scrolls one row, moves keyboard selection, resizes and dispatches pointer moves.
 It includes layout and checks the result after each timed operation.

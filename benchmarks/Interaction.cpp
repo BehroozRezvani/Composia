@@ -55,6 +55,16 @@ int main() try {
         return list->visible_rows() == ui::List::RowRange{row, row + count} && list->index_at({8, 1}) == row;
     };
     std::puts("operation,samples,p50_us,p95_us,p99_us,height_reads,separator_reads,label_reads");
+    auto grouped = items;
+    grouped.height = {};
+    measure("replace_separators", reads, [&] {
+        list->replace_items(grouped, {});
+        tree.update_layout();
+    }, [&] {
+        return !reads.heights && reads.separators == items.count && list->row_bounds(0).height == ui::List::separatorHeight &&
+               list->row_bounds(1).height == 72 && list->realized_count() <= 12;
+    });
+    list->set_scroll_offset(offset);
     measure("replace", reads, [&] {
         list->replace_items(items, first);
         tree.update_layout();
