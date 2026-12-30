@@ -609,8 +609,21 @@ void ScrollView::set_overlay_renderer(Renderer renderer) {
     overlayRenderer_ = renderer ? std::make_unique<Renderer>(std::move(renderer)) : nullptr;
     invalidate();
 }
+layout::Rect ScrollView::scrollbar_rect() const noexcept {
+    const auto view = content_viewport();
+    if (axis_ == layout::Axis::vertical) {
+        const float x = std::max(0.f, bounds().width - barReach);
+        return {x, view.y, bounds().width - x, view.height};
+    }
+    const float y = std::max(0.f, bounds().height - barReach);
+    return {view.x, y, view.width, bounds().height - y};
+}
+void ScrollView::invalidate_scrollbar() {
+    if (scrollbarRenderer_) { invalidate(); }
+    else { invalidate(scrollbar_rect()); }
+}
 void ScrollView::set_bar_hovered(bool value) {
-    if (barHovered_ != value) { barHovered_ = value; invalidate(); }
+    if (barHovered_ != value) { barHovered_ = value; invalidate_scrollbar(); }
 }
 bool ScrollView::on_pointer(const PointerEvent& e) {
     const bool vertical = axis_ == layout::Axis::vertical;
@@ -639,7 +652,7 @@ bool ScrollView::on_pointer(const PointerEvent& e) {
     if (along >= t->start && along < t->start + t->length) {
         grab_ = along - t->start;
         dragging_ = capture_pointer();
-        if (dragging_) { invalidate(); }
+        if (dragging_) { invalidate_scrollbar(); }
     } else {
         const auto page = vertical ? view.height : view.width;
         const auto next = scroll_offset() + (along < t->start ? -page : page);
@@ -648,13 +661,15 @@ bool ScrollView::on_pointer(const PointerEvent& e) {
     return true;
 }
 void ScrollView::on_hover_changed(bool inside) {
+    const bool wasBar = barHovered_;
     if (!inside) { barHovered_ = false; }
-    Control::on_hover_changed(inside);
+    if (has_renderer() || overlayRenderer_ || scrollbarRenderer_) { Control::on_hover_changed(inside); }
+    else if (wasBar) { invalidate(scrollbar_rect()); }
 }
 void ScrollView::on_capture_lost() noexcept {
     if (dragging_) {
         dragging_ = false;
-        try { invalidate(); } catch (...) { LOG_CAUGHT_EXCEPTION(); }
+        try { invalidate_scrollbar(); } catch (...) { LOG_CAUGHT_EXCEPTION(); }
     }
     Control::on_capture_lost();
 }

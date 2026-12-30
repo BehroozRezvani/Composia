@@ -720,6 +720,80 @@ int scrollbar(const testing::Options&) {
     view->set_content(nullptr);
     require(view->children().empty() && !replacement->parent(), "The view kept its cleared content");
 
+    // ScrollView hover and scrollbar transitions must only invalidate what changes.
+    for (const auto axis : {layout::Axis::vertical, layout::Axis::horizontal}) {
+        const bool vertical = axis == layout::Axis::vertical;
+        auto scroller = std::make_shared<ui::ScrollView>(L"Scoped", axis, 100);
+        auto body = std::make_shared<Element>();
+        body->set_preferred_size(vertical ? layout::Size{96, 400} : layout::Size{400, 96});
+        scroller->set_content(body);
+        ElementTree scoped(scroller);
+        scoped.set_viewport(vertical ? layout::Size{96, 100} : layout::Size{100, 96});
+        scoped.update_layout();
+        (void)scoped.take_dirty_bounds();
+
+        const layout::Point inBody{40, 40};
+        const layout::Point onBar = vertical ? layout::Point{90, 10} : layout::Point{10, 90};
+        const auto in_gutter = [&](const std::optional<layout::Rect>& r) {
+            return r && (vertical ? (r->x >= 84 && r->width <= 12) : (r->y >= 84 && r->height <= 12));
+        };
+        scoped.pointer({Kind::move, inBody});
+        require(!scoped.take_dirty_bounds(), "Hovering a ScrollView body without a renderer invalidated the viewport");
+        scoped.pointer({Kind::move, onBar});
+        require(in_gutter(scoped.take_dirty_bounds()), "Hovering the scrollbar invalidated outside its gutter");
+        require(scoped.focus(scroller.get()), "Scoped ScrollView did not take focus");
+        (void)scoped.take_dirty_bounds();
+        scoped.pointer({Kind::down, onBar, Mouse::left});
+        require(in_gutter(scoped.take_dirty_bounds()), "Starting a scrollbar drag invalidated outside its gutter");
+        scoped.pointer({Kind::up, onBar, Mouse::left});
+        require(in_gutter(scoped.take_dirty_bounds()), "Ending a scrollbar drag invalidated outside its gutter");
+        scoped.pointer({Kind::move, inBody});
+        require(in_gutter(scoped.take_dirty_bounds()), "Leaving the scrollbar invalidated outside its gutter");
+        scoped.pointer_leave();
+        require(!scoped.take_dirty_bounds(), "Leaving a ScrollView body without a renderer invalidated the viewport");
+
+        // Leaving directly from the scrollbar gutter still repaints only the gutter.
+        scoped.pointer({Kind::move, onBar});
+        (void)scoped.take_dirty_bounds();
+        scoped.pointer_leave();
+        require(in_gutter(scoped.take_dirty_bounds()), "Leaving from the scrollbar invalidated outside its gutter");
+
+        // A background or overlay renderer receives hovered(), so body hover must still repaint.
+        scroller->set_renderer([](ScopedSurfaceDraw&, const ui::Control&, ui::State, const ui::StyleTokens&) {});
+        (void)scoped.take_dirty_bounds();
+        scoped.pointer({Kind::move, inBody});
+        const auto bgDirty = scoped.take_dirty_bounds();
+        require(bgDirty && bgDirty->width >= 96 && bgDirty->height >= 96,
+            "ScrollView with a background renderer skipped hover invalidation");
+        scroller->set_renderer({});
+        scroller->set_overlay_renderer([](ScopedSurfaceDraw&, const ui::Control&, ui::State, const ui::StyleTokens&) {});
+        (void)scoped.take_dirty_bounds();
+        scoped.pointer_leave();
+        const auto ovDirty = scoped.take_dirty_bounds();
+        require(ovDirty && ovDirty->width >= 96 && ovDirty->height >= 96,
+            "ScrollView with an overlay renderer skipped hover invalidation");
+        scroller->set_overlay_renderer({});
+        scroller->set_scrollbar_renderer([](ScopedSurfaceDraw&, const ui::ScrollView&,
+            const ui::ScrollView::Scrollbar&, const ui::StyleTokens&) {});
+        (void)scoped.take_dirty_bounds();
+        scoped.pointer({Kind::move, inBody});
+        const auto sbBodyDirty = scoped.take_dirty_bounds();
+        require(sbBodyDirty && sbBodyDirty->width >= 96 && sbBodyDirty->height >= 96,
+            "ScrollView with a custom scrollbar renderer skipped body hover invalidation");
+        scoped.pointer({Kind::move, onBar});
+        const auto sbBarDirty = scoped.take_dirty_bounds();
+        require(sbBarDirty && sbBarDirty->width >= 96 && sbBarDirty->height >= 96,
+            "ScrollView with a custom scrollbar renderer clipped scrollbar hover invalidation to the gutter");
+        scoped.pointer({Kind::down, onBar, Mouse::left});
+        const auto sbDragDirty = scoped.take_dirty_bounds();
+        require(sbDragDirty && sbDragDirty->width >= 96 && sbDragDirty->height >= 96,
+            "ScrollView with a custom scrollbar renderer clipped scrollbar drag invalidation to the gutter");
+        scoped.pointer({Kind::up, onBar, Mouse::left});
+        const auto sbReleaseDirty = scoped.take_dirty_bounds();
+        require(sbReleaseDirty && sbReleaseDirty->width >= 96 && sbReleaseDirty->height >= 96,
+            "ScrollView with a custom scrollbar renderer clipped scrollbar release invalidation to the gutter");
+    }
+
     for (auto axis : {layout::Axis::vertical, layout::Axis::horizontal}) {
         const bool vertical = axis == layout::Axis::vertical;
         auto panel = std::make_shared<ui::ScrollView>(L"Panel", axis, 100);

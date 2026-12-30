@@ -77,6 +77,7 @@ protected:
     void on_capture_lost() noexcept override;
     void on_focus_changed(bool) override;
     void set_pressed(bool);
+    [[nodiscard]] bool has_renderer() const noexcept { return static_cast<bool>(renderer_); }
 private:
     bool pressed_{};
     Renderer renderer_;
@@ -251,6 +252,8 @@ protected:
 private:
     struct Thumb { float start, length, track; };
     [[nodiscard]] std::optional<Thumb> thumb() const;
+    [[nodiscard]] layout::Rect scrollbar_rect() const noexcept;
+    void invalidate_scrollbar();
     void set_bar_hovered(bool);
     void paint_scrollbar(ScopedSurfaceDraw&);
     ScrollbarRenderer scrollbarRenderer_;

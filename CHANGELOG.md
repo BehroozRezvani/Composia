@@ -290,6 +290,9 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Fixed
 
+- `ScrollView` (and `List`) hover and scrollbar transitions now invalidate only
+  the scrollbar gutter rather than the entire viewport when no background,
+  overlay or custom scrollbar renderer is installed.
 - Disconnecting `Window::on_key_preview` or `Window::on_key_unhandled` now
   releases captured objects once active callbacks return, matching `Signal`.
 - `Picker::set_popup_tokens` and `Picker::open_window` now style the popup
