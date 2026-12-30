@@ -317,6 +317,9 @@ private:
     struct LostFocus { std::weak_ptr<Element> at; bool after{}; } lostFocus_;
     Element* hovered_{};
     std::size_t hoverRevision_{};
+    std::size_t pointerRevision_{};
+    std::size_t captureRevision_{};
+    std::size_t buttonRevisions_[6]{};
     bool pressFocus_{true};   // A left press focuses the focusable element under it.
     Element* captured_{};
     std::optional<layout::Point> pointerAt_;   // Where the pointer rests over the viewport, if it does.

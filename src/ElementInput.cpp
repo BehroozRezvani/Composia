@@ -45,15 +45,37 @@ bool ElementTree::press_keeps_focus(layout::Point position) {
 }
 
 bool ElementTree::pointer(PointerEvent event) {
-    // Layout can refresh hover itself. Resolve this event's hit just once, after layout.
-    const auto revision = hoverRevision_;
+    // A nested pointer dispatch or leave supersedes this event; layout-driven hover updates do not.
+    // A captured release still completes if only non-gesture or other-button input intervened on the same capture.
+    const auto revision = ++pointerRevision_;
+    const auto button = static_cast<std::size_t>(event.button);
+    const bool buttonEdge = (event.kind == PointerEvent::Kind::down || event.kind == PointerEvent::Kind::up) &&
+        button < std::size(buttonRevisions_);
+    const auto buttonRevision = buttonEdge ? ++buttonRevisions_[button] : 0;
+    const auto capture = captureRevision_;
+    const auto sameGesture = [&] {
+        return capture == captureRevision_ && (!buttonEdge || buttonRevision == buttonRevisions_[button]);
+    };
+    const auto keepRelease = [&] {
+        return event.kind == PointerEvent::Kind::up && captured_ && sameGesture();
+    };
     pointerAt_.reset();
     repeats_ = 0;
     auto* hit = hit_test(event.position);
-    if (revision != hoverRevision_) { return false; }
-    pointerAt_ = event.position;
-    const bool stillHit = update_hover(hit);
-    auto* target = captured_ && event.kind != PointerEvent::Kind::wheel ? captured_ : (stillHit ? hovered_ : nullptr);
+    if (revision != pointerRevision_) {
+        if (!keepRelease()) { return false; }
+    } else {
+        pointerAt_ = event.position;
+        const bool stillHit = update_hover(hit);
+        if (revision != pointerRevision_) {
+            if (!keepRelease()) { return false; }
+        } else if (event.kind == PointerEvent::Kind::up && !sameGesture()) {
+            return false;
+        } else if (!captured_ || event.kind == PointerEvent::Kind::wheel) {
+            hit = stillHit ? hovered_ : nullptr;
+        }
+    }
+    auto* target = captured_ && event.kind != PointerEvent::Kind::wheel ? captured_ : hit;
     if (!target || !target->enabled()) { return false; }
     if (event.kind == PointerEvent::Kind::down && event.button == PointerEvent::Button::left && pressFocus_) {
         const auto keepTarget = reference(target);
@@ -62,7 +84,7 @@ bool ElementTree::pointer(PointerEvent event) {
             if (p->focusOnPress_) { focus(p); }
             break;
         }
-        if (target->tree_ != this || !target->enabled()) { return false; }
+        if (revision != pointerRevision_ || target->tree_ != this || !target->enabled()) { return false; }
     }
     const auto viewportPosition = event.position;
     return bubble(*target, [&](Element& element, layout::Point origin) {
@@ -120,6 +142,7 @@ bool ElementTree::update_hover(Element* next) {
     return hovered_ == next;
 }
 void ElementTree::pointer_leave() {
+    ++pointerRevision_;
     pointerAt_.reset();
     update_hover(nullptr);
 }
@@ -150,10 +173,12 @@ bool Element::capture_pointer() {
         }
     }
     tree->captured_ = this;
+    ++tree->captureRevision_;
     return true;
 }
 void ElementTree::release_capture() noexcept {
     if (auto* previous = std::exchange(captured_, nullptr)) {
+        ++captureRevision_;
         if (window_) { window_->release_pointer(); }
         previous->on_capture_lost();
     }

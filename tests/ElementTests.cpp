@@ -365,6 +365,7 @@ int layout_hooks(const testing::Options&) {
     tree.update_layout();
     require(target->focused() && tree.focused() == target.get(), "A focus move from a layout hook was lost");
 
+
     // A hook that never lets layout settle: update_layout still returns.
     float height = 10;
     watcher->hook = [&] { height = height == 10 ? 11 : 10; watcher->set_preferred_size({30, height}); };
@@ -433,6 +434,245 @@ int routing(const testing::Options&) {
         tree.pointer({PointerEvent::Kind::move, {8, 8}});
         require(moved, "An invalid capture swallowed a move");
         last->release_pointer();
+    }
+    {
+        // Collapsing a hovered sibling during on_layout_updated must not drop Kind::up for the captured element.
+        auto panel = std::make_shared<Element>(ElementLayout{Kind::stack, Axis::horizontal});
+        auto hovered = leaf(50, 50);
+        auto captured = std::make_shared<Captor>();
+        captured->set_preferred_size({50, 50});
+        auto watcher = std::make_shared<Watcher>();
+        panel->add(hovered);
+        panel->add(captured);
+        panel->add(watcher);
+        ElementTree tree(panel);
+        tree.set_viewport({150, 50});
+        tree.update_layout();
+        unsigned ups{};
+        captured->pointer = [&](const PointerEvent& e) {
+            if (e.kind == PointerEvent::Kind::down) { return captured->capture_pointer(); }
+            if (e.kind == PointerEvent::Kind::up) { ++ups; captured->release_pointer(); return true; }
+            return false;
+        };
+        require(tree.pointer({PointerEvent::Kind::down, {60, 10}, PointerEvent::Button::left}), "Capture press failed");
+        tree.pointer({PointerEvent::Kind::move, {10, 10}});
+        require(hovered->hovered(), "Sibling was not hovered under capture");
+        watcher->hook = [&] { hovered->set_collapsed(true); };
+        watcher->set_preferred_size({40, 10});
+        require(tree.pointer({PointerEvent::Kind::up, {10, 10}, PointerEvent::Button::left}) && ups == 1,
+            "Collapsing a hovered element during layout dropped pointer release for the captured element");
+
+        // After hovered collapsed, captured occupies [0, 50). Verify ordinary moves reach it first.
+        unsigned moves{};
+        captured->pointer = [&](const PointerEvent& e) {
+            if (e.kind == PointerEvent::Kind::move) { ++moves; return true; }
+            return false;
+        };
+        watcher->hook = nullptr;
+        require(tree.pointer({PointerEvent::Kind::move, {10, 10}}) && moves == 1,
+            "Ordinary move did not reach the shifted element");
+
+        // A nested pointer_leave during layout still supersedes the outer pointer event and leaves nothing hovered.
+        moves = 0;
+        watcher->hook = [&] { tree.pointer_leave(); };
+        watcher->set_preferred_size({35, 10});
+        require(!tree.pointer({PointerEvent::Kind::move, {10, 10}}) && !moves &&
+            !captured->hovered() && !panel->hovered(),
+            "Nested pointer_leave during layout did not supersede the outer event");
+
+        // A nested pointer dispatch during layout supersedes the outer pointer event (delivered once).
+        moves = 0;
+        bool nestedSent{};
+        watcher->hook = [&] {
+            if (!std::exchange(nestedSent, true)) { tree.pointer({PointerEvent::Kind::move, {10, 10}}); }
+        };
+        watcher->set_preferred_size({30, 10});
+        require(!tree.pointer({PointerEvent::Kind::move, {10, 10}}) && moves == 1,
+            "Nested pointer dispatch during layout delivered the superseded outer event");
+
+        // A nested release during hover enter supersedes the outer press, even for a right press (no press-focus).
+        watcher->hook = nullptr;
+        for (const auto button : {PointerEvent::Button::left, PointerEvent::Button::right}) {
+            tree.pointer_leave();
+            unsigned downs{}, releases{};
+            captured->pointer = [&](const PointerEvent& e) {
+                if (e.kind == PointerEvent::Kind::down) { ++downs; return captured->capture_pointer(); }
+                if (e.kind == PointerEvent::Kind::up) { ++releases; return true; }
+                return false;
+            };
+            bool sentOnHover{};
+            captured->hoverChanged = [&](bool inside) {
+                if (inside && !std::exchange(sentOnHover, true)) {
+                    tree.pointer({PointerEvent::Kind::up, {10, 10}, button});
+                }
+            };
+            require(!tree.pointer({PointerEvent::Kind::down, {10, 10}, button}) &&
+                !downs && releases == 1,
+                "Nested release during hover enter did not supersede the outer press");
+            captured->hoverChanged = nullptr;
+        }
+
+        // A nested move during hover enter of a captured release must still deliver the release,
+        // without duplicating a nested release or misrouting to a replacement capture.
+        hovered->set_collapsed(false);
+        tree.update_layout();
+        tree.pointer_leave();
+        {
+            unsigned siblingMoves{}, captorUps{};
+            hovered->pointer = [&](const PointerEvent& e) {
+                if (e.kind == PointerEvent::Kind::move) { ++siblingMoves; return true; }
+                return false;
+            };
+            captured->pointer = [&](const PointerEvent& e) {
+                if (e.kind == PointerEvent::Kind::down) { return captured->capture_pointer(); }
+                if (e.kind == PointerEvent::Kind::up) { ++captorUps; captured->release_pointer(); return true; }
+                return false;
+            };
+            require(tree.pointer({PointerEvent::Kind::down, {60, 10}, PointerEvent::Button::left}), "Capture press failed");
+            bool movedOnEnter{};
+            hovered->hoverChanged = [&](bool inside) {
+                if (inside && !std::exchange(movedOnEnter, true)) {
+                    tree.pointer({PointerEvent::Kind::move, {11, 10}});
+                }
+            };
+            require(tree.pointer({PointerEvent::Kind::up, {10, 10}, PointerEvent::Button::left}) && captorUps == 1,
+                "Nested move during hover enter swallowed the captured release");
+            hovered->hoverChanged = nullptr;
+            siblingMoves = 0;
+            require(tree.pointer({PointerEvent::Kind::move, {11, 10}}) && siblingMoves == 1,
+                "Subsequent movement did not reach the sibling after captured release");
+
+            // An unrelated mouse button event during hover enter must not strand a left-button capture.
+            tree.pointer_leave();
+            captorUps = 0;
+            captured->pointer = [&](const PointerEvent& e) {
+                if (e.button != PointerEvent::Button::left) { return false; }
+                if (e.kind == PointerEvent::Kind::down) { return captured->capture_pointer(); }
+                if (e.kind == PointerEvent::Kind::up) { ++captorUps; captured->release_pointer(); return true; }
+                return false;
+            };
+            require(tree.pointer({PointerEvent::Kind::down, {60, 10}, PointerEvent::Button::left}), "Other-button press failed");
+            bool sentRight{};
+            hovered->hoverChanged = [&](bool inside) {
+                if (inside && !std::exchange(sentRight, true)) {
+                    tree.pointer({PointerEvent::Kind::down, {10, 10}, PointerEvent::Button::right});
+                }
+            };
+            require(tree.pointer({PointerEvent::Kind::up, {10, 10}, PointerEvent::Button::left}) && captorUps == 1,
+                "An unrelated button press during hover enter stranded the captured release");
+            hovered->hoverChanged = nullptr;
+            siblingMoves = 0;
+            require(tree.pointer({PointerEvent::Kind::move, {11, 10}}) && siblingMoves == 1,
+                "Subsequent movement did not reach the sibling after other-button release");
+
+            // Losing capture during layout without nested input still updates hover to the pointer's target.
+            tree.pointer_leave();
+            unsigned siblingUps{};
+            hovered->pointer = [&](const PointerEvent& e) {
+                if (e.kind == PointerEvent::Kind::up) { ++siblingUps; return true; }
+                if (e.kind == PointerEvent::Kind::move) { ++siblingMoves; return true; }
+                return false;
+            };
+            require(tree.pointer({PointerEvent::Kind::down, {60, 10}, PointerEvent::Button::left}) && captured->hovered(),
+                "Capture-loss layout press failed");
+            watcher->hook = [&] { captured->set_enabled(false); };
+            watcher->set_preferred_size({28, 10});
+            require(!tree.pointer({PointerEvent::Kind::up, {10, 10}, PointerEvent::Button::left}) &&
+                !siblingUps && hovered->hovered() && !captured->hovered(),
+                "Capture loss during layout left stale hover or misrouted the release");
+            watcher->hook = nullptr;
+            captured->set_enabled(true);
+            hovered->set_collapsed(true);
+            tree.update_layout();
+            require(captured->hovered() && !hovered->hovered(),
+                "Pointer position was lost after capture loss during layout");
+            hovered->set_collapsed(false);
+            tree.update_layout();
+
+            // A nested release during hover enter must not deliver a duplicate release.
+            tree.pointer_leave();
+            captorUps = 0;
+            captured->pointer = [&](const PointerEvent& e) {
+                if (e.kind == PointerEvent::Kind::down) { return captured->capture_pointer(); }
+                if (e.kind == PointerEvent::Kind::up) { ++captorUps; return true; } // Intentionally keeps capture.
+                return false;
+            };
+            require(tree.pointer({PointerEvent::Kind::down, {60, 10}, PointerEvent::Button::left}), "Duplicate-up press failed");
+            bool nestedUp{};
+            hovered->hoverChanged = [&](bool inside) {
+                if (inside && !std::exchange(nestedUp, true)) {
+                    tree.pointer({PointerEvent::Kind::up, {10, 10}, PointerEvent::Button::left});
+                }
+            };
+            require(!tree.pointer({PointerEvent::Kind::up, {10, 10}, PointerEvent::Button::left}) && captorUps == 1,
+                "Nested release during hover enter delivered a duplicate release");
+            hovered->hoverChanged = nullptr;
+            captured->release_pointer();
+
+            // A replacement capture taken during hover enter (with or without a nested move)
+            // must not receive the stale outer release.
+            auto replacement = std::make_shared<Captor>();
+            replacement->set_preferred_size({20, 50});
+            panel->add(replacement);
+            tree.update_layout();
+            for (const bool withNestedMove : {false, true}) {
+                tree.pointer_leave();
+                unsigned replacementUps{}, replacementMoves{};
+                replacement->pointer = [&](const PointerEvent& e) {
+                    if (e.kind == PointerEvent::Kind::up) { ++replacementUps; replacement->release_pointer(); return true; }
+                    if (e.kind == PointerEvent::Kind::move) { ++replacementMoves; return true; }
+                    return false;
+                };
+                captured->pointer = [&](const PointerEvent& e) {
+                    if (e.kind == PointerEvent::Kind::down) { return captured->capture_pointer(); }
+                    return false;
+                };
+                require(tree.pointer({PointerEvent::Kind::down, {60, 10}, PointerEvent::Button::left}), "Replacement press failed");
+                bool replaced{};
+                hovered->hoverChanged = [&](bool inside) {
+                    if (inside && !std::exchange(replaced, true)) {
+                        require(replacement->capture_pointer(), "Replacement capture failed");
+                        if (withNestedMove) { tree.pointer({PointerEvent::Kind::move, {11, 10}}); }
+                    }
+                };
+                require(!tree.pointer({PointerEvent::Kind::up, {10, 10}, PointerEvent::Button::left}) && !replacementUps,
+                    "Stale outer release was delivered to a replacement capture");
+                hovered->hoverChanged = nullptr;
+                replacementMoves = 0;
+                require(tree.pointer({PointerEvent::Kind::move, {11, 10}}) && replacementMoves == 1,
+                    "Replacement capture was lost after stale outer release");
+                replacement->release_pointer();
+            }
+        }
+
+        struct FocusSupersede : Captor {
+            std::function<void(bool)> focusHook;
+            void on_focus_changed(bool value) override {
+                Captor::on_focus_changed(value);
+                if (focusHook) { focusHook(value); }
+            }
+        };
+        auto focusTarget = std::make_shared<FocusSupersede>();
+        focusTarget->set_preferred_size({50, 50});
+        focusTarget->set_focusable(true);
+        ElementTree focusTree(focusTarget);
+        focusTree.set_viewport({50, 50});
+        focusTree.update_layout();
+        unsigned focusDowns{}, focusUps{};
+        focusTarget->pointer = [&](const PointerEvent& e) {
+            if (e.kind == PointerEvent::Kind::down) { ++focusDowns; return focusTarget->capture_pointer(); }
+            if (e.kind == PointerEvent::Kind::up) { ++focusUps; return true; }
+            return false;
+        };
+        bool sentOnFocus{};
+        focusTarget->focusHook = [&](bool gained) {
+            if (gained && !std::exchange(sentOnFocus, true)) {
+                focusTree.pointer({PointerEvent::Kind::up, {10, 10}, PointerEvent::Button::left});
+            }
+        };
+        require(!focusTree.pointer({PointerEvent::Kind::down, {10, 10}, PointerEvent::Button::left}) &&
+            !focusDowns && focusUps == 1,
+            "Nested release during press focus did not supersede the outer press");
     }
     auto root = std::make_shared<Probe>();
     auto back = leaf(10, 10), panel = leaf(40, 40), front = leaf(20, 20);

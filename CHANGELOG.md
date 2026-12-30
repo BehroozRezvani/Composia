@@ -283,6 +283,11 @@ an intermediate checkout should assign the wheel fields by name.
 - `List::index_at` and row height updates in a variable-height list no longer
   step past the last row when floating-point rounding reaches the total height
   during a row animation.
+- Collapsing a hovered element during `on_layout_updated`, or nested movement
+  or unrelated button input during a release, no longer drops a pointer release
+  for an element holding capture; other nested pointer input during layout,
+  hover or focus callbacks supersedes the outer event without duplicating or
+  misrouting a release.
 - Padding now keeps scrolling content inside its viewport. Paging, hit testing and
   context menus use the same inset as the rows.
 - Clicking a dropdown row that stays open now raises one choice per click.
