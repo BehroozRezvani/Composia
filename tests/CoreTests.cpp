@@ -33,6 +33,7 @@ int signals(const testing::Options&) {
     require(released, "Replacing a log handler retained its captures");
 
     Signal<int> signal;
+    signal.emit(0);
     int observed{};
     auto listener = signal.connect([&](int value) { observed += value; });
     signal.emit(3);
@@ -66,6 +67,18 @@ int signals(const testing::Options&) {
     second = signal.connect([](int) { throw std::runtime_error("Listener removed during dispatch ran"); });
     signal.emit(1);
 
+    Signal<> one;
+    Connection only, next;
+    int notifications{};
+    only = one.connect([&] {
+        only.disconnect();
+        next = one.connect([&] { ++notifications; });
+        throw std::runtime_error("Only listener failed");
+    });
+    require(throws<std::runtime_error>([&] { one.emit(); }) && !notifications, "A failing listener changed its snapshot");
+    one.emit();
+    require(notifications == 1, "A replacement listener missed the next emission");
+
     Signal<> failureSignal;
     bool secondNotified{};
     auto failing = failureSignal.connect([] { throw std::runtime_error("subscriber failure"); });
@@ -91,6 +104,7 @@ int signals(const testing::Options&) {
         replacement = changing.connect([&, count = 0]() mutable { calls.push_back(++count); });
         calls.push_back(0);
     });
+    auto other = changing.connect([] {});
     changing.emit();
     require(calls == std::vector{0}, "A new callback ran in the emission that connected it");
     changing.emit();
@@ -129,8 +143,11 @@ int signals(const testing::Options&) {
         owner.reset();
         require(!observedPayload.expired(), "Destroying the signal destroyed its executing callback");
     });
+    bool finished{};
+    auto last = owner->connect([&] { finished = true; });
     payload.reset();
     owner->emit();
+    require(finished, "Destroying the signal interrupted its snapshot");
     require(observedPayload.expired(), "A surviving connection kept a destroyed signal's captures alive");
     destroy.disconnect();
 

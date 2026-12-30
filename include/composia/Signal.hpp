@@ -61,15 +61,22 @@ public:
     // connected during the call first run on the next one. Every callback runs even if one
     // throws, and the first exception is rethrown afterwards.
     void emit(Args... args) {
-        const auto snapshot = slots_;
+        if (slots_.empty()) { return; }
         std::exception_ptr firstError;
-        for (const auto& slot : snapshot) {
-            if (!slot->active) { continue; }
+        const auto invoke = [&](const auto& slot) {
+            if (!slot->active) { return; }
             ++slot->calls;
             try { slot->callback(args...); }
             catch (...) { if (!firstError) { firstError = std::current_exception(); } }
             // A nested emission can disconnect the same callable while it is still executing.
             if (--slot->calls == 0 && !slot->active) { slot->callback = nullptr; }
+        };
+        if (slots_.size() == 1) {
+            const auto only = slots_.front();   // Keep it alive without allocating a vector.
+            invoke(only);
+        } else {
+            const auto snapshot = slots_;
+            for (const auto& slot : snapshot) { invoke(slot); }
         }
         if (firstError) { std::rethrow_exception(firstError); }
     }
