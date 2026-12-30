@@ -938,6 +938,24 @@ void default_height() {
 }
 
 int heights(const testing::Options&) {
+    {
+        ui::List rows(L"Rows", {});
+        float first = 20;
+        bool nested{};
+        auto items = ui::Items::strings({L"First", L"Second"});
+        items.height = [&](std::size_t i) {
+            if (i && std::exchange(nested, false)) {
+                first = 80;
+                require(rows.refresh_heights({0, 1}), "Nested height did not apply");
+            }
+            return i ? first / 2 : first;
+        };
+        rows.set_items(items);
+        first = 40;
+        nested = true;
+        require(rows.refresh_heights({0, 2}) && rows.row_bounds(0).height == first && rows.row_bounds(1).height == first / 2,
+            "A nested refresh lost a height change");
+    }
     incremental_heights();
     height_batch();
     default_height();

@@ -792,19 +792,31 @@ bool List::refresh_heights(RowRange range) {
     const auto generation = generation_;
     const auto read = items_.height;
     std::vector<float> next;
-    for (auto i = range.first; i < range.end; ++i) {
-        const float height = read(i);
-        if (!*alive || generation != generation_) { return false; }
-        Heights::checked(height);
-        if (next.empty()) {
-            if (height == row_height(i)) { continue; }
-            range.first = i;
-            next.reserve(range.end - i);
+    // Retry one interrupted batch, without looping on a model that changes on every read.
+    const auto first = range.first;
+    for (int attempt = 0; ; ++attempt) {
+        const auto revision = heightRevision_;
+        next.clear();
+        for (auto i = first; i < range.end; ++i) {
+            const float height = read(i);
+            if (!*alive || generation != generation_) { return false; }
+            if (revision != heightRevision_) { break; }
+            Heights::checked(height);
+            if (next.empty()) {
+                if (height == row_height(i)) { continue; }
+                range.first = i;
+                next.reserve(range.end - i);
+            }
+            next.push_back(height);
         }
-        next.push_back(height);
+        if (revision == heightRevision_) { break; }
+        if (attempt) { return false; }
     }
     if (next.empty()) { return false; }
-    resize_rows([&] { heights_->replace(range, next); });
+    resize_rows([&] {
+        heights_->replace(range, next);
+        ++heightRevision_;
+    });
     return true;
 }
 void List::set_overlay(std::shared_ptr<HostedVisual> overlay) {

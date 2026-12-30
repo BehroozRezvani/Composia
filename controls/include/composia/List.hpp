@@ -132,6 +132,7 @@ public:
     [[nodiscard]] float default_row_height() const noexcept { return rowHeight_; }
     // Read Items::height again for just this range. Returns true if any height changed,
     // cancelling row animation and keeping the first visible row and its offset where possible.
+    // If a nested refresh changes heights, retry once. A second interruption drops the batch.
     // Invalid heights leave the list unchanged. Use refresh for changes to labels or state.
     bool refresh_heights(RowRange);
     // Lays Composition content over all the rows, in their coordinates: it scrolls with them and
@@ -233,6 +234,7 @@ private:
     Items items_;
     class Heights;
     std::unique_ptr<Heights> heights_;   // Only for variable heights or separators.
+    std::uint64_t heightRevision_{};
     std::uint64_t generation_{};   // Counts the times the items were set.
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);   // False once the list is gone.
     std::vector<std::size_t> separators_;   // The separator rows, in order.
