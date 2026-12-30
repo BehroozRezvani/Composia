@@ -76,6 +76,7 @@ int caption_button(const testing::Options& options) {
     SendMessageW(handle, WM_LBUTTONUP, 0, client);
     require(clicks == 1 && !window.pointer_captured(), "Releasing the maximize button missed or repeated a click");
     require(window.focus_element(*button), "The maximize button could not take the focus");
+    testing::reset_keyboard();
     SendMessageW(handle, WM_KEYDOWN, VK_SPACE, 0);
     SendMessageW(handle, WM_KEYUP, VK_SPACE, 0);
     require(clicks == 2, "Space missed the maximize button");
