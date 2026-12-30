@@ -313,6 +313,19 @@ int navigation(const testing::Options& options) {
                 "Disabling the parent left its pane focused or captured");
         parent.set_enabled(true);
         require(pane.focus_element(*last) && last->captureLosses == 1, "The pane did not regain focus cleanly");
+
+        pane.set_enabled(false);
+        parent.capture_pointer();
+        require(!last->capture_pointer() && GetCapture() == parent.hwnd(), "A disabled host took native capture");
+        parent.release_pointer();
+        pane.set_enabled(true);
+
+        // SetCapture notifies the old window before it returns to the new one.
+        parent.capture_pointer();
+        auto lost = parent.on_pointer_capture_lost([&] { last->set_enabled(false); });
+        require(!last->capture_pointer() && !last->enabled() && last->captureLosses == 1 &&
+                !pane.pointer_captured() && GetCapture() != pane.hwnd(),
+                "A native capture callback disabled the row but left the pointer captured");
     }
     app.close();
     return 0;

@@ -128,11 +128,28 @@ bool Element::request_focus() {
     return host_window() ? host_window()->focus_element(*this) : tree_ && tree_->focus(this);
 }
 bool Element::capture_pointer() {
-    if (!tree_ || !enabled()) { return false; }
+    if (!tree_ || !interactive()) { return false; }
     if (tree_->captured_ == this) { return true; }
-    tree_->release_capture();
-    if (auto* w = host_window()) { w->capture_pointer(); }
-    tree_->captured_ = this;
+    auto* const tree = tree_;
+    auto* const window = host_window();
+    const auto keep = tree->reference(this);
+    if (tree->captured_) {
+        tree->release_capture();
+        if (tree_ != tree || host_window() != window || !interactive()) { return false; }
+        if (tree->captured_) { return tree->captured_ == this; }
+    }
+    if (window) {
+        // SetCapture calls the old window synchronously. A handler can even close this host.
+        const auto root = tree->root_;
+        window->capture_pointer();
+        if (root->tree_ != tree || tree->window_ != window) { return false; }
+        if (tree->captured_) { return tree->captured_ == this; }
+        if (tree_ != tree || !interactive() || !window->pointer_captured()) {
+            window->release_pointer();
+            return false;
+        }
+    }
+    tree->captured_ = this;
     return true;
 }
 void ElementTree::release_capture() noexcept {

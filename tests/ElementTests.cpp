@@ -408,6 +408,32 @@ int clipping(const testing::Options&) {
 }
 
 int routing(const testing::Options&) {
+    struct Captor : Probe {
+        using Element::capture_pointer;
+        using Element::release_pointer;
+        std::function<void()> lost;
+        void on_capture_lost() noexcept override { if (lost) { lost(); } }
+    };
+    for (int change : {0, 1, 2, 3}) {
+        auto panel = std::make_shared<Element>();
+        auto first = std::make_shared<Captor>(), next = std::make_shared<Captor>(), last = std::make_shared<Captor>();
+        panel->add(first); panel->add(next); panel->add(last);
+        ElementTree tree(panel);
+        tree.set_viewport({100, 100});
+        tree.update_layout();
+        bool moved{};
+        last->pointer = [&](const PointerEvent&) { moved = true; return true; };
+        first->lost = [&] {
+            if (change == 0) { next->set_enabled(false); }
+            if (change == 1) { next->set_collapsed(true); }
+            if (change == 2) { panel->remove(*next); }
+            if (change == 3) { last->capture_pointer(); }
+        };
+        require(first->capture_pointer() && !next->capture_pointer(), "Capture changed during its transfer");
+        tree.pointer({PointerEvent::Kind::move, {8, 8}});
+        require(moved, "An invalid capture swallowed a move");
+        last->release_pointer();
+    }
     auto root = std::make_shared<Probe>();
     auto back = leaf(10, 10), panel = leaf(40, 40), front = leaf(20, 20);
     panel->set_offset({12, 5});

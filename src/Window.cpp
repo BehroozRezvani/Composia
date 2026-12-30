@@ -297,8 +297,10 @@ void Window::set_enabled(bool value) { EnableWindow(require_hwnd(), value); }
 bool Window::enabled() const noexcept { return detail::effectively_enabled(hwnd_.get()); }
 
 void Window::capture_pointer() {
-    SetCapture(require_hwnd());
-    captured_ = true;
+    const auto alive = alive_;
+    const auto handle = require_hwnd();
+    SetCapture(handle);
+    if (*alive) { captured_ = GetCapture() == handle; }
 }
 
 void Window::release_pointer() noexcept {
