@@ -940,6 +940,9 @@ composia::ElementWindow window(app, L"Audio output", 360, 240, root);
 
 ### Commands and subscriptions
 
+Commands and timers keep one callable across invocations. State captured by value in a
+mutable lambda persists between button presses or ticks.
+
 `Command` combines an action with observable availability. Share a command between buttons
 and menu entries. Its availability combines with inherited disabled state. `Observable<T>`
 publishes unequal values on the UI thread. Change and activation subscriptions return a

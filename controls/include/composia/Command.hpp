@@ -1,5 +1,6 @@
 #pragma once
 #include <composia/Signal.hpp>
+#include <memory>
 
 namespace composia::controls {
 
@@ -27,7 +28,7 @@ public:
     Observable<bool> enabled{true};
     bool execute() const;
 private:
-    std::function<void()> execute_;
+    std::shared_ptr<std::function<void()>> execute_;
 };
 
 } // namespace composia::controls

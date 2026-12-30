@@ -316,6 +316,13 @@ int progress(const testing::Options&) {
 }
 
 int behaviour(const testing::Options&) {
+    int calls{};
+    std::shared_ptr<ui::Command> counted;
+    counted = std::make_shared<ui::Command>([n = 0, &calls, &counted]() mutable {
+        calls = ++n;
+        if (n == 2) { counted.reset(); }
+    });
+    require(counted->execute() && counted->execute() && calls == 2 && !counted, "A command lost its state between calls");
     radio_group();
     toggle_drag();
     splitter();

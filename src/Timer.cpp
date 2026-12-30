@@ -22,10 +22,9 @@ Timer::Timer(Application& application, std::function<void()> callback)
             current->running = false;
             timer.Stop();
         }
-        // Held for the call: the callback may destroy the timer.
-        const auto callback = current->callback;
+        // The shared state keeps the same callable alive even if it destroys the timer.
         try {
-            if (callback) { callback(); }
+            if (current->callback) { current->callback(); }
         } catch (...) {
             application.report_error(std::current_exception());
         }

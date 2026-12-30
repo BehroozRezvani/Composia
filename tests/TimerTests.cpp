@@ -57,10 +57,12 @@ int basics(const testing::Options& options) {
 
         // Repeating until stopped, also from its own callback.
         int ticks = 0;
-        Timer repeating{app, [&] { ++ticks; }};
+        int inside{};
+        Timer repeating{app, [&, count = 0]() mutable { ++ticks; inside = ++count; }};
         repeating.start(10ms, true);
         require(pump([&] { return ticks >= 3; }, 2s) && repeating.running(), "A repeating timer stopped by itself");
         repeating.stop();
+        require(inside == ticks, "A repeating timer reset its callback at each tick");
         const int stoppedAt = ticks;
         wait(60ms);
         require(ticks == stoppedAt, "A repeating timer went on after stop()");

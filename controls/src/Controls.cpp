@@ -60,13 +60,14 @@ void StyleScope::set_tokens(std::optional<StyleTokens> tokens) {
     tokens_ = std::move(tokens);
     invalidate();
 }
-Command::Command(std::function<void()> action) : execute_(std::move(action)) {
-    if (!execute_) { throw std::invalid_argument("A command needs an action"); }
+Command::Command(std::function<void()> action) {
+    if (!action) { throw std::invalid_argument("A command needs an action"); }
+    execute_ = std::make_shared<std::function<void()>>(std::move(action));
 }
 bool Command::execute() const {
     if (!enabled.get()) { return false; }
-    auto action = execute_;
-    action();
+    const auto action = execute_;   // The action can release the last owner of the command.
+    (*action)();
     return true;
 }
 State state_of(const TextBox& box) {
