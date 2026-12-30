@@ -2326,6 +2326,26 @@ int stays_open(const testing::Options&) {
     items.checked = [&](std::size_t i) { return i == 1 ? std::optional<bool>{wrap} : std::nullopt; };
     items.staysOpen = [](std::size_t i) { return i == 1; };
     auto content = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+    {
+        auto picker = std::make_shared<ui::Dropdown>(L"View", items, 20, 80);
+        content->add(picker);
+        ElementTree tree(std::make_shared<ui::PopupHost>(content));
+        tree.set_viewport({180, 200});
+        picker->set_selected(0);
+        unsigned choices{};
+        auto watch = picker->on_selection([&](ui::List::Index) { ++choices; });
+        require(picker->open(), "The dropdown did not open");
+        tree.update_layout();
+        const auto box = picker->popup().viewport_bounds();
+        for (unsigned click : {1u, 2u}) {
+            for (auto kind : {PointerEvent::Kind::down, PointerEvent::Kind::up}) {
+                tree.pointer({kind, {box.x + 8, box.y + 30}, PointerEvent::Button::left});
+            }
+            require(picker->expanded() && picker->selected() == 1 && choices == click, "A click did not choose exactly once");
+        }
+        picker->close();
+        content->remove(*picker);
+    }
     auto menu = std::make_shared<ui::Menu>(L"View", items, 20, 80);
     content->add(menu);
     auto host = std::make_shared<ui::PopupHost>(content);

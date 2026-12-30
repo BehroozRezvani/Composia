@@ -181,9 +181,17 @@ public:
         return {local.x + row.x - list.x, local.y + row.y - list.y};
     }
     void choose(bool invoke, unsigned keys = 0) {
-        if (owner && owner->move_to(index, keys & MK_SHIFT, keys & MK_CONTROL) && owner && owner->current() == index && invoke) {
-            owner->activate_selected();
+        if (!owner) { return; }
+        auto* const list = owner;
+        if (!invoke) { list->move_to(index, keys & MK_SHIFT, keys & MK_CONTROL); return; }
+        {
+            // A click or automation invoke selects first. Its activation commits the choice.
+            const auto alive = list->alive_;
+            const auto previous = std::exchange(list->choosing_, index);
+            const auto restore = wil::scope_exit([&] { if (*alive) { list->choosing_ = previous; } });
+            if (!list->move_to(index, keys & MK_SHIFT, keys & MK_CONTROL)) { return; }
         }
+        if (owner && owner->current() == index) { owner->activate_selected(); }
     }
     void paint(ScopedSurfaceDraw& draw) override {
         if (!owner) { return; }

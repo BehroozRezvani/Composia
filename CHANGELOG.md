@@ -279,6 +279,8 @@ an intermediate checkout should assign the wheel fields by name.
 
 - Padding now keeps scrolling content inside its viewport. Paging, hit testing and
   context menus use the same inset as the rows.
+- Clicking a dropdown row that stays open now raises one choice per click.
+  For a row that closes the popup, the choice follows dismissal as it does with Enter.
 - UI Automation providers held across a collapse can no longer navigate to
   children or siblings in the hidden subtree. Parent navigation still works.
 - Resizing one window could leave its contents in another window after a partial

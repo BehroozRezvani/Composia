@@ -248,6 +248,7 @@ private:
     bool multiple_;
     bool reserveGutter_{};
     bool popupFocus_{};
+    Index choosing_;   // This row's activation will commit the popup selection.
     const Window* cueWindow_{};   // Whose focus cue the rows show, while in a picker's popup window.
     std::wstring prefix_;
     std::uint64_t lastText_{};

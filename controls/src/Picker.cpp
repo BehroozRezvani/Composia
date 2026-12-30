@@ -185,7 +185,7 @@ Picker::Picker(std::wstring name, Items items, bool menu, float rowHeight, std::
     if (!menu) { a.value = ElementAccessibility::Value{}; }
     set_accessibility(std::move(a));
     selection_ = list_->on_selection([this](List::Index index) {
-        if (expanded() && !preview_ && !menu_) { commit(index); }
+        if (expanded() && !preview_ && !menu_ && (!index || index != list_->choosing_)) { commit(index); }
     });
     // A trigger that moves while its list is open in a window closes it.
     observe_layout();
