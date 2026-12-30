@@ -234,6 +234,7 @@ void TextBox::Host::deactivate() noexcept {
     }
     TxSetCapture(FALSE);
     TxDestroyCaret();
+    blinkTimer.reset();
     timers.clear();
 }
 

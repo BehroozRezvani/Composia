@@ -238,10 +238,10 @@ void Window::invalidate(layout::Rect bounds) {
 }
 
 void Window::center_on(HWND other) {
-    application_.verify_thread();
-    if (!hwnd_ || !topLevel_ || !other) { return; }
+    const auto handle = require_hwnd();
+    if (!topLevel_ || !other) { return; }
     RECT self{}, around{};
-    THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(hwnd_.get(), &self));
+    THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(handle, &self));
     THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(other, &around));
     MONITORINFO monitor{};
     monitor.cbSize = sizeof(monitor);
@@ -250,13 +250,13 @@ void Window::center_on(HWND other) {
     const auto& work = monitor.rcWork;
     const auto x = std::clamp(around.left + (around.right - around.left - w) / 2, work.left, std::max(work.left, work.right - w));
     const auto y = std::clamp(around.top + (around.bottom - around.top - h) / 2, work.top, std::max(work.top, work.bottom - h));
-    THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(hwnd_.get(), nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+    THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(handle, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
     rethrow_callback_error();
 }
 
 void Window::set_bounds(layout::Rect bounds) { detail::place(require_hwnd(), bounds); }
 void Window::set_minimum_size(layout::Size client) {
-    application_.verify_thread();
+    (void)require_hwnd();
     const auto valid = [](float dips) { return dips >= 0 && dips <= 1 << 24; };
     THROW_HR_IF(E_INVALIDARG, !topLevel_ || !valid(client.width) || !valid(client.height));
     minimum_ = client;
@@ -293,14 +293,19 @@ bool Window::offer(const KeyHandlers& handlers, const KeyEvent& key, std::uint64
     // Handlers connected during a key press take effect from the next one.
     const auto snapshot = handlers;
     for (const auto& each : snapshot) {
-        if (*each->active && each->since < press && each->handler(key)) { return true; }
+        if (!each->active || each->since >= press) { continue; }
+        ++each->calls;
+        const auto finish = wil::scope_exit([&] noexcept {
+            if (--each->calls == 0 && !each->active) { each->handler = nullptr; }
+        });
+        if (each->handler(key)) { return true; }
     }
     return false;
 }
 bool Window::preview_key(const KeyEvent& key, std::uint64_t press) { return offer(keyPreviews_, key, press); }
 bool Window::unhandled_key(const KeyEvent& key, std::uint64_t press) { return offer(unhandledKeys_, key, press); }
 bool Window::has_unhandled_key_handlers() const noexcept {
-    return std::ranges::any_of(unhandledKeys_, [](const auto& each) { return *each->active; });
+    return std::ranges::any_of(unhandledKeys_, [](const auto& each) { return each->active; });
 }
 
 void Window::focus() { SetFocus(require_hwnd()); }

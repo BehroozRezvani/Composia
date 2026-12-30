@@ -24,6 +24,7 @@ class HostedWindow final : public Element {
 public:
     // The window must be a child of the hosting ElementWindow when the tree places it; another
     // parent is reported as std::logic_error from the window's update. It is hidden until then.
+    // Wrapping an HWND that is already hosted by another HostedWindow throws std::invalid_argument.
     // The window may be destroyed before the element, which then holds nothing.
     explicit HostedWindow(HWND window);
     explicit HostedWindow(Window& window);

@@ -85,7 +85,7 @@ void Button::invoke() {
 void Button::paint_default(ScopedSurfaceDraw& draw, numerics::float2 size, const State& state) {
     const auto colors = palette(state);
     const auto dc = draw.context().get();
-    dc->Clear(D2D1::ColorF(colors.face));
+    draw.clear_opaque(colors.face);
     dc->DrawRectangle({0.5f, 0.5f, std::max(0.5f, size.x - 0.5f), std::max(0.5f, size.y - 0.5f)}, draw.solid_brush(colors.border));
     if (state.focusVisible) {
         dc->DrawRectangle({3, 3, std::max(3.0f, size.x - 3), std::max(3.0f, size.y - 3)}, draw.solid_brush(colors.focus), 2);

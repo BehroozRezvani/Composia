@@ -295,6 +295,11 @@ an intermediate checkout should assign the wheel fields by name.
   a replaced `ID2D1Device`.
 - Pressing Left in a tree `List` now skips shallower separators to reach the
   enclosing parent instead of stalling on the separator.
+- `Window::set_minimum_size` and `Window::center_on` reject destroyed windows
+  with `ERROR_INVALID_WINDOW_HANDLE`, `Button::paint_default` applies monitor
+  text smoothing via `clear_opaque`, `TextBox` releases its caret blink timer on
+  deactivation, `HostedWindow` rejects wrapping the same HWND twice, and
+  `ElementWindow` clamps tracked tooltips to the monitor work area.
 - Constructing a `Window` after `Application::close()`, or failing after
   `CreateWindowExW`, no longer dispatches `WM_DESTROY` into destroyed window
   members during constructor unwinding.

@@ -386,6 +386,8 @@ int hosted(const testing::Options& options) {
         ElementWindow window{app, L"Hosted windows", 200, 160, root};
         NativeControl edit{window, L"EDIT", WS_TABSTOP | WS_VISIBLE | ES_AUTOHSCROLL};
         auto host = std::make_shared<HostedWindow>(edit.hwnd());
+        require(testing::throws<std::invalid_argument>([&] { (void)HostedWindow(edit.hwnd()); }),
+            "Duplicate HostedWindow on the same HWND was accepted");
         const auto shown = [&] { return (GetWindowLongPtrW(edit.hwnd(), GWL_STYLE) & WS_VISIBLE) != 0; };
         require(!shown(), "A detached hosted window was left visible");
         host->set_preferred_size({120, 40});
@@ -964,6 +966,39 @@ int tooltips(const testing::Options& options) {
         require(r.top >= bottom.y - 1, "The keyboard tooltip was not placed below the element");
         archive->set_tooltip(L"");
         require(pump_until(hidden, delay), "Clearing the text left the tooltip showing");
+
+        // Tooltips near the monitor's bottom-right edge stay within the monitor work area.
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        THROW_IF_WIN32_BOOL_FALSE(GetMonitorInfoW(MonitorFromWindow(window.hwnd(), MONITOR_DEFAULTTONEAREST), &monitor));
+        const auto& work = monitor.rcWork;
+        RECT winRect{};
+        THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(window.hwnd(), &winRect));
+        POINT archiveBottom{0, static_cast<LONG>(60 * window.scale())};
+        ClientToScreen(window.hwnd(), &archiveBottom);
+        const LONG winW = winRect.right - winRect.left;
+        const LONG dy = (work.bottom - 2) - archiveBottom.y;
+        THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(window.hwnd(), nullptr,
+            work.right - winW, winRect.top + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+        archive->set_tooltip(L"Archive this long message near the monitor edge (Backspace)");
+        SendMessageW(window.hwnd(), WM_MOUSEMOVE, 0, at(10, 10));
+        SendMessageW(window.hwnd(), WM_MOUSEMOVE, 0, at(190, 55));
+        require(pump_until(shown_tip, delay * 4), "Edge pointer tooltip did not show");
+        GetWindowRect(shown_tip(), &r);
+        require(r.left >= work.left && r.top >= work.top && r.right <= work.right && r.bottom <= work.bottom,
+            "Pointer tooltip extended outside the monitor work area");
+        SendMessageW(window.hwnd(), WM_MOUSEMOVE, 0, at(10, 10));
+        require(pump_until(hidden, delay), "Leaving edge element did not hide tooltip");
+        require(window.focus_element(*plain), "Focus plain before edge keyboard tooltip");
+        SendMessageW(window.hwnd(), WM_KEYDOWN, VK_TAB, 0);
+        require(archive->focused() && pump_until(shown_tip, delay * 4), "Edge keyboard tooltip did not show");
+        GetWindowRect(shown_tip(), &r);
+        POINT archiveTop{0, static_cast<LONG>(30 * window.scale())};
+        ClientToScreen(window.hwnd(), &archiveTop);
+        require(r.left >= work.left && r.top >= work.top && r.right <= work.right && r.bottom <= work.bottom &&
+            r.bottom <= archiveTop.y + 1, "Keyboard tooltip extended outside the monitor work area");
+        archive->set_tooltip(L"");
+        require(pump_until(hidden, delay), "Clearing edge tooltip left it showing");
 
         // WM_CONTEXTMENU reaches the tree: a click by screen position, the keyboard by (-1, -1).
         std::vector<ContextMenuEvent> menus;

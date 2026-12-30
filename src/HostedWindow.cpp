@@ -29,6 +29,10 @@ HostedWindow::HostedWindow(HWND window) : window_(window) {
     if (GetWindowThreadProcessId(window, nullptr) != GetCurrentThreadId()) {
         throw std::logic_error("A hosted window must belong to the calling thread");
     }
+    DWORD_PTR existing{};
+    if (GetWindowSubclass(window, subclass, subclassId, &existing)) {
+        throw std::invalid_argument("Window is already hosted");
+    }
     THROW_IF_WIN32_BOOL_FALSE(SetWindowSubclass(window, subclass, subclassId, reinterpret_cast<DWORD_PTR>(this)));
     hostsWindow_ = true;
     set_focusable(true);

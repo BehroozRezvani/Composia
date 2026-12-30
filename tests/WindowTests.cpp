@@ -91,6 +91,8 @@ int closed_window(const testing::Options&) {
         require(rejects([&] { window.focus(); }), "Closed window accepted focus");
         require(rejects([&] { window.set_enabled(false); }), "Closed window accepted an enabled-state change");
         require(rejects([&] { window.capture_pointer(); }), "Closed window captured the pointer");
+        require(rejects([&] { window.set_minimum_size({100, 100}); }), "Closed window accepted a minimum size");
+        require(rejects([&] { window.center_on(GetDesktopWindow()); }), "Closed window accepted center_on");
         window.release_pointer();  // Harmless without a capture.
         require(app.run() == 0, "A closed window kept the application running");
     }

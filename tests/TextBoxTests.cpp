@@ -847,7 +847,35 @@ int view(const testing::Options& options) {
 }
 
 int rendering(const testing::Options& options) {
+    // Detaching a focused TextBox must release its caret blink Timer so destroying the first
+    // Application and moving the editor to another Application never touches the old Application.
+    auto moved = std::make_shared<TextBox>(TextBox::Options{.name = L"Moved"});
+    {
+        auto first = std::make_unique<Application>(options.warp);
+        {
+            auto firstRoot = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+            firstRoot->add(moved);
+            ElementWindow firstWindow{*first, L"First editor host", 200, 80, firstRoot};
+            firstWindow.show(SW_SHOWNORMAL);
+            firstWindow.focus();
+            require(firstWindow.focus_element(*moved), "First host editor did not take focus");
+            firstRoot->remove(*moved);
+        }
+        first->close();
+        first.reset();
+    }
     Application app{options.warp};
+    {
+        auto secondRoot = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        secondRoot->add(moved);
+        ElementWindow secondWindow{app, L"Second editor host", 200, 80, secondRoot};
+        secondWindow.show(SW_SHOWNORMAL);
+        secondWindow.focus();
+        require(secondWindow.focus_element(*moved), "Second host editor did not take focus");
+        SendMessageW(secondWindow.hwnd(), WM_CHAR, L'A', 1);
+        require(moved->text() == L"A", "Editor moved across Applications did not accept input");
+    }
+    moved.reset();
     {
         // A move between insertion points repaints the old and new caret, not the whole page.
         auto field = std::make_shared<TextBox>(TextBox::Options{.name = L"Notes", .multiline = true,

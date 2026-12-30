@@ -136,12 +136,35 @@ void ElementWindow::show_tooltip() {
     SendMessageW(tooltip_.get(), TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&tool));
     // Below the element for keyboard focus, below the pointer's hot spot otherwise.
     const auto box = source->viewport_bounds(true);
+    const auto factor = scale();
+    POINT origin{static_cast<LONG>((tipKeyboard_ ? box.x : lastPointer_.x) * factor),
+        static_cast<LONG>((tipKeyboard_ ? box.y : lastPointer_.y) * factor)};
+    ClientToScreen(hwnd(), &origin);
     const auto anchor = tipKeyboard_ ? layout::Point{box.x, box.y + box.height}
                                      : layout::Point{lastPointer_.x, lastPointer_.y + 20};
-    POINT at{static_cast<LONG>(anchor.x * scale()), static_cast<LONG>(anchor.y * scale())};
+    POINT at{static_cast<LONG>(anchor.x * factor), static_cast<LONG>(anchor.y * factor)};
     ClientToScreen(hwnd(), &at);
     SendMessageW(tooltip_.get(), TTM_TRACKPOSITION, 0, MAKELPARAM(at.x, at.y));
     SendMessageW(tooltip_.get(), TTM_TRACKACTIVATE, TRUE, reinterpret_cast<LPARAM>(&tool));
+    RECT tip{};
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    if (GetWindowRect(tooltip_.get(), &tip) &&
+        GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        const auto& work = monitor.rcWork;
+        const LONG width = tip.right - tip.left, height = tip.bottom - tip.top;
+        const LONG x = std::clamp(at.x, work.left, std::max(work.left, work.right - width));
+        LONG y = at.y;
+        if (y + height > work.bottom) {
+            POINT above{0, static_cast<LONG>((tipKeyboard_ ? box.y : lastPointer_.y - 4) * factor)};
+            ClientToScreen(hwnd(), &above);
+            y = above.y - height;
+        }
+        y = std::clamp(y, work.top, std::max(work.top, work.bottom - height));
+        if (x != tip.left || y != tip.top) {
+            SendMessageW(tooltip_.get(), TTM_TRACKPOSITION, 0, MAKELPARAM(x, y));
+        }
+    }
     tipShown_ = true;
 }
 

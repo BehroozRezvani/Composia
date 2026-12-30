@@ -241,12 +241,17 @@ int button_painter(const testing::Options& options) {
         button.set_painter({});
         paint();
         require(seen.paints == paintsBefore, "An empty painter did not restore the default look");
+        D2D1_TEXT_ANTIALIAS_MODE defaultMode{}, opaqueMode{};
         button.set_painter([&](ScopedSurfaceDraw& draw, numerics::float2 size, const Button::State& state) {
             Button::paint_default(draw, size, state);
+            defaultMode = draw.context()->GetTextAntialiasMode();
+            draw.clear_opaque(0xFFFFFF);
+            opaqueMode = draw.context()->GetTextAntialiasMode();
             ++seen.paints;
         });
         paint();
         require(seen.paints == paintsBefore + 1, "A painter drawing over the default look did not run");
+        require(defaultMode == opaqueMode, "Button::paint_default did not apply monitor text smoothing");
         DestroyWindow(host.hwnd());
         require(rejects(HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE), [&] { button.set_label(L"Gone"); }), "A destroyed button accepted a label");
     }
