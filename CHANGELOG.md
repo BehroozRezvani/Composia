@@ -277,6 +277,8 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Fixed
 
+- Disconnecting `Window::on_key_preview` or `Window::on_key_unhandled` now
+  releases captured objects once active callbacks return, matching `Signal`.
 - Constructing a `Window` after `Application::close()`, or failing after
   `CreateWindowExW`, no longer dispatches `WM_DESTROY` into destroyed window
   members during constructor unwinding.

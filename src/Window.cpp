@@ -274,10 +274,17 @@ SIZE Window::client_pixels() const {
 
 Connection Window::connect(KeyHandlers& handlers, std::function<bool(const KeyEvent&)> handler) const {
     if (!handler) { throw std::invalid_argument("Keys need a handler"); }
-    std::erase_if(handlers, [](const auto& each) { return !*each->active; });
-    auto active = std::make_shared<bool>(true);
-    handlers.push_back(std::make_shared<KeyHandler>(KeyHandler{active, application_.presses_, std::move(handler)}));
-    return Connection{std::move(active)};
+    std::erase_if(handlers, [](const auto& each) { return !each->active; });
+    auto slot = std::make_shared<KeyHandler>(KeyHandler{application_.presses_, std::move(handler)});
+    Connection connection;
+    connection.disconnect_ = [weak = std::weak_ptr{slot}] noexcept {
+        if (const auto current = weak.lock()) {
+            current->active = false;
+            if (!current->calls) { current->handler = nullptr; }
+        }
+    };
+    handlers.push_back(std::move(slot));
+    return connection;
 }
 Connection Window::on_key_preview(std::function<bool(const KeyEvent&)> handler) { return connect(keyPreviews_, std::move(handler)); }
 Connection Window::on_key_unhandled(std::function<bool(const KeyEvent&)> handler) { return connect(unhandledKeys_, std::move(handler)); }

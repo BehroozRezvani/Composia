@@ -313,6 +313,71 @@ int key_preview(const testing::Options&) {
         require(control, "The preview did not report the held Ctrl key");
         hold_control(false);
     }
+    {
+        // Disconnecting key preview or unhandled handlers releases captured objects once active calls finish.
+        TestWindow window{app};
+        auto previewHeld = std::make_shared<int>(1);
+        auto unhandledHeld = std::make_shared<int>(2);
+        const std::weak_ptr<int> previewWeak = previewHeld;
+        const std::weak_ptr<int> unhandledWeak = unhandledHeld;
+        auto previewConn = window.on_key_preview([held = std::move(previewHeld)](const KeyEvent&) { return *held == 99; });
+        auto unhandledConn = window.on_key_unhandled([held = std::move(unhandledHeld)](const KeyEvent&) { return *held == 99; });
+        previewConn.disconnect();
+        unhandledConn.disconnect();
+        require(previewWeak.expired() && unhandledWeak.expired(),
+            "Disconnecting key handlers retained captured objects");
+
+        // Nested self-disconnect during both preview and unhandled key dispatch must keep the
+        // capture alive until the outermost call returns, then release it immediately.
+        auto nestedPreviewHeld = std::make_shared<int>(3);
+        const std::weak_ptr<int> nestedPreviewWeak = nestedPreviewHeld;
+        int previewDepth{};
+        bool previewAliveInner{}, previewAliveOuter{};
+        Connection previewSelf;
+        previewSelf = window.on_key_preview([&, held = std::move(nestedPreviewHeld)](const KeyEvent& e) {
+            if (e.key != 'X' && e.key != 'Y') { return false; }
+            ++previewDepth;
+            if (e.key == 'X') {
+                THROW_IF_WIN32_BOOL_FALSE(PostMessageW(window.hwnd(), WM_KEYDOWN, 'Y', 1));
+                require(app.run() == 0, "Nested preview message loop");
+                previewAliveOuter = !nestedPreviewWeak.expired();
+                THROW_IF_WIN32_BOOL_FALSE(PostMessageW(window.hwnd(), WM_KEYDOWN, 'U', 1));
+                THROW_IF_WIN32_BOOL_FALSE(PostMessageW(window.hwnd(), actionMessage, 0, 0));
+            } else {
+                previewSelf.disconnect();
+                previewAliveInner = !nestedPreviewWeak.expired();
+                PostQuitMessage(0);
+            }
+            return true;
+        });
+        auto nestedUnhandledHeld = std::make_shared<int>(4);
+        const std::weak_ptr<int> nestedUnhandledWeak = nestedUnhandledHeld;
+        int unhandledDepth{};
+        bool unhandledAliveInner{}, unhandledAliveOuter{};
+        Connection unhandledSelf;
+        unhandledSelf = window.on_key_unhandled([&, held = std::move(nestedUnhandledHeld)](const KeyEvent& e) {
+            if (e.key != 'U' && e.key != 'V') { return false; }
+            ++unhandledDepth;
+            if (e.key == 'U') {
+                SendMessageW(window.hwnd(), WM_KEYDOWN, 'V', 1);
+                unhandledAliveOuter = !nestedUnhandledWeak.expired();
+            } else {
+                unhandledSelf.disconnect();
+                unhandledAliveInner = !nestedUnhandledWeak.expired();
+            }
+            return true;
+        });
+        window.show(SW_SHOWNOACTIVATE);
+        THROW_IF_WIN32_BOOL_FALSE(PostMessageW(window.hwnd(), WM_KEYDOWN, 'X', 1));
+        window.action = [&] {
+            require(previewDepth == 2 && previewAliveInner && previewAliveOuter && nestedPreviewWeak.expired(),
+                "Nested self-disconnecting key preview dropped capture too early or leaked it");
+            require(unhandledDepth == 2 && unhandledAliveInner && unhandledAliveOuter && nestedUnhandledWeak.expired(),
+                "Nested self-disconnecting key unhandled dropped capture too early or leaked it");
+            THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd()));
+        };
+        require(app.run() == 0, "Message loop for key capture release");
+    }
     app.close();
     return 0;
 }

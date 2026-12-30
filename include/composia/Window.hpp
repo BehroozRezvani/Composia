@@ -306,9 +306,10 @@ private:
     Signal<bool> hoverChanged_, focusChanged_, enabledChanged_;
     Signal<> captureLost_, destroying_;
     struct KeyHandler {
-        std::shared_ptr<bool> active;
         std::uint64_t since{};   // The last key press before it was connected.
         std::function<bool(const KeyEvent&)> handler;
+        unsigned calls{};
+        bool active{true};
     };
     using KeyHandlers = std::vector<std::shared_ptr<KeyHandler>>;
     Connection connect(KeyHandlers&, std::function<bool(const KeyEvent&)>) const;

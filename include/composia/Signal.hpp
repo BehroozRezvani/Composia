@@ -31,6 +31,7 @@ public:
 
 private:
     template<class...> friend class Signal;
+    friend class Window;
     std::move_only_function<void() noexcept> disconnect_;
 };
 
