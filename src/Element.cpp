@@ -412,24 +412,38 @@ Element* Element::hit(Point local) {
     return hitTestable_ ? this : nullptr;
 }
 
-void Element::draw(ScopedSurfaceDraw& surface, Point origin, Rect clip) {
+struct Element::PaintContext {
+    D2D1::Matrix3x2F base;
+    Rect activeClip;
+};
+
+void Element::draw(ScopedSurfaceDraw& surface, Point origin, Rect clip, const PaintContext& context) {
     origin.x += bounds_.x;
     origin.y += bounds_.y;
     const auto local = local_clip();
     clip = intersection(clip, {origin.x + local.x, origin.y + local.y, local.width, local.height});
     if (empty(clip)) { return; }
     const auto dc = surface.context().get();
-    D2D1::Matrix3x2F base;
-    dc->GetTransform(&base);
-    dc->PushAxisAlignedClip({clip.x, clip.y, clip.x + clip.width, clip.y + clip.height}, D2D1_ANTIALIAS_MODE_ALIASED);
-    const auto restore = wil::scope_exit([&] { dc->SetTransform(base); dc->PopAxisAlignedClip(); });
-    dc->SetTransform(D2D1::Matrix3x2F::Translation(origin.x, origin.y) * base);
-    paint(surface);
-    dc->SetTransform(base);
-    for (auto* child : visible_children({clip.x - origin.x, clip.y - origin.y, clip.width, clip.height})) {
-        child->draw(surface, origin, clip);
+    const bool clipped = clip != context.activeClip;
+    if (clipped) {
+        dc->PushAxisAlignedClip({clip.x, clip.y, clip.x + clip.width, clip.y + clip.height}, D2D1_ANTIALIAS_MODE_ALIASED);
     }
-    dc->SetTransform(D2D1::Matrix3x2F::Translation(origin.x, origin.y) * base);
+    const auto restore = wil::scope_exit([&] {
+        dc->SetTransform(context.base);
+        if (clipped) { dc->PopAxisAlignedClip(); }
+    });
+    const auto localTransform = D2D1::Matrix3x2F::Translation(origin.x, origin.y) * context.base;
+    dc->SetTransform(localTransform);
+    paint(surface);
+    const auto children = visible_children({clip.x - origin.x, clip.y - origin.y, clip.width, clip.height});
+    if (!children.empty()) {
+        dc->SetTransform(context.base);
+        const PaintContext childContext{context.base, clip};
+        for (auto* child : children) {
+            child->draw(surface, origin, clip, childContext);
+        }
+    }
+    dc->SetTransform(localTransform);
     paint_over(surface);
 }
 
@@ -562,7 +576,9 @@ void ElementTree::paint(ScopedSurfaceDraw& surface) {
     traversing_ = true;
     const auto reset = wil::scope_exit([&] { traversing_ = false; });
     const auto r = surface.update_bounds();
-    root_->draw(surface, {}, {r.left, r.top, r.right - r.left, r.bottom - r.top});
+    D2D1::Matrix3x2F base;
+    surface.context()->GetTransform(&base);
+    root_->draw(surface, {}, {r.left, r.top, r.right - r.left, r.bottom - r.top}, {base, {}});
 }
 
 void ElementTree::paint(ScopedSurfaceDraw& surface, Rect area) {
@@ -570,7 +586,9 @@ void ElementTree::paint(ScopedSurfaceDraw& surface, Rect area) {
     update_layout();
     traversing_ = true;
     const auto reset = wil::scope_exit([&] { traversing_ = false; });
-    root_->draw(surface, {-area.x, -area.y}, {0, 0, area.width, area.height});
+    D2D1::Matrix3x2F base;
+    surface.context()->GetTransform(&base);
+    root_->draw(surface, {-area.x, -area.y}, {0, 0, area.width, area.height}, {base, {}});
 }
 
 Element* ElementTree::hit_test(Point p) {

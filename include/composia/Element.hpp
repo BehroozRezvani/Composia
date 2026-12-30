@@ -212,8 +212,9 @@ private:
     void arrange(layout::Rect);
     layout::Size measure(layout::Size);
     layout::Size layout_children(layout::Size, bool arranging, layout::Point origin = {});
+    struct PaintContext;
     std::span<Element* const> visible_children(layout::Rect local, bool point = false);
-    void draw(ScopedSurfaceDraw&, layout::Point origin, layout::Rect clip);
+    void draw(ScopedSurfaceDraw&, layout::Point origin, layout::Rect clip, const PaintContext&);
     Element* hit(layout::Point local);
     [[nodiscard]] layout::Rect local_clip() const noexcept;
     [[nodiscard]] float scroll_viewport() const noexcept;

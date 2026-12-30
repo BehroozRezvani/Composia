@@ -240,6 +240,55 @@ int panel(const testing::Options& options) {
         panel->set_painter({});
         render();
         require(testing::surface_pixel(app, surface, 150, 60).a == 0, "Cleared painter still drew");
+
+        // Nested wrappers sharing clips, narrowing clips, and a painter that mutates the D2D
+        // transform must not leak transforms or skip clipping for children, paint_over, or siblings.
+        struct DirtyTransform final : Element {
+            explicit DirtyTransform() : Element(ElementLayout{ElementLayout::Kind::overlay}) {}
+            void paint(ScopedSurfaceDraw& d) override {
+                d.context()->SetTransform(D2D1::Matrix3x2F::Translation(40.f, 0.f));
+            }
+            void paint_over(ScopedSurfaceDraw& d) override {
+                d.context()->FillRectangle({0, 0, 8, 8}, d.solid_brush(0x2040a0));
+            }
+        };
+        auto container = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack, layout::Axis::horizontal});
+        auto wrapper = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::overlay});
+        wrapper->set_preferred_size({30, 40});
+        auto dirty = std::make_shared<DirtyTransform>();
+        dirty->set_preferred_size({30, 40});
+        auto inner = std::make_shared<Panel>([](ScopedSurfaceDraw& d, layout::Size s) {
+            d.context()->FillRectangle({0, 0, s.width, s.height}, d.solid_brush(0xa03020));
+        });
+        inner->set_preferred_size({30, 40});
+        inner->set_clip(layout::Rect{0, 0, 15, 40});
+        dirty->add(inner);
+        wrapper->add(dirty);
+        auto sibling = std::make_shared<Panel>([](ScopedSurfaceDraw& d, layout::Size s) {
+            d.context()->FillRectangle({0, 0, s.width, s.height}, d.solid_brush(0x20a040));
+        });
+        sibling->set_preferred_size({30, 40});
+        container->add(wrapper);
+        container->add(sibling);
+        ElementTree clipTree(container);
+        clipTree.set_viewport({80, 40});
+        clipTree.update_layout();
+        {
+            ScopedSurfaceDraw draw(surface, graphics, 192);
+            clipTree.paint(draw);
+            draw.finish();
+        }
+        app.commit();
+        // Scale is 2.0 (192 DPI): paint_over at [0..8] -> px [0..16], inner clipped to [0..15] -> px [0..30],
+        // [15..30] transparent -> px [30..60], sibling at [30..60] -> px [60..120].
+        require(testing::matches(testing::surface_pixel(app, surface, 4, 4), 0x2040a0),
+            "paint_over did not receive a clean element transform");
+        require(testing::matches(testing::surface_pixel(app, surface, 24, 4), 0xa03020),
+            "Child did not receive a clean transform after parent paint mutated it");
+        require(testing::surface_pixel(app, surface, 40, 4).a == 0,
+            "Narrowing child clip was skipped");
+        require(testing::matches(testing::surface_pixel(app, surface, 70, 4), 0x20a040),
+            "Sibling transform leaked from earlier subtree");
     }
     app.close();
     return 0;
