@@ -365,6 +365,15 @@ int layout_hooks(const testing::Options&) {
     tree.update_layout();
     require(target->focused() && tree.focused() == target.get(), "A focus move from a layout hook was lost");
 
+    // Clearing focus from a layout hook cancels an earlier hook's deferred focus request.
+    tree.focus(nullptr);
+    watcher->hook = [&] {
+        (void)tree.focus(target.get());
+        (void)tree.focus(nullptr);
+    };
+    watcher->set_preferred_size({30, 14});
+    tree.update_layout();
+    require(!target->focused() && tree.focused() == nullptr, "focus(nullptr) during layout kept an earlier pending focus");
 
     // A hook that never lets layout settle: update_layout still returns.
     float height = 10;

@@ -230,6 +230,7 @@ bool ElementTree::focus(Element* element) {
         pendingFocus_ = next;
         return true;
     }
+    pendingFocus_.reset();
     if (element) {
         update_layout(); // A hover callback may remove or disable the prospective focus.
         if (element->tree_ != this || !element->focusable_ || !element->enabled() ||
