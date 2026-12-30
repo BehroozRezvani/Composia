@@ -302,6 +302,8 @@ an intermediate checkout should assign the wheel fields by name.
   until returning onscreen.
 - Wrapped `Text` caches its last measured width so same-width relayouts avoid
   redundant DirectWrite re-shaping and alignment changes.
+- `Signal::emit` prunes disconnected slots before dispatch so disconnecting back
+  to one listener immediately restores the zero-allocation single-listener path.
 - Disconnecting `Window::on_key_preview` or `Window::on_key_unhandled` now
   releases captured objects once active callbacks return, matching `Signal`.
 - `Picker::set_popup_tokens` and `Picker::open_window` now style the popup

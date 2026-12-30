@@ -151,6 +151,26 @@ int signals(const testing::Options&) {
     require(observedPayload.expired(), "A surviving connection kept a destroyed signal's captures alive");
     destroy.disconnect();
 
+    // Disconnecting down to one listener then emitting must keep working across nested emissions
+    // and destruction during emission.
+    {
+        auto pruned = std::make_unique<Signal<bool>>();
+        int runs{};
+        auto keep = pruned->connect([&](bool nested) {
+            ++runs;
+            if (nested) { pruned->emit(false); }
+        });
+        auto dropped = pruned->connect([&](bool) { runs += 100; });
+        dropped.disconnect();
+        pruned->emit(true);
+        require(runs == 2, "Pruning dead slots broke nested single-listener emission");
+        auto killer = pruned->connect([&](bool) { pruned.reset(); });
+        keep.disconnect();
+        pruned->emit(false);
+        require(!pruned && runs == 2, "Pruning dead slots failed when callback destroyed signal");
+        killer.disconnect();
+    }
+
     auto lifetime = std::make_unique<Lifetime>();
     const auto alive = lifetime->watch();
     int total{};

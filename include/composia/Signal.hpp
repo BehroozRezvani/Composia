@@ -63,6 +63,12 @@ public:
     // throws, and the first exception is rethrown afterwards.
     void emit(Args... args) {
         if (slots_.empty()) { return; }
+        if (slots_.size() == 1) {
+            if (!slots_.front()->active) { slots_.clear(); return; }
+        } else {
+            std::erase_if(slots_, [](const auto& slot) { return !slot->active; });
+            if (slots_.empty()) { return; }
+        }
         std::exception_ptr firstError;
         const auto invoke = [&](const auto& slot) {
             if (!slot->active) { return; }
