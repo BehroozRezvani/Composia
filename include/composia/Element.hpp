@@ -296,6 +296,7 @@ private:
     friend class ElementWindow;
     friend class HostedWindow;
     friend class HostedVisual;
+    friend struct ElementAutomation;
     friend struct ElementProvider;
     void release_window() noexcept;
     Element* next_focus_from(Element*, bool backwards, bool wrap);

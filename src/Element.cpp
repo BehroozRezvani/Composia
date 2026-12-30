@@ -103,7 +103,7 @@ void Element::insert(std::size_t index, std::shared_ptr<Element> child) {
     orderDirty_ = true;
     // A reattached subtree can already have the exact box it will receive in this parent.
     child->invalidate();
-    mark_layout(true);
+    mark_layout(layout_.kind != ElementLayout::Kind::canvas);
     ElementAutomation::reconcile_selection(*this, child.get());
     ElementAutomation::structure(*this);
 }
@@ -138,7 +138,7 @@ void Element::remove(Element& child) {
     children_.erase(children_.begin() + index);
     for (auto i = index; i < children_.size(); ++i) { children_[i]->siblingIndex_ = i; }
     orderDirty_ = true;
-    mark_layout(true);
+    mark_layout(layout_.kind != ElementLayout::Kind::canvas);
     ElementAutomation::reconcile_selection(*this);
     ElementAutomation::structure(*this);
 }
@@ -352,6 +352,8 @@ void Element::invalidate(Rect r) {
 void Element::mark_layout(bool measure) {
     ElementAutomation::geometry_changed(*this);
     for (auto* p = this; p; p = p->parent_) {
+        // A canvas supplies its own extent; child changes only need re-arrangement.
+        if (p != this && p->layout_.kind == ElementLayout::Kind::canvas) { measure = false; }
         if (p->arrangeDirty_ && (!measure || p->measureDirty_)) { break; }
         p->arrangeDirty_ = true;
         if (measure) { p->measureDirty_ = true; }

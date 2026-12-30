@@ -436,7 +436,7 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
             root->refreshing = true;
             root->refresh();
             root->refreshing = false;
-            if (root->window && (root->geometryDirty || root->focusDirty)) { tree_.schedule(); }
+            if (root->window && root->has_pending()) { tree_.schedule(); }
         }
         return 0;
     }

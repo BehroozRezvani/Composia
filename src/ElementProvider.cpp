@@ -96,8 +96,11 @@ void ElementProvider::refresh(const WindowMetrics& frame) {
     if (old.offscreen != last.offscreen) {
         changed(UIA_IsOffscreenPropertyId, boolean(old.offscreen), boolean(last.offscreen));
     }
-    if (old.rect.left != last.rect.left || old.rect.top != last.rect.top || old.rect.width != last.rect.width ||
-        old.rect.height != last.rect.height) {
+    if (old.offscreen && last.offscreen) {
+        // Keep the last published rectangle so returning onscreen reports any move made while hidden.
+        last.rect = old.rect;
+    } else if (old.rect.left != last.rect.left || old.rect.top != last.rect.top ||
+               old.rect.width != last.rect.width || old.rect.height != last.rect.height) {
         wil::unique_variant bounds;
         if (SUCCEEDED(rectangle(last.rect, bounds.addressof()))) {
             changed(UIA_BoundingRectanglePropertyId, {}, bounds);

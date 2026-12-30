@@ -293,6 +293,13 @@ an intermediate checkout should assign the wheel fields by name.
 - `ScrollView` (and `List`) hover and scrollbar transitions now invalidate only
   the scrollbar gutter rather than the entire viewport when no background,
   overlay or custom scrollbar renderer is installed.
+- Child mutations and measurement changes inside `ElementLayout::Kind::canvas`
+  containers no longer re-measure ancestor layouts (a `Kind::canvas` subclass
+  whose `measure_content` depends on its children should call
+  `invalidate_measure()` explicitly); UI Automation structure change events
+  coalesce per update and flush before focus or menu events, and
+  offscreen-to-offscreen peers skip redundant `BoundingRectangle` notifications
+  until returning onscreen.
 - Disconnecting `Window::on_key_preview` or `Window::on_key_unhandled` now
   releases captured objects once active callbacks return, matching `Signal`.
 - `Picker::set_popup_tokens` and `Picker::open_window` now style the popup

@@ -31,6 +31,7 @@ struct ElementAutomation
     static void value_changed(Element&, PROPERTYID);
     static HRESULT metadata(Element&, PROPERTYID, VARIANT*);
     static void geometry_changed(Element&) noexcept;
+    void flush_structure() noexcept;
     void refresh() noexcept;
     static Element* selection_owner(Element&) noexcept;
     static std::vector<Element*> selected_items(Element&);
@@ -40,6 +41,11 @@ struct ElementAutomation
     bool geometryDirty{};
     bool refreshing{};
     bool focusDirty{};
+    bool rootStructureDirty{};
+    std::vector<std::weak_ptr<Element>> structureDirty;
+    [[nodiscard]] bool has_pending() const noexcept {
+        return geometryDirty || focusDirty || rootStructureDirty || !structureDirty.empty();
+    }
     wil::com_ptr<IRawElementProviderSimple> lastFocus;
     unsigned valueClients{};
     static bool wants_value(ElementWindow& w) noexcept {

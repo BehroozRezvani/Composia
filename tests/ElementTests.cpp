@@ -813,6 +813,28 @@ int damage(const testing::Options&) {
     list->add(moved);
     tree.update_layout();
     require(moved->parent() == list.get() && moved->bounds().y == 20470, "Detached element could not be reused");
+
+    // Mutating children inside a Kind::canvas must arrange them without dirtying ancestor measurement.
+    auto outer = std::make_shared<Probe>(ElementLayout{Kind::stack});
+    auto canvas = std::make_shared<Probe>(ElementLayout{Kind::canvas});
+    canvas->set_preferred_size({80, 40});
+    outer->add(canvas);
+    ElementTree canvasTree(outer);
+    canvasTree.set_viewport({80, 40});
+    canvasTree.update_layout();
+    const unsigned outerMeasures = outer->measures;
+    const unsigned canvasMeasures = canvas->measures;
+    auto item = leaf(30, 12);
+    item->set_offset({5, 7});
+    canvas->add(item);
+    canvasTree.update_layout();
+    require(outer->measures == outerMeasures && canvas->measures == canvasMeasures,
+        "Adding a child to a Kind::canvas dirtied ancestor measurement");
+    require(same(item->bounds(), {5, 7, 30, 12}), "Added canvas child was not arranged");
+    canvas->remove(*item);
+    canvasTree.update_layout();
+    require(outer->measures == outerMeasures && canvas->measures == canvasMeasures,
+        "Removing a child from a Kind::canvas dirtied ancestor measurement");
     return 0;
 }
 

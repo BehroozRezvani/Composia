@@ -7,6 +7,7 @@
 #include "support/TestSupport.hpp"
 #include <algorithm>
 #include <limits>
+#include <mutex>
 #include <thread>
 
 using namespace composia;
@@ -935,6 +936,180 @@ int relations(const testing::Options& options) {
             count = 0;
             if (controlled) { THROW_IF_FAILED(controlled->get_Length(&count)); }
             require(count == 0, "A relationship outlived the window of its element");
+
+            // Multiple child insertions in one update coalesce to the same StructureChanged count as one,
+            // structure changes flush before synchronous FocusChanged, and moving a hidden window
+            // suppresses offscreen BoundingRectangle updates until the window is shown again.
+            struct EventRecorder : winrt::implements<EventRecorder,
+                IUIAutomationStructureChangedEventHandler,
+                IUIAutomationFocusChangedEventHandler,
+                IUIAutomationPropertyChangedEventHandler> {
+                std::mutex lock;
+                std::string order;
+                int structureEvents{};
+                int boundsEvents{};
+                std::optional<double> lastLeft;
+                std::optional<bool> lastOffscreen;
+                std::wstring lastName;
+                wil::unique_event sentinel{wil::EventOptions::ManualReset};
+                wil::unique_event structureSeen{wil::EventOptions::ManualReset};
+                wil::unique_event focused{wil::EventOptions::ManualReset};
+                wil::unique_event offscreenChanged{wil::EventOptions::ManualReset};
+                wil::unique_event boundsChanged{wil::EventOptions::ManualReset};
+                HRESULT STDMETHODCALLTYPE HandleStructureChangedEvent(
+                    IUIAutomationElement*, StructureChangeType type, SAFEARRAY*) noexcept override {
+                    if (type == StructureChangeType_ChildrenInvalidated) {
+                        std::lock_guard g(lock);
+                        ++structureEvents;
+                        order.push_back('S');
+                        structureSeen.SetEvent();
+                    }
+                    return S_OK;
+                }
+                HRESULT STDMETHODCALLTYPE HandleFocusChangedEvent(IUIAutomationElement* sender) noexcept override {
+                    if (!sender) { return S_OK; }
+                    wil::unique_bstr id;
+                    if (SUCCEEDED(sender->get_CurrentAutomationId(id.put())) && id &&
+                        std::wstring_view{id.get()} == L"focus-new") {
+                        std::lock_guard g(lock);
+                        order.push_back('F');
+                        focused.SetEvent();
+                    }
+                    return S_OK;
+                }
+                HRESULT STDMETHODCALLTYPE HandlePropertyChangedEvent(
+                    IUIAutomationElement*, PROPERTYID id, VARIANT value) noexcept override {
+                    std::lock_guard g(lock);
+                    if (id == UIA_NamePropertyId && value.vt == VT_BSTR && value.bstrVal) {
+                        lastName = value.bstrVal;
+                        sentinel.SetEvent();
+                    } else if (id == UIA_IsOffscreenPropertyId && value.vt == VT_BOOL) {
+                        lastOffscreen = value.boolVal == VARIANT_TRUE;
+                        offscreenChanged.SetEvent();
+                    } else if (id == UIA_BoundingRectanglePropertyId && value.vt == (VT_ARRAY | VT_R8) && value.parray) {
+                        double* coords{};
+                        if (SUCCEEDED(SafeArrayAccessData(value.parray, reinterpret_cast<void**>(&coords)))) {
+                            lastLeft = coords[0];
+                            SafeArrayUnaccessData(value.parray);
+                        }
+                        ++boundsEvents;
+                        boundsChanged.SetEvent();
+                    }
+                    return S_OK;
+                }
+            };
+            auto recorder = winrt::make_self<EventRecorder>();
+            PROPERTYID watchedProps[] = {UIA_NamePropertyId, UIA_IsOffscreenPropertyId, UIA_BoundingRectanglePropertyId};
+            THROW_IF_FAILED(client->AddStructureChangedEventHandler(node.get(), TreeScope_Element, nullptr, recorder.get()));
+            THROW_IF_FAILED(client->AddFocusChangedEventHandler(nullptr, recorder.get()));
+            THROW_IF_FAILED(client->AddPropertyChangedEventHandlerNativeArray(
+                node.get(), TreeScope_Element, nullptr, recorder.get(), watchedProps, static_cast<int>(std::size(watchedProps))));
+            auto unhook = wil::scope_exit([&] {
+                client->RemovePropertyChangedEventHandler(node.get(), recorder.get());
+                client->RemoveFocusChangedEventHandler(recorder.get());
+                client->RemoveStructureChangedEventHandler(node.get(), recorder.get());
+            });
+            const auto run_on_ui = [&](auto fn) {
+                auto done = std::make_shared<wil::unique_event>(wil::EventOptions::ManualReset);
+                require(app.post([f = std::move(fn), done]() mutable {
+                    f();
+                    done->SetEvent();
+                }), "Could not post work to the UI thread");
+                require(WaitForSingleObject(done->get(), 5000) == WAIT_OBJECT_0, "UI thread work timed out");
+            };
+            const auto drain_uia = [&](std::wstring tag) {
+                recorder->sentinel.ResetEvent();
+                run_on_ui([&trigger, &first, tag]() {
+                    // Drain any queued ElementWindow update message first, then raise a Name sentinel.
+                    MSG msg{};
+                    while (PeekMessageW(&msg, first.hwnd(), 0xC000, 0xFFFF, PM_REMOVE)) { DispatchMessageW(&msg); }
+                    auto info = *trigger->accessibility();
+                    info.name = tag;
+                    trigger->set_accessibility(std::move(info));
+                });
+                require(WaitForSingleObject(recorder->sentinel.get(), 5000) == WAIT_OBJECT_0,
+                    "UIA sentinel event did not arrive");
+            };
+            // Adding a focusable child and immediately focusing it must flush StructureChanged before FocusChanged.
+            {
+                std::lock_guard g(recorder->lock);
+                recorder->order.clear();
+            }
+            recorder->focused.ResetEvent();
+            run_on_ui([&app, &trigger, &first]() {
+                auto added = std::make_shared<Row>(app, L"Focused item", UIA_ListItemControlTypeId, L"focus-new");
+                added->set_focusable(true);
+                trigger->add(added);
+                first.focus();
+                require(first.focus_element(*added), "Newly added child did not take focus");
+            });
+            require(WaitForSingleObject(recorder->focused.get(), 5000) == WAIT_OBJECT_0,
+                "FocusChanged did not arrive for newly added child");
+            drain_uia(L"Trigger-focus");
+            {
+                std::lock_guard g(recorder->lock);
+                const auto sPos = recorder->order.find('S');
+                const auto fPos = recorder->order.find('F');
+                require(sPos != std::string::npos && fPos != std::string::npos && sPos < fPos,
+                    ("Expected StructureChanged before FocusChanged, observed order: " + recorder->order).c_str());
+            }
+
+            // Multiple child insertions in one update coalesce instead of firing per child.
+            {
+                std::lock_guard g(recorder->lock);
+                recorder->structureEvents = 0;
+            }
+            recorder->structureSeen.ResetEvent();
+            run_on_ui([&app, &trigger]() {
+                for (int i = 0; i < 20; ++i) {
+                    trigger->add(std::make_shared<Row>(app, L"Item " + std::to_wstring(i), UIA_ListItemControlTypeId,
+                        L"item-" + std::to_wstring(i)));
+                }
+            });
+            require(WaitForSingleObject(recorder->structureSeen.get(), 5000) == WAIT_OBJECT_0,
+                "Coalesced StructureChanged event did not arrive");
+            drain_uia(L"Trigger-batch");
+            {
+                std::lock_guard g(recorder->lock);
+                require(recorder->structureEvents > 0 && recorder->structureEvents < 8,
+                    ("Expected coalesced StructureChanged events for 20 insertions, got " +
+                     std::to_string(recorder->structureEvents)).c_str());
+            }
+
+            // Moving a hidden window must not raise BoundingRectangle while hidden, and must report
+            // the moved coordinates once shown again.
+            RECT initialRect{};
+            THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(hwnd, &initialRect));
+            recorder->offscreenChanged.ResetEvent();
+            run_on_ui([&first]() { ShowWindow(first.hwnd(), SW_HIDE); });
+            drain_uia(L"Trigger-hide");
+            require(WaitForSingleObject(recorder->offscreenChanged.get(), 5000) == WAIT_OBJECT_0,
+                "Hiding window did not raise IsOffscreen");
+            {
+                std::lock_guard g(recorder->lock);
+                recorder->boundsEvents = 0;
+            }
+            run_on_ui([&first, initialRect]() {
+                THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(first.hwnd(), nullptr,
+                    initialRect.left + 40, initialRect.top + 30, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+            });
+            drain_uia(L"Trigger-hidden-move");
+            {
+                std::lock_guard g(recorder->lock);
+                require(recorder->boundsEvents == 0,
+                    "Moving a hidden window raised offscreen-to-offscreen BoundingRectangle");
+            }
+            recorder->offscreenChanged.ResetEvent();
+            recorder->boundsChanged.ResetEvent();
+            run_on_ui([&first]() { ShowWindow(first.hwnd(), SW_SHOWNOACTIVATE); });
+            drain_uia(L"Trigger-show");
+            require(WaitForSingleObject(recorder->boundsChanged.get(), 5000) == WAIT_OBJECT_0,
+                "Showing a window moved while hidden did not publish updated BoundingRectangle");
+            {
+                std::lock_guard g(recorder->lock);
+                require(recorder->lastLeft && std::abs(*recorder->lastLeft - (initialRect.left + 40)) < 20,
+                    "Published BoundingRectangle after show did not reflect the hidden move");
+            }
         } catch (...) { error = std::current_exception(); }
         PostMessageW(hwnd, WM_CLOSE, 0, 0);
     });

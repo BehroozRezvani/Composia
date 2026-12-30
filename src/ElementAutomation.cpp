@@ -40,6 +40,8 @@ void ElementAutomation::disconnect(ElementWindow& w) noexcept {
     if (auto root = std::move(w.automation_)) {
         root->window = nullptr;
         root->lastFocus.reset();
+        root->structureDirty.clear();
+        root->rootStructureDirty = false;
         for (auto& [element, peer] : root->nodes) {
             peer->element = nullptr;
             UiaDisconnectProvider(peer.get());
@@ -53,7 +55,10 @@ void ElementAutomation::disconnect(ElementWindow& w) noexcept {
 }
 void ElementAutomation::menu_event(ElementWindow& w, EVENTID id) noexcept {
     try {
-        if (!w.automation_ || w.automation_provider() != w.automation_.get() || !UiaClientsAreListening()) { return; }
+        const auto root = w.automation_;
+        if (!root || w.automation_provider() != root.get() || !UiaClientsAreListening()) { return; }
+        root->flush_structure();
+        if (!root->window || w.automation_provider() != root.get()) { return; }
         const auto find = [](const auto& self, Element& e) -> Element* {
             if (e.accessibility() && e.accessibility()->controlType == UIA_MenuControlTypeId) { return &e; }
             for (const auto& child : e.children()) {
@@ -188,10 +193,17 @@ void ElementAutomation::structure(Element& e, bool hostRoot) noexcept {
         while (p && !exposed(*p)) {
             p = p->parent();
         }
-        auto provider = p ? simple(*p) : wil::com_ptr<IRawElementProviderSimple>(w->automation_.get());
-        if (provider) {
-            UiaRaiseStructureChangedEvent(provider.get(), StructureChangeType_ChildrenInvalidated, nullptr, 0);
+        if (p) {
+            if (auto ref = w->elements().reference(p)) {
+                auto& pending = w->automation_->structureDirty;
+                if (std::ranges::none_of(pending, [p](const auto& item) { return item.lock().get() == p; })) {
+                    pending.push_back(std::move(ref));
+                }
+            }
+        } else {
+            w->automation_->rootStructureDirty = true;
         }
+        w->elements().schedule();
     } catch (...) { LOG_CAUGHT_EXCEPTION(); }
 }
 wil::com_ptr<IRawElementProviderSimple> ElementAutomation::focus_target(Element& e) {
@@ -224,6 +236,8 @@ void ElementAutomation::focus_changed(ElementWindow& w) noexcept {
         attach(w);
         const auto root = w.automation_;
         if (!root) { return; }
+        root->flush_structure();
+        if (!root->window) { return; }
         // A focus callback can redirect the keyboard before an earlier change unwinds.
         auto* owner = w.focused() ? w.elements().focused() : nullptr;
         root->focusDirty = false;
@@ -246,9 +260,30 @@ void ElementAutomation::focus_changed(ElementWindow& w) noexcept {
         if (next && current()) { publish(next.get(), true); }
     } catch (...) { LOG_CAUGHT_EXCEPTION(); }
 }
+void ElementAutomation::flush_structure() noexcept {
+    const bool rootStructure = std::exchange(rootStructureDirty, false);
+    auto pendingStructure = std::exchange(structureDirty, {});
+    if ((!rootStructure && pendingStructure.empty()) || !window || !UiaClientsAreListening()) { return; }
+    if (rootStructure) {
+        try {
+            UiaRaiseStructureChangedEvent(this, StructureChangeType_ChildrenInvalidated, nullptr, 0);
+        } catch (...) { LOG_CAUGHT_EXCEPTION(); }
+    }
+    for (const auto& weak : pendingStructure) {
+        if (!window) { break; }
+        try {
+            if (const auto elem = weak.lock(); elem && elem->host_window() == window && exposed(*elem)) {
+                if (auto provider = simple(*elem)) {
+                    UiaRaiseStructureChangedEvent(provider.get(), StructureChangeType_ChildrenInvalidated, nullptr, 0);
+                }
+            }
+        } catch (...) { LOG_CAUGHT_EXCEPTION(); }
+    }
+}
 void ElementAutomation::refresh() noexcept {
+    flush_structure();
     // Publish after layout so a keyboard jump can realize its destination first.
-    if (std::exchange(focusDirty, false)) { focus_changed(*window); }
+    if (window && std::exchange(focusDirty, false)) { focus_changed(*window); }
     if (!window || !std::exchange(geometryDirty, false) || nodes.empty() || !UiaClientsAreListening()) { return; }
     try {
         // A focus callback can change the layout. Publishing geometry can detach other peers.
