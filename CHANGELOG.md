@@ -280,6 +280,9 @@ an intermediate checkout should assign the wheel fields by name.
 - Constructing a `Window` after `Application::close()`, or failing after
   `CreateWindowExW`, no longer dispatches `WM_DESTROY` into destroyed window
   members during constructor unwinding.
+- `List::index_at` and row height updates in a variable-height list no longer
+  step past the last row when floating-point rounding reaches the total height
+  during a row animation.
 - Padding now keeps scrolling content inside its viewport. Paging, hit testing and
   context menus use the same inset as the rows.
 - Clicking a dropdown row that stays open now raises one choice per click.

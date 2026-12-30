@@ -406,7 +406,7 @@ std::size_t List::rows_before(double y) const noexcept {
 List::Index List::row_at(double y) const noexcept {
     if (y < 0 || y >= top(items_.count)) { return std::nullopt; }
     if (animation_ && y >= animation_->top + animation_->revealed) { y += animation_->height - animation_->revealed; }
-    if (heights_) { return heights_->index(y); }
+    if (heights_) { return std::min(items_.count - 1, heights_->index(y)); }
     return std::min(items_.count - 1, static_cast<std::size_t>(y / rowHeight_));
 }
 

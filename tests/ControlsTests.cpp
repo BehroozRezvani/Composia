@@ -2606,6 +2606,25 @@ int disclosure(const testing::Options&) {
     list->set_items(ui::Items::strings({L"New"}));
     tree.update_layout();
     require(list->row_bounds(0).height == 32 && list->realized_count() == 1, "Replacement inherited a clip");
+
+    // Near the end of a variable-height list with a large folded range, adding the hidden extent
+    // back can round up to the total height; hit testing and height updates must stay in bounds.
+    constexpr std::size_t count = 1001;
+    std::vector<float> heights(count, 1000.f);
+    heights.back() = 100.f;
+    ui::Items variable{count, [](std::size_t i) { return std::to_wstring(i); }};
+    variable.height = [&](std::size_t i) { return heights[i]; };
+    auto clamped = std::make_shared<ui::List>(L"Clamped", variable, 32, 0);
+    ElementTree clampedTree(clamped);
+    clampedTree.set_viewport({200, 1e-11f});
+    clampedTree.update_layout();
+    clamped->animate_rows({0, count - 1}, false, std::chrono::milliseconds{0}, {});
+    clampedTree.update_layout();
+    clamped->set_scroll_offset(clamped->scroll_limit());
+    clampedTree.update_layout();
+    require(clamped->index_at({10, 0}) == count - 1, "Variable-height index_at returned an out-of-bounds index");
+    heights.back() = 120.f;
+    require(clamped->refresh_heights({count - 1, count}), "refresh_heights failed near the folded end");
     return 0;
 }
 
