@@ -180,6 +180,12 @@ LRESULT TextBox::Host::send(UINT msg, WPARAM w, LPARAM l) const {
     return result;
 }
 
+POINT TextBox::Host::scroll_position() const {
+    POINT point{};
+    send(EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&point));
+    return point;
+}
+
 std::optional<LRESULT> TextBox::Host::input(UINT msg, WPARAM w, LPARAM l) {
     LRESULT result{};
     auto hr = engine->TxSendMessage(msg, w, l, &result);
@@ -409,7 +415,11 @@ HRESULT TextBox::Host::TxGetPropertyBits(DWORD mask, DWORD* bits) {
 }
 HRESULT TextBox::Host::TxNotify(DWORD code, void*) {
     wil::com_ptr<Host> self = this;
-    if (code == EN_CHANGE || code == EN_SELCHANGE || code == EN_VSCROLL || code == EN_HSCROLL) { invalidate(); }
+    // Only the first selection notification belongs to the move. A listener can change it again.
+    const bool caretOnly = code == EN_SELCHANGE && std::exchange(movingCaret, false);
+    if (code == EN_CHANGE || (code == EN_SELCHANGE && !caretOnly) || code == EN_VSCROLL || code == EN_HSCROLL) {
+        invalidate();
+    }
     if (code == EN_CHANGE || code == EN_SELCHANGE) {
         if (replacing) { (code == EN_CHANGE ? replacing->text : replacing->selection) = true; }
         else { notify_edit(code); }

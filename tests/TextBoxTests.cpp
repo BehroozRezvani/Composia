@@ -773,6 +773,13 @@ int view(const testing::Options& options) {
         require(edit->options().wordWrap && wrapped > 80 && range(true).end > range(true).page && range(false).end <= range(false).page,
             "Wrapped text did not fit the width or had no vertical range");
 
+        for (int i = 0; i < 20 && !range(true).position; ++i) {
+            SendMessageW(window.hwnd(), WM_KEYDOWN, VK_DOWN, 1);
+            if (!range(true).position) { flush(window); }
+        }
+        require(range(true).position && window.elements().take_dirty_bounds().value_or(layout::Rect{}).height ==
+                edit->bounds().height, "Scrolling with the caret did not repaint the view");
+        edit->select(0, 0);
         edit->replace_selection(L"X");
         edit->set_word_wrap(false);
         require(lines() == 41 && range(false).end > range(false).page && edit->can_undo() && edit->text().starts_with(L"XA line"),
@@ -823,14 +830,17 @@ int view(const testing::Options& options) {
         require(moves == 1 && changes == 0, "Two selections in a row were not reported once");
         SendMessageW(window.hwnd(), WM_KEYDOWN, VK_RIGHT, 1);
         settle();
-        require(moves == 2, "Moving the caret with the keyboard was not reported");
+        require(moves == 2, "Collapsing the selection was not reported");
+        SendMessageW(window.hwnd(), WM_KEYDOWN, VK_RIGHT, 1);
+        settle();
+        require(moves == 3 && !changes, "A caret-only move was not reported once");
         edit->replace_selection(L"word");
         settle();
-        require(moves == 3 && changes == 1, "An edit did not report the text and the caret once each");
+        require(moves == 4 && changes == 1, "An edit did not report the text and the caret once each");
         moved.disconnect();
         edit->select(0, 0);
         settle();
-        require(moves == 3, "A disconnected selection callback ran");
+        require(moves == 4, "A disconnected selection callback ran");
     }
     app.close();
     return 0;
@@ -838,6 +848,45 @@ int view(const testing::Options& options) {
 
 int rendering(const testing::Options& options) {
     Application app{options.warp};
+    {
+        // A move between insertion points repaints the old and new caret, not the whole page.
+        auto field = std::make_shared<TextBox>(TextBox::Options{.name = L"Notes", .multiline = true,
+            .fontSize = 24, .foreground = 0, .background = RGB(255, 255, 255)}, L"        Text");
+        ElementWindow window{app, L"Caret", 500, 300, field};
+        window.show(SW_SHOWNOACTIVATE);
+        require(window.focus_element(*field), "The editor could not take focus");
+        testing::reset_keyboard();
+        field->select(1, 1);
+        flush(window);
+        SendMessageW(window.hwnd(), WM_KEYDOWN, VK_RIGHT, 1);   // Show keyboard focus cues first.
+        flush(window);
+        const auto old = field->caret_bounds();
+        const auto move = [&] {
+            SendMessageW(window.hwnd(), WM_KEYDOWN, VK_RIGHT, 1);
+            return window.elements().take_dirty_bounds().value_or(layout::Rect{});
+        };
+        const auto damage = move();
+        const auto now = field->caret_bounds();
+        require(now.x > old.x && damage.x <= old.x && damage.x + damage.width >= now.x + now.width &&
+                damage.height > 0 && damage.height < field->bounds().height, "A caret move did not limit its repaint");
+        window.invalidate(damage);
+        flush(window);
+        const auto ink = [&](layout::Rect r) {
+            return testing::surface_pixel(app, window.composition_target().surface(),
+                LONG((r.x + r.width / 2) * window.scale()), LONG((r.y + r.height / 2) * window.scale())).r;
+        };
+        require(ink(old) > 200 && ink(now) < 128, "The partial paint left the wrong caret");
+        BYTE keys[256]{};
+        keys[VK_SHIFT] = 0x80;
+        THROW_IF_WIN32_BOOL_FALSE(SetKeyboardState(keys));
+        require(move().height == field->bounds().height, "Extending a selection missed its highlight");
+        testing::reset_keyboard();
+        flush(window);
+        require(move().height == field->bounds().height, "Collapsing a selection missed its highlight");
+        field->set_painter([](ScopedSurfaceDraw& draw, TextBox& box) { box.draw_text(draw); });
+        flush(window);
+        require(move().height == field->bounds().height, "Custom editor chrome missed a selection change");
+    }
     {
         // At 125%, a whole-pixel change of atlas offset can be a fractional DIP.
         using namespace winrt::Windows::Graphics::DirectX;

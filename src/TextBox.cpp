@@ -161,8 +161,7 @@ void TextBox::set_word_wrap(bool value) {
     if (!options_.multiline) { return; }
     if (value) {
         // Rich Edit keeps the sideways offset, which wrapped text has no way to undo.
-        POINT at{};
-        host_->send(EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&at));
+        auto at = host_->scroll_position();
         at.x = 0;
         host_->send(EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&at));
     }
@@ -340,6 +339,23 @@ bool TextBox::on_key(const KeyEvent& e) {
     if (e.key == VK_RETURN && !options_.multiline) { return composes(); }
     const bool own = e.down && (edits(e, options_) || (!options_.readOnly && types(e)) || composes());
     if (e.alt) { return own; }
+    if (e.down && e.key >= VK_LEFT && e.key <= VK_DOWN && !e.shift && !e.control &&
+        options_.multiline && !options_.richText && !options_.passwordChar && !painter_ &&
+        host_->active && !host_->movingCaret && !composing()) {
+        // The host already invalidates both caret rectangles. Only a selection or scrolling
+        // needs more damage for an ordinary arrow key in a plain editor.
+        const auto range = selection();
+        if (range.start == range.end) {
+            const auto before = host_->scroll_position();
+            host_->movingCaret = true;
+            const auto reset = wil::scope_exit([&] { host_->movingCaret = false; });
+            host_->input(WM_KEYDOWN, e.key, e.keyData);
+            const auto after = host_->scroll_position();
+            const auto moved = selection();
+            if (moved.start != moved.end || before.x != after.x || before.y != after.y) { invalidate(); }
+            return true;
+        }
+    }
     return host_->input(e.down ? WM_KEYDOWN : WM_KEYUP, e.key, e.keyData).has_value() || own;
 }
 bool TextBox::on_pointer(const PointerEvent& e) {
@@ -349,13 +365,12 @@ bool TextBox::on_pointer(const PointerEvent& e) {
     if (e.kind == PointerEvent::Kind::wheel) {
         POINT p{std::lround(e.position.x), std::lround(e.position.y)};
         if (!host_->TxClientToScreen(&p)) { return false; }
-        POINT before{}, after{};
-        host_->send(EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&before));
+        const auto before = host_->scroll_position();
         host_->input(e.wheelAxis == layout::Axis::vertical ? WM_MOUSEWHEEL : WM_MOUSEHWHEEL,
                      MAKEWPARAM(keys, std::lround(e.wheelDelta * WHEEL_DELTA *
                                                   (e.wheelAxis == layout::Axis::vertical ? 1 : -1))),
                      MAKELPARAM(p.x, p.y));
-        host_->send(EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&after));
+        const auto after = host_->scroll_position();
         return before.x != after.x || before.y != after.y;
     }
     if (e.kind == PointerEvent::Kind::move) {

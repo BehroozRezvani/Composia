@@ -38,6 +38,7 @@ struct TextBox::Host final : ITextHost2,
     std::vector<Selection> visible_line(ITextRange2&);
     std::vector<layout::Rect> range_rectangles(LONG first, LONG last);
     LRESULT send(UINT, WPARAM = 0, LPARAM = 0) const;
+    POINT scroll_position() const;
     std::optional<LRESULT> input(UINT, WPARAM, LPARAM);
     void focus(bool);
     void invalidate(const RECT* = nullptr) noexcept;
@@ -173,6 +174,7 @@ struct TextBox::Host final : ITextHost2,
     std::map<UINT, std::unique_ptr<Timer>> timers;
     std::unique_ptr<Timer> blinkTimer;
     bool inPlace{}, active{}, captured{}, showCaret{}, caretOn{}, nativeCaret{}, ole{}, changePending{}, selectionPending{};
+    bool movingCaret{};
     // What Rich Edit reported while replace_document runs.
     struct Replaced { bool text{}, selection{}; };
     Replaced* replacing{};
