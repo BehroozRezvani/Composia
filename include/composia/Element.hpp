@@ -173,6 +173,8 @@ protected:
     // Host lifecycle hooks may invalidate paint. Leave tree structure and focus unchanged.
     virtual void on_focus_changed(bool) {}
     virtual void on_detaching() noexcept {}
+    // Drop cached device-dependent resources when the graphics device is replaced.
+    virtual void on_graphics_recreated() noexcept {}
     // Available dimensions can be +infinity. Return finite nonnegative DIPs. Layout and paint
     // hooks must leave the tree structurally unchanged. Input handlers may edit the tree.
     virtual layout::Size measure_content(layout::Size available) const;
@@ -201,6 +203,7 @@ private:
     friend struct ElementProvider;
     virtual std::pair<int, int> automation_position() const { return {}; }
     void attach(ElementTree*) noexcept;
+    void notify_graphics_recreated() noexcept;
     void check_mutation() const;
     bool accessibility_key(const KeyEvent&);
     void enabled_changed();
@@ -259,6 +262,8 @@ public:
     [[nodiscard]] std::optional<layout::Rect> take_dirty_bounds();
     // Reconstructs the entire update_bounds(), including transparent gaps and overlapping layers.
     void paint(ScopedSurfaceDraw&);
+    // Notifies every element in the tree, including collapsed subtrees, to release device-dependent resources.
+    void notify_graphics_recreated() noexcept;
     // Paints an area of the viewport into the whole surface, with the area's top-left corner at
     // the surface's origin: a picture of part of the tree, such as for a snapshot.
     void paint(ScopedSurfaceDraw&, layout::Rect area);

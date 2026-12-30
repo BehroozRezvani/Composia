@@ -556,5 +556,6 @@ void ElementWindow::on_hover(bool inside) {
     }
 }
 void ElementWindow::on_capture_lost() { tree_.release_capture(); }
+void ElementWindow::release_graphics_resources() noexcept { tree_.notify_graphics_recreated(); }
 
 }

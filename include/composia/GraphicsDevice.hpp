@@ -35,6 +35,9 @@ public:
     [[nodiscard]] HANDLE removed_event() const noexcept { return removedEvent_.get(); }
     // Starts at 1 and advances with every replacement.
     [[nodiscard]] std::uint64_t generation() const noexcept { return generation_; }
+    // Process-wide unique token for the current Direct2D device instance; advances on every
+    // creation or replacement so caches can detect another GraphicsDevice without pinning ID2D1Device.
+    [[nodiscard]] std::uint64_t device_token() const noexcept { return deviceToken_; }
     [[nodiscard]] const wil::com_ptr<ID3D11Device5>& d3d_device() const noexcept { return d3d_; }
     [[nodiscard]] const wil::com_ptr<ID3D11DeviceContext>& d3d_context() const noexcept { return d3dContext_; }
     [[nodiscard]] const wil::com_ptr<ID2D1Factory7>& d2d_factory() const noexcept { return d2dFactory_; }
@@ -71,6 +74,7 @@ private:
     bool forceWarp_{};
     mutable bool virtualUpdatePending_{};
     std::uint64_t generation_{};
+    std::uint64_t deviceToken_{};
     Signal<std::uint64_t> recreated_;
 };
 

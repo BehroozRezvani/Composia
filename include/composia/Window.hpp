@@ -279,6 +279,7 @@ private:
     void remember_focus(HWND) noexcept;
     bool restore_focus();
     void notify_destroy();
+    virtual void release_graphics_resources() noexcept {}
     bool preview_key(const KeyEvent&, std::uint64_t press);
     bool unhandled_key(const KeyEvent&, std::uint64_t press);
     [[nodiscard]] bool has_unhandled_key_handlers() const noexcept;

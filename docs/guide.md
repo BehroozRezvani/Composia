@@ -1613,10 +1613,15 @@ through it; call `VirtualSurface::update` and your own drawing inside it.
 Composition graphics device onto them, so visuals and surfaces survive and only their
 content must be drawn again. It prepares the new device and its removal registration
 before switching Composition; if anything fails, nothing changes. On success the
-generation advances, `GraphicsDevice::on_recreated` subscribers and each window's
-`on_graphics_recreated` run, and every window is invalidated. Recreate device-dependent
-objects you own there. Holding a device pointer does not extend its life past a
-replacement.
+generation and `GraphicsDevice::device_token()` advance, `GraphicsDevice::on_recreated`
+subscribers, each `ElementWindow`'s retained elements (`Element::on_graphics_recreated`),
+and each window's `on_graphics_recreated` run, and every window is invalidated.
+A standalone `ElementTree` without an `ElementWindow` should call
+`ElementTree::notify_graphics_recreated()` from its own `GraphicsDevice::on_recreated`
+handler. Retained elements caching Direct2D resources can key them by
+`ScopedSurfaceDraw::device_token()` without holding a strong `ID2D1Device` reference.
+Recreate device-dependent objects you own there. Holding a device pointer does not extend
+its life past a replacement.
 
 ## Errors
 

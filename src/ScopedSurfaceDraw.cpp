@@ -10,7 +10,8 @@ ScopedSurfaceDraw::ScopedSurfaceDraw(const composition::CompositionDrawingSurfac
     const GraphicsDevice& graphics, UINT dpi, const RECT& update) : ScopedSurfaceDraw(surface, graphics, dpi, &update) {}
 
 ScopedSurfaceDraw::ScopedSurfaceDraw(const composition::CompositionDrawingSurface& surface,
-    const GraphicsDevice& graphics, UINT dpi, const RECT* update) : textFactory_(graphics.text_factory()) {
+    const GraphicsDevice& graphics, UINT dpi, const RECT* update)
+    : textFactory_(graphics.text_factory()), deviceToken_(graphics.device_token()) {
     THROW_HR_IF(E_INVALIDARG, dpi == 0);
     virtualSurface_ = static_cast<bool>(surface.try_as<composition::ICompositionVirtualDrawingSurface>());
     const auto native = surface.as<ABI::Windows::UI::Composition::ICompositionDrawingSurfaceInterop>();

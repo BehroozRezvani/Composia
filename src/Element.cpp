@@ -72,6 +72,11 @@ void Element::attach(ElementTree* tree) noexcept {
     for (auto& child : children_) { child->attach(tree); }
 }
 
+void Element::notify_graphics_recreated() noexcept {
+    on_graphics_recreated();
+    for (auto& child : children_) { child->notify_graphics_recreated(); }
+}
+
 void Element::add(std::shared_ptr<Element> child) {
     insert(children_.size(), std::move(child));
 }
@@ -434,6 +439,8 @@ ElementTree::ElementTree(std::shared_ptr<Element> root, std::function<void()> re
 }
 
 ElementTree::~ElementTree() { root_->attach(nullptr); }
+
+void ElementTree::notify_graphics_recreated() noexcept { root_->notify_graphics_recreated(); }
 
 void ElementTree::release_window() noexcept {
     if (!window_) { return; }

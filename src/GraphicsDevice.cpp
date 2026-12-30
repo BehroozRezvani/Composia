@@ -1,5 +1,6 @@
 #include <composia/GraphicsDevice.hpp>
 #include <windows.ui.composition.interop.h>
+#include <atomic>
 #include <string>
 #include "TestHooks.hpp"
 #include "Logging.hpp"
@@ -78,7 +79,9 @@ void GraphicsDevice::recreate() {
     d2d_ = std::move(d2d);
     d2dContext_ = std::move(d2dContext);
     registered_ = true;
+    static std::atomic<std::uint64_t> nextToken{0};
     ++generation_;
+    deviceToken_ = nextToken.fetch_add(1, std::memory_order_relaxed) + 1;
     detail::log(LogLevel::info, "event=graphics_device_created generation=" + std::to_string(generation_) +
         " driver=" + (driver == D3D_DRIVER_TYPE_WARP ? "warp" : "hardware"));
     recreated_.emit(generation_);

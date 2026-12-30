@@ -405,6 +405,7 @@ void Application::notify_graphics_recreated() {
     for (auto window : snapshot) {
         if (std::ranges::find(windows_, window) != windows_.end() && window->hwnd()) {
             try {
+                window->release_graphics_resources();
                 window->on_graphics_recreated();
                 if (std::ranges::find(windows_, window) != windows_.end() && window->hwnd()) { window->invalidate(); }
             } catch (...) { if (!firstError) { firstError = std::current_exception(); } }

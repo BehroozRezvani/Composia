@@ -15,6 +15,12 @@ an intermediate checkout should assign the wheel fields by name.
 
 - `PopupWindow::show_aligned` also accepts an `ElementWindow` and `Element`,
   matching press hit-testing at fractional DPI just as `show_below` does.
+- `Element::on_graphics_recreated` and `ElementTree::notify_graphics_recreated`
+  let retained elements drop device-dependent resources when the graphics device
+  is replaced; `GraphicsDevice::device_token` and
+  `ScopedSurfaceDraw::device_token` identify the active Direct2D device across
+  replacements and distinct `GraphicsDevice` instances without pinning
+  `ID2D1Device`.
 - Derived elements can use `content_viewport()` for the local rectangle inside layout padding.
 - `Window::Frame::extended` gives applications room in the title bar while Windows
   keeps the caption buttons. Use `ElementWindow::set_title_bar` with a retained
@@ -284,6 +290,9 @@ an intermediate checkout should assign the wheel fields by name.
 - `Picker::set_popup_tokens` and `Picker::open_window` now style the popup
   window frame, background and dark mode from the popup's tokens, and match
   fractional-DPI anchor hit-testing when dismissing on the trigger edge.
+- `Image` now drops its Direct2D bitmap when detached or when the graphics
+  device is recreated, so detached, collapsed or offscreen images no longer pin
+  a replaced `ID2D1Device`.
 - Constructing a `Window` after `Application::close()`, or failing after
   `CreateWindowExW`, no longer dispatches `WM_DESTROY` into destroyed window
   members during constructor unwinding.

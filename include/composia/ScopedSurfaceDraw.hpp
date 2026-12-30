@@ -40,6 +40,9 @@ public:
     // The area being updated, in the context's initial coordinates (surface DIPs): the update
     // rectangle, or the whole surface. Painters can skip anything outside it.
     [[nodiscard]] const D2D1_RECT_F& update_bounds() const noexcept { return bounds_; }
+    // Process-wide token for the Direct2D device active when this scope opened; changes on
+    // replacement or another GraphicsDevice without pinning ID2D1Device.
+    [[nodiscard]] std::uint64_t device_token() const noexcept { return deviceToken_; }
     // A solid brush owned by this scope, created once per color and valid until finish(). It
     // belongs to the current device, so nothing outlives a device replacement. Do not change its
     // color; ask for another brush instead.
@@ -58,6 +61,7 @@ private:
     std::vector<std::pair<D2D1_COLOR_F, wil::com_ptr<ID2D1SolidColorBrush>>> brushes_;
     D2D1_RECT_F bounds_{};
     POINT offset_{};
+    std::uint64_t deviceToken_{};
     bool drawing_{};
     bool clipped_{};
     bool virtualSurface_{};

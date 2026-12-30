@@ -37,17 +37,26 @@ layout::Size Image::measure_content(layout::Size available) const {
     return {preferred.width ? preferred.width : size.width, preferred.height ? preferred.height : size.height};
 }
 
+void Image::on_detaching() noexcept {
+    bitmap_.reset();
+    deviceToken_ = 0;
+}
+
+void Image::on_graphics_recreated() noexcept {
+    bitmap_.reset();
+    deviceToken_ = 0;
+}
+
 void Image::paint(ScopedSurfaceDraw& draw) {
     auto* dc = draw.context().get();
-    wil::com_ptr<ID2D1Device> device;
-    dc->GetDevice(device.put());
-    if (device.get() != device_.get() || !bitmap_) {
+    const auto token = draw.device_token();
+    if (token != deviceToken_ || !bitmap_) {
         const auto properties = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
         wil::com_ptr<ID2D1Bitmap1> next;
         THROW_IF_FAILED(dc->CreateBitmap(size_, pixels_.data(), size_.width * 4, properties, next.put()));
         bitmap_ = std::move(next);
-        device_ = std::move(device);
+        deviceToken_ = token;
     }
     const auto b = bounds();
     auto size = natural_;

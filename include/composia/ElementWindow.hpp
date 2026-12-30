@@ -98,6 +98,7 @@ private:
     void hide_tooltip() noexcept;
     void refresh_tooltip();
     void layout_title_bar();
+    void release_graphics_resources() noexcept final;
     std::weak_ptr<Element> titleBar_;
     winrt::com_ptr<struct ElementAutomation> automation_;
     ElementTree tree_;
