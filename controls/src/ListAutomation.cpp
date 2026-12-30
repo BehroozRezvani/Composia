@@ -1,11 +1,11 @@
-#include <composia/List.hpp>
+#include "ListAutomation.hpp"
 #include <composia/ElementWindow.hpp>
 
 namespace composia::controls {
-HRESULT List::item_runtime_id(std::size_t index, SAFEARRAY** out) const {
+HRESULT List::Automation::item_runtime_id(const List& list, std::size_t index, SAFEARRAY** out) {
     // Distinct from the two-part IDs of ordinary retained elements. A new model gets new IDs.
     const auto row = static_cast<std::uint64_t>(index);
-    const LONG id[]{UiaAppendRuntimeId, static_cast<LONG>(generation_ >> 32), static_cast<LONG>(generation_),
+    const LONG id[]{UiaAppendRuntimeId, static_cast<LONG>(list.generation_ >> 32), static_cast<LONG>(list.generation_),
                     static_cast<LONG>(row >> 32), static_cast<LONG>(row)};
     *out = SafeArrayCreateVector(VT_I4, 0, ARRAYSIZE(id));
     if (!*out) { return E_OUTOFMEMORY; }
@@ -88,7 +88,7 @@ public:
     HRESULT STDMETHODCALLTYPE GetRuntimeId(SAFEARRAY** out) noexcept override try {
         if (!out) { return E_POINTER; }
         *out = nullptr;
-        return connected() ? list_.item_runtime_id(index_, out) : UIA_E_ELEMENTNOTAVAILABLE;
+        return connected() ? Automation::item_runtime_id(list_, index_, out) : UIA_E_ELEMENTNOTAVAILABLE;
     } CATCH_RETURN()
     HRESULT STDMETHODCALLTYPE get_BoundingRectangle(UiaRect* out) noexcept override try {
         if (!out) { return E_POINTER; }
@@ -159,16 +159,17 @@ private:
     wil::com_ptr<IRawElementProviderSimple> parent_;
 };
 
-wil::com_ptr<IRawElementProviderSimple> List::item_provider(std::size_t index, const wil::com_ptr<IRawElementProviderSimple>& parent) {
-    if (auto* row = find_row(index)) { return automation_peer(*row); }
-    return winrt::make_self<VirtualItem>(*this, index, parent).get();
+wil::com_ptr<IRawElementProviderSimple> List::Automation::item_provider(
+    List& list, std::size_t index, const wil::com_ptr<IRawElementProviderSimple>& parent) {
+    if (auto* row = list.find_row(index)) { return automation_peer(*row); }
+    return winrt::make_self<VirtualItem>(list, index, parent).get();
 }
 
-std::vector<wil::com_ptr<IRawElementProviderSimple>> List::selection_providers() {
+std::vector<wil::com_ptr<IRawElementProviderSimple>> List::Automation::selection_providers(List& list) {
     std::vector<wil::com_ptr<IRawElementProviderSimple>> peers;
-    peers.reserve(selection_.size());
-    const auto parent = automation_peer(*this);
-    for (auto i : selection_) { peers.push_back(item_provider(i, parent)); }
+    peers.reserve(list.selection_.size());
+    const auto parent = automation_peer(list);
+    for (auto i : list.selection_) { peers.push_back(item_provider(list, i, parent)); }
     return peers;
 }
 }

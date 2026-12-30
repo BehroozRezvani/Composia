@@ -20,7 +20,7 @@ class ElementWindow;
 class HostedWindow;
 class ScopedSurfaceDraw;
 struct ElementAccessibility;
-enum class SelectionAction;
+enum class SelectionAction { select, add, remove };
 
 struct ElementLayout {
     enum class Kind { overlay, stack, flex, grid, scroll, canvas };

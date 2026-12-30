@@ -1,4 +1,5 @@
 #include <composia/Controls.hpp>
+#include <composia/ElementAccessibility.hpp>
 #include "support/TestSupport.hpp"
 #include <array>
 #include <limits>

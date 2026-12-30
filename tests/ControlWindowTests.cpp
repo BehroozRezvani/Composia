@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <composia/ElementAccessibility.hpp>
 #include <composia/HostedVisual.hpp>
 #include <dwmapi.h>
 #include <thread>

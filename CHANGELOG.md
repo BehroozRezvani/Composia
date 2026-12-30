@@ -234,6 +234,11 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Changed
 
+- `composia/List.hpp` no longer includes `<composia/ElementAccessibility.hpp>`
+  or `<windows.h>`, and `composia/Controls.hpp` no longer includes
+  `<composia/ElementAccessibility.hpp>` transitively. Code inspecting
+  `ElementAccessibility` descriptors should include `<composia/ElementAccessibility.hpp>`
+  directly.
 - Resizable top-level windows created with `Window::Content::composition`, including ordinary
   `ElementWindow` instances, now [synchronize resizing by default](docs/resizing.md#keep-the-content-with-the-edge-of-the-window).
   Move layout from `WM_SIZE` to `on_resize` and drawing from `WM_PAINT` to `on_paint`.
@@ -300,6 +305,8 @@ an intermediate checkout should assign the wheel fields by name.
   text smoothing via `clear_opaque`, `TextBox` releases its caret blink timer on
   deactivation, `HostedWindow` rejects wrapping the same HWND twice, and
   `ElementWindow` clamps tracked tooltips to the monitor work area.
+- `composia-controls` disables compiler extensions to match `Composia::UI`, and
+  `composia.manifest` uses the neutral `Composia.Application` identity.
 - Constructing a `Window` after `Application::close()`, or failing after
   `CreateWindowExW`, no longer dispatches `WM_DESTROY` into destroyed window
   members during constructor unwinding.

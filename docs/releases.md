@@ -30,7 +30,10 @@ A development install cannot satisfy `0.4.0 EXACT`.
 
 Link `Composia::UI` for the foundation alone. An application using controls
 can link `Composia::Controls` alone, which brings in UI. The umbrella
-`<composia/Controls.hpp>` still works. For smaller dependencies, include
+`<composia/Controls.hpp>` still works, though `List.hpp` (and therefore
+`Controls.hpp`) no longer includes `<composia/ElementAccessibility.hpp>`:
+code inspecting `ElementAccessibility` descriptors should include
+`<composia/ElementAccessibility.hpp>` directly. For smaller dependencies, include
 `Command.hpp`, `Control.hpp`, `List.hpp`, `Picker.hpp` or `Progress.hpp` from `composia/`.
 The retained `Text`, `Image` and `Panel` elements and rich text editing
 with `TextBox` need only UI.

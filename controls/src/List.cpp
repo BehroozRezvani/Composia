@@ -1,4 +1,5 @@
 #include <composia/List.hpp>
+#include "ListAutomation.hpp"
 #include "ListHeights.hpp"
 #include "ListPeers.hpp"
 #include <composia/Application.hpp>
@@ -77,7 +78,7 @@ public:
             a.select = [this](SelectionAction action) { return owner && owner->change_row(index, action); };
         }
         a.runtimeId = [this](SAFEARRAY** out) {
-            return owner ? owner->item_runtime_id(index, out) : UIA_E_ELEMENTNOTAVAILABLE;
+            return owner ? Automation::item_runtime_id(*owner, index, out) : UIA_E_ELEMENTNOTAVAILABLE;
         };
         a.invoke = [this] { choose(true); };
         describe(a, list.menu_ ? std::nullopt : list.expansion(i),
@@ -247,8 +248,8 @@ List::List(std::wstring name, Items items, float rowHeight, float height, ListRo
     auto a = *accessibility();
     a.controlType = menu_ ? UIA_MenuControlTypeId : UIA_ListControlTypeId;
     a.selection = ElementAccessibility::Selection{multiple_, false};
-    a.selection->providers = [this] { return selection_providers(); };
-    a.selection->current = [this] { return current_ ? item_provider(*current_, automation_peer(*this)) : nullptr; };
+    a.selection->providers = [this] { return Automation::selection_providers(*this); };
+    a.selection->current = [this] { return current_ ? Automation::item_provider(*this, *current_, automation_peer(*this)) : nullptr; };
     set_accessibility(std::move(a));
     content_->add(rows_);
     set_content(content_);

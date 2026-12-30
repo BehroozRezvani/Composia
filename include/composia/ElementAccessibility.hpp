@@ -1,5 +1,6 @@
 #pragma once
 
+#include <composia/Element.hpp>
 #include <composia/Native.hpp>
 #include <UIAutomation.h>
 #include <functional>
@@ -10,10 +11,8 @@
 #include <vector>
 
 namespace composia {
-class Element;
 // The element's UI Automation peer, or null while detached.
 wil::com_ptr<IRawElementProviderSimple> automation_peer(Element&);
-enum class SelectionAction { select, add, remove };
 
 // Describe a retained control on the UI thread. Control types and property values use the
 // Windows UI Automation conventions. Layout-only elements need no description.

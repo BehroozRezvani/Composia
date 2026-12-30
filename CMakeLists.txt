@@ -140,7 +140,7 @@ if(COMPOSIA_BUILD_CONTROLS)
     add_library(composia-controls STATIC controls/src/Controls.cpp controls/src/List.cpp controls/src/ListAutomation.cpp
         controls/src/Picker.cpp controls/src/Progress.cpp)
     add_library(Composia::Controls ALIAS composia-controls)
-    set_target_properties(composia-controls PROPERTIES EXPORT_NAME Controls DEBUG_POSTFIX d
+    set_target_properties(composia-controls PROPERTIES EXPORT_NAME Controls CXX_EXTENSIONS OFF DEBUG_POSTFIX d
         MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
     target_link_libraries(composia-controls PUBLIC Composia::UI)
     target_include_directories(composia-controls PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/controls/include>

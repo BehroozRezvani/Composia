@@ -21,7 +21,7 @@ Use `Application::post` to hand work back from a worker.
 
 `Controls.hpp` includes the optional controls API. UI builds independently.
 Each public header compiles on its own. Value types, element declarations,
-commands and basic controls stay free of `windows.h`.
+commands, basic controls and `List.hpp` stay free of `windows.h`.
 
 The [layers test](../tests/CheckLayers.cmake) checks include direction. On Ninja
 it also checks transitive UI dependencies for controls headers. After a full

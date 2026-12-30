@@ -1,4 +1,5 @@
 #include <composia/Picker.hpp>
+#include <composia/ElementAccessibility.hpp>
 #include <composia/Panel.hpp>
 #include <composia/TextBox.hpp>
 #include <algorithm>
