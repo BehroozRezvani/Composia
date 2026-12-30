@@ -83,6 +83,7 @@ private:
     bool has_windows() const noexcept;
     void remember_focus() const noexcept;
     void verify_thread() const;
+    void verify_open() const;
     // Its window and each window that one is inside, innermost first.
     std::vector<Window*> windows_around(HWND) const;
     // Offers a key press to the handlers of one stage in each of these windows, if they were

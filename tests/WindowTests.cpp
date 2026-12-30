@@ -95,6 +95,61 @@ int closed_window(const testing::Options&) {
         require(app.run() == 0, "A closed window kept the application running");
     }
     app.close();
+    // Constructing a window after shutdown, or unwinding after CreateWindowExW when a late
+    // constructor step fails, must not dispatch WM_DESTROY into destroyed Window members.
+    {
+        struct HookState {
+            Application* app{};
+            bool closeOnCreate{};
+            bool closed{};
+            HWND hwnd{};
+            unsigned creates{};
+            unsigned destroys{};
+            bool userDataOnDestroy{};
+            std::exception_ptr error{};
+        };
+        static HookState* state{};
+        const auto runWithHook = [&](Application& target, bool closeOnCreate) {
+            HookState local{&target, closeOnCreate};
+            state = &local;
+            const auto resetState = wil::scope_exit([] { state = nullptr; });
+            wil::unique_hhook hook{SetWindowsHookExW(WH_CALLWNDPROC, [](int code, WPARAM wparam, LPARAM lparam) -> LRESULT {
+                if (code == HC_ACTION && state) {
+                    const auto& msg = *reinterpret_cast<const CWPSTRUCT*>(lparam);
+                    if (msg.message == WM_CREATE && !state->hwnd) {
+                        wchar_t className[32]{};
+                        if (GetClassNameW(msg.hwnd, className, static_cast<int>(std::size(className))) &&
+                            std::wstring_view{className} == L"Composia.Window" &&
+                            GetWindowLongPtrW(msg.hwnd, GWLP_USERDATA) != 0) {
+                            state->hwnd = msg.hwnd;
+                            ++state->creates;
+                            if (state->closeOnCreate && !state->closed) {
+                                state->closed = true;
+                                try { state->app->close(); }
+                                catch (...) { state->error = std::current_exception(); }
+                            }
+                        }
+                    } else if (msg.message == WM_DESTROY && msg.hwnd == state->hwnd) {
+                        ++state->destroys;
+                        if (GetWindowLongPtrW(msg.hwnd, GWLP_USERDATA) != 0) { state->userDataOnDestroy = true; }
+                    }
+                }
+                return CallNextHookEx(nullptr, code, wparam, lparam);
+            }, nullptr, GetCurrentThreadId())};
+            THROW_LAST_ERROR_IF_NULL(hook.get());
+            require(testing::throws<std::logic_error>([&] { Window rejected{target, L"Rejected", 100, 100}; }),
+                "Window construction did not throw on a closed Application");
+            if (local.error) { std::rethrow_exception(local.error); }
+            return local;
+        };
+        const auto afterClose = runWithHook(app, false);
+        require(!afterClose.creates && !afterClose.destroys && !afterClose.userDataOnDestroy,
+            "Closed Application created an HWND or ran WM_DESTROY into Window::window_proc");
+        Application closing{true};
+        const auto unwound = runWithHook(closing, true);
+        require(unwound.creates == 1 && unwound.closed && unwound.destroys == 1 && !unwound.userDataOnDestroy,
+            "Constructor rollback left GWLP_USERDATA set during WM_DESTROY");
+    }
     return 0;
 }
 

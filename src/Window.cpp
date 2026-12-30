@@ -125,7 +125,7 @@ Window::Window(Application& application, std::wstring_view title, int widthDip, 
 Window::Window(Application& application, std::wstring_view title, int widthDip, int heightDip, HWND parent, const Options& options, bool doubleClicks)
     : application_(application), topLevel_(parent == nullptr),
       unredirected_(options.content == Content::composition || (options.extendedStyle & WS_EX_NOREDIRECTIONBITMAP) != 0) {
-    application_.verify_thread();
+    application_.verify_open();
     THROW_HR_IF(E_INVALIDARG, parent && (options.corners != Corners::system || options.shadow || options.border != Border::system));
     if (options.frame != Frame::standard) {
         THROW_HR_IF(E_INVALIDARG, parent || options.style);
@@ -158,6 +158,10 @@ Window::Window(Application& application, std::wstring_view title, int widthDip, 
         parent ? 0 : CW_USEDEFAULT, parent ? 0 : CW_USEDEFAULT, bounds.right - bounds.left, bounds.bottom - bounds.top,
         parent ? parent : options.owner, nullptr, instance, this);
     hwnd_.reset(handle);
+    // Unwinding after a throw skips ~Window; detach window_proc before ~unique_hwnd destroys the HWND.
+    auto rollback = wil::scope_exit([&] noexcept {
+        if (hwnd_) { SetWindowLongPtrW(hwnd_.get(), GWLP_USERDATA, 0); }
+    });
     rethrow_callback_error();
     THROW_LAST_ERROR_IF_NULL(handle);
     const auto actualDpi = GetDpiForWindow(handle);
@@ -185,6 +189,7 @@ Window::Window(Application& application, std::wstring_view title, int widthDip, 
     }
     reportedEnabled_ = enabled();
     application_.attach(*this);
+    rollback.release();
     // Pick the default once, after creation and its possible DPI correction.
     // A trip through full screen can temporarily remove WS_THICKFRAME.
     synchronized_ = topLevel_ && options.content == Content::composition && (style & WS_THICKFRAME);

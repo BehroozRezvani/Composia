@@ -286,7 +286,6 @@ private:
     Application& application_;
     bool topLevel_{}, unredirected_{};
     bool focusVisible_{};   // A top-level window's focus cue.
-    wil::unique_hwnd hwnd_;
     std::exception_ptr callbackError_;
     IRawElementProviderSimple* automationProvider_{};
     std::optional<RECT> paintRect_;
@@ -315,6 +314,8 @@ private:
     Connection connect(KeyHandlers&, std::function<bool(const KeyEvent&)>) const;
     static bool offer(const KeyHandlers&, const KeyEvent&, std::uint64_t press);
     KeyHandlers keyPreviews_, unhandledKeys_;
+    // Destroy the native window before the state and signals it uses, as a safeguard alongside clearing GWLP_USERDATA.
+    wil::unique_hwnd hwnd_;
 };
 
 // Disables a window while a dialog it owns is open, as a modal dialog does, and enables it again

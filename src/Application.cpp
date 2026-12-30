@@ -76,6 +76,11 @@ void Application::verify_thread() const {
     if (GetCurrentThreadId() != thread_) { throw std::logic_error("Composia operation requires the UI thread"); }
 }
 
+void Application::verify_open() const {
+    verify_thread();
+    if (closing_ || closed_) { throw std::logic_error("Application is closing"); }
+}
+
 GraphicsDevice& Application::graphics() const {
     verify_thread();
     if (!graphics_) { throw std::logic_error("Application graphics are closed"); }
@@ -144,8 +149,7 @@ void Application::close() {
 }
 
 void Application::commit() {
-    verify_thread();
-    if (closing_ || closed_) { throw std::logic_error("Application is closing"); }
+    verify_open();
     if (!updateDepth_) {
         controller_.Commit();
         graphics_->committed();
@@ -167,8 +171,7 @@ void await_frame() noexcept {
 void Application::update(Window& root, const std::function<void()>& layout) { update(root, layout, false); }
 
 void Application::update(Window& root, const std::function<void()>& layout, bool atFrame) {
-    verify_thread();
-    if (closing_ || closed_) { throw std::logic_error("Application is closing"); }
+    verify_open();
     if (!updateDepth_ && std::ranges::any_of(windows_, [](const Window* window) { return window->painting_; })) {
         throw std::logic_error("Start layout updates from input or resize handlers, not painting");
     }
@@ -304,8 +307,7 @@ void Application::paint_window(HWND handle, bool ahead) {
 }
 
 void Application::render(const std::function<void()>& draw) {
-    verify_thread();
-    if (closing_ || closed_) { throw std::logic_error("Application is closing"); }
+    verify_open();
     for (int attempt = 0; attempt != 2; ++attempt) {
         try {
             draw();
@@ -326,8 +328,7 @@ void Application::render(const std::function<void()>& draw) {
 }
 
 void Application::attach(Window& window) {
-    verify_thread();
-    if (closing_ || closed_) { throw std::logic_error("Application is closing"); }
+    verify_open();
     windows_.push_back(&window);
 }
 void Application::detach(Window& window) noexcept { std::erase(windows_, &window); }
@@ -504,8 +505,7 @@ bool Application::offer_unhandled(HWND hwnd, WPARAM wparam, LPARAM lparam) {
 }
 
 int Application::run() {
-    verify_thread();
-    if (closing_ || closed_) { throw std::logic_error("Application is closing"); }
+    verify_open();
     for (;;) {
         rethrow_callback_error();
         if (!has_windows()) { return 0; }
