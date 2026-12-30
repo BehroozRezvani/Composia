@@ -839,6 +839,39 @@ int view(const testing::Options& options) {
 int rendering(const testing::Options& options) {
     Application app{options.warp};
     {
+        // At 125%, a whole-pixel change of atlas offset can be a fractional DIP.
+        using namespace winrt::Windows::Graphics::DirectX;
+        auto box = std::make_shared<TextBox>(TextBox::Options{.name = L"Scaled", .fontSize = 24,
+            .foreground = 0, .background = RGB(255, 255, 255), .placeholder = L"\u2588", .placeholderColor = 0}, L"\u2588");
+        ElementWindow window{app, L"Scaled", 80, 40, box};
+        window.elements().set_viewport({80, 40});
+        window.elements().update_layout();
+        auto surface = app.graphics().composition_device().CreateDrawingSurface({100, 104},
+            DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied);
+        const auto check = [&] {
+            ScopedSurfaceDraw draw(surface, app.graphics(), 120);
+            draw.clear_opaque(0xffffff);
+            auto* dc = draw.context().get();
+            D2D1_MATRIX_3X2_F base{};
+            dc->GetTransform(&base);
+            box->draw_text(draw);
+            dc->SetTransform(D2D1::Matrix3x2F::Translation(0, 52 * 96.f / 120) * base);
+            box->draw_text(draw);
+            draw.finish();
+            bool ink{};
+            for (int y = 0; y < 50; ++y) {
+                const auto first = testing::surface_pixel(app, surface, 18, y).r;
+                const auto second = testing::surface_pixel(app, surface, 18, y + 52).r;
+                ink |= first < 64;
+                require(std::abs(first - second) < 12, "Moving by whole pixels shifted the glyph within its slot");
+            }
+            require(ink, "The scaled glyph did not render");
+        };
+        check();
+        box->set_text(L"");
+        check();
+    }
+    {
         auto outer = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::scroll});
         auto edit = std::make_shared<TextBox>(TextBox::Options{.name = L"Notes", .multiline = true, .fontSize = 20},
                                               L"1\r2\r3\r4\r5\r6\r7\r8\r9\r10\r11\r12\r13\r14\r15\r16");

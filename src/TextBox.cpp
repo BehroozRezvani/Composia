@@ -243,7 +243,22 @@ void TextBox::draw_text(ScopedSurfaceDraw& draw) {
                 LONG(std::ceil(std::clamp(left + (damage.right - damage.left), 0.f, float(r.right)))),
                 LONG(std::ceil(std::clamp(top + (damage.bottom - damage.top), 0.f, float(r.bottom))))};
     if (IsRectEmpty(&update)) { return; }
-    const auto restore = wil::scope_exit([&] { dc->SetTransform(transform); });
+    // Keep atlas offsets in pixels. At fractional scales, rounding a DIP translation can
+    // otherwise shift a glyph between a partial repaint and a full one.
+    const bool scaled = dpiX != 96 || dpiY != 96;
+    const auto restore = wil::scope_exit([&, original = transform] {
+        if (scaled) { dc->SetDpi(dpiX, dpiY); }
+        dc->SetTransform(original);
+    });
+    if (scaled) {
+        dc->SetDpi(96, 96);
+        transform = transform * D2D1::Matrix3x2F::Scale(dpiX / 96, dpiY / 96);
+        // The DIP round trip can leave an integer just below a pixel boundary.
+        // Drop the conversion noise while preserving subpixel positioning.
+        transform._31 = std::round(transform._31 * 256) / 256;
+        transform._32 = std::round(transform._32 * 256) / 256;
+        dc->SetTransform(transform);
+    }
     THROW_IF_FAILED(host_->engine->TxDrawD2D(dc, &box, &update, host_->inPlace ? TXTVIEW_ACTIVE : TXTVIEW_INACTIVE));
     if (options_.placeholder.empty()) { return; }
     // Rich Edit includes preedit in the document length. Avoid querying TSF on each blink.
