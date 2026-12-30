@@ -1796,6 +1796,24 @@ void reveal_row_content() {
 }
 
 int virtualization(const testing::Options&) {
+    for (bool hideParent : {false, true}) {
+        auto page = std::make_shared<Element>();
+        auto rows = std::make_shared<ui::List>(L"Rows", ui::Items{10000, [](std::size_t i) { return std::to_wstring(i); }}, 20, 100);
+        page->add(rows);
+        ElementTree tree(page);
+        tree.set_viewport({200, 100});
+        tree.update_layout();
+        Element& hidden = hideParent ? *page : static_cast<Element&>(*rows);
+        hidden.set_collapsed(true);
+        for (std::size_t i = 10; i < 210; ++i) {
+            require(rows->select(i), "A hidden page rejected a selection");
+            tree.update_layout();
+        }
+        require(rows->realized_count() <= 6, "A hidden list kept every previous selection");
+        hidden.set_collapsed(false);
+        tree.update_layout();
+        require(rows->selected() == 209 && rows->realized_count() == 6, "The page lost its offscreen selection");
+    }
     deep_scroll();
     reveal_row_content();
     std::size_t labels{};
@@ -1834,6 +1852,11 @@ int virtualization(const testing::Options&) {
 // A menu or dropdown never chooses a row that cannot be selected, such as a heading, though the
 // keyboard and the pointer can rest on it.
 void changing_choices() {
+    {
+        ui::Dropdown closed(L"Sort", ui::Items{1000, [](std::size_t i) { return std::to_wstring(i); }});
+        for (std::size_t i = 0; i < 100; ++i) { closed.set_selected(i); }
+        require(closed.selected() == 99 && closed.popup().realized_count() <= 1, "A closed dropdown kept obsolete choices");
+    }
     auto picker = std::make_shared<ui::Dropdown>(L"Sort", ui::Items{});
     int calls{};
     auto watch = picker->on_selection([&](ui::List::Index) { ++calls; });

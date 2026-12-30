@@ -454,7 +454,14 @@ void List::commit_selection(std::vector<std::size_t> next, SelectionAction actio
     apply_selection(updates, multiple_ ? std::nullopt : std::optional{action});
     if (!current()) { return; }
     if (multiple_) { notify_selection_changed(); }
-    else { invalidate_measure(); }   // Release a previous offscreen selection at layout.
+    else {
+        // A detached popup has no layout pass to release its previous choice.
+        if (!layout_updates() && !discardingRow_ && !updates.empty() && !updates.front().selected) {
+            const auto& previous = updates.front().item;
+            if (previous->parent() == rows_.get() && !discard_row(previous)) { return; }
+        }
+        invalidate_measure();
+    }
     if (current()) { changed_.emit(selected()); }
 }
 bool List::change_row(std::size_t index, SelectionAction action, bool byCode) {
@@ -470,8 +477,11 @@ bool List::change_row(std::size_t index, SelectionAction action, bool byCode) {
             if (selected() == index) { select(std::nullopt); }
             return true;
         }
-        realize(index);   // Single selection retains its row even outside the viewport.
-        if (!current()) { return false; }
+        // A collapsed page cannot run layout to retire each previous selection.
+        if (!byCode || enabled()) {
+            realize(index);
+            if (!current()) { return false; }
+        }
     }
     set_current(index);
     anchor_ = index;
@@ -676,6 +686,8 @@ void List::on_layout_updated() {
         if (animation_ && i < animation_->range.end && top(i) == top(i + 1)) { i = animation_->range.end; }
         else { realize(i++); }
     }
+    // A programmatic choice made while hidden may still need its offscreen row.
+    if (const auto row = selected(); !multiple_ && row && (*row < range.first || *row >= range.end)) { realize(*row); }
     // Let new rows and a changed canvas origin settle before observers hit-test them.
     if (layout_pending()) { return; }
     if (std::exchange(visible_, range) != range) {
