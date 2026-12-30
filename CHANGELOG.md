@@ -293,6 +293,8 @@ an intermediate checkout should assign the wheel fields by name.
 - `Image` now drops its Direct2D bitmap when detached or when the graphics
   device is recreated, so detached, collapsed or offscreen images no longer pin
   a replaced `ID2D1Device`.
+- Pressing Left in a tree `List` now skips shallower separators to reach the
+  enclosing parent instead of stalling on the separator.
 - Constructing a `Window` after `Application::close()`, or failing after
   `CreateWindowExW`, no longer dispatches `WM_DESTROY` into destroyed window
   members during constructor unwinding.

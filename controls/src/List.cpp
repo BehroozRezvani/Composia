@@ -912,10 +912,15 @@ bool List::tree_key(bool right) {
         expand_.emit(index, right);
         return true;
     }
+    std::size_t scanFrom = index;
     if (!right && peers_) {
         if (const auto* run = peers_->find(index)) {
-            if (run->parent) { go_to(run->parent - 1); }
-            return true;
+            if (!run->parent) { return true; }
+            if (!separator(run->parent - 1)) {
+                go_to(run->parent - 1);
+                return true;
+            }
+            scanFrom = run->parent - 1;
         }
     }
     const auto readLevel = items_.level;
@@ -934,11 +939,11 @@ bool List::tree_key(bool right) {
         }
         return true;
     }
-    // The parent is the nearest row above at a shallower level.
-    for (auto row = index; depth > 0 && row-- > 0;) {
+    // The parent is the nearest non-separator row above at a shallower level.
+    for (auto row = scanFrom; depth > 0 && row-- > 0;) {
         const auto parentDepth = readLevel(row);
         if (!current()) { return true; }
-        if (parentDepth < depth) {
+        if (parentDepth < depth && !separator(row)) {
             go_to(row);
             break;
         }

@@ -2190,6 +2190,47 @@ int positions(const testing::Options&) {
             place(11) == std::pair{3, 3} && initial == place(first), "A tree counted across a parent or missed a sibling");
     }
 
+    // Left in a tree must skip a shallower separator and reach the enclosing parent, both
+    // before and after peer positions are cached.
+    for (const bool cached : {false, true}) {
+        ui::Items sepTree{7, [](std::size_t i) { return std::to_wstring(i); }};
+        // 0: Folder(0), 1: Child(1), 2: Sep(0), 3: Child(1), 4: Sep(1), 5: Leaf(2), 6: Sep(0)
+        sepTree.level = [](std::size_t i) { return std::array<std::size_t, 7>{0, 1, 0, 1, 1, 2, 0}[i]; };
+        sepTree.separator = [](std::size_t i) { return i == 2 || i == 4 || i == 6; };
+        list->set_items(sepTree);
+        tree.update_layout();
+        if (cached) {
+            require(place(1) == std::pair{1, 1} && place(3) == std::pair{1, 1} && place(5) == std::pair{1, 1},
+                "Separators did not bound sibling groups");
+        }
+        require(list->go_to(3) && list->navigate({VK_LEFT, true}) && list->current() == 0,
+            "Left stalled on a shallower level-0 separator");
+        require(list->go_to(5) && list->navigate({VK_LEFT, true}) && list->current() == 3,
+            "Left stalled on a shallower level-1 separator");
+
+        // Leading separator with no non-separator ancestor must stay put without failing.
+        ui::Items orphan{2, [](std::size_t i) { return std::to_wstring(i); }};
+        orphan.level = [](std::size_t i) { return i; };
+        orphan.separator = [](std::size_t i) { return i == 0; };
+        list->set_items(orphan);
+        tree.update_layout();
+        if (cached) { require(place(1) == std::pair{1, 1}, "Orphan child position"); }
+        require(list->go_to(1) && list->navigate({VK_LEFT, true}) && list->current() == 1,
+            "Left moved onto a leading separator");
+    }
+
+    // Accessibility position queries must never change Left navigation across consecutive nested separators.
+    for (const int queryRow : {-1, 0, 4}) {
+        ui::Items nestedSep{5, [](std::size_t i) { return std::to_wstring(i); }};
+        nestedSep.level = [](std::size_t i) { return std::array<std::size_t, 5>{0, 1, 0, 1, 2}[i]; };
+        nestedSep.separator = [](std::size_t i) { return i == 2 || i == 3; };
+        list->set_items(nestedSep);
+        tree.update_layout();
+        if (queryRow >= 0) { (void)place(static_cast<std::size_t>(queryRow)); }
+        require(list->go_to(4) && list->navigate({VK_LEFT, true}) && list->current() == 1,
+            "Accessibility query changed Left navigation across nested separators");
+    }
+
     branches.level = {};
     branches.expanded = [](std::size_t) { return false; };
     list->set_items(branches);
