@@ -21,19 +21,21 @@ ScopedSurfaceDraw::ScopedSurfaceDraw(const composition::CompositionDrawingSurfac
     const auto rollback = wil::scope_exit([&] { if (!drawing_) { end_clip(); LOG_IF_FAILED(interop_->EndDraw()); } });
     context_ = baseContext.query<ID2D1DeviceContext6>();
     const auto dotsPerInch = static_cast<float>(dpi);
-    const auto dips = 96.0f / dotsPerInch;
+    // Divide by the drawing scale directly. A rounded reciprocal can move an
+    // atlas offset just past a pixel boundary when converted back to pixels.
+    const auto scale = dotsPerInch / 96.0f;
     context_->SetDpi(dotsPerInch, dotsPerInch);
     context_->SetTransform(D2D1::Matrix3x2F::Translation(
-        static_cast<float>(offset_.x - (update ? update->left : 0)) * dips,
-        static_cast<float>(offset_.y - (update ? update->top : 0)) * dips));
+        static_cast<float>(offset_.x - (update ? update->left : 0)) / scale,
+        static_cast<float>(offset_.y - (update ? update->top : 0)) / scale));
     context_->SetTextRenderingParams(nullptr);
     context_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     if (update) {
-        bounds_ = {static_cast<float>(update->left) * dips, static_cast<float>(update->top) * dips,
-            static_cast<float>(update->right) * dips, static_cast<float>(update->bottom) * dips};
+        bounds_ = {static_cast<float>(update->left) / scale, static_cast<float>(update->top) / scale,
+            static_cast<float>(update->right) / scale, static_cast<float>(update->bottom) / scale};
     } else {
         const auto size = surface.Size();
-        bounds_ = {0, 0, size.Width * dips, size.Height * dips};
+        bounds_ = {0, 0, size.Width / scale, size.Height / scale};
     }
     // The surface may share an atlas with others: nothing, not even Clear, may reach past the update.
     context_->PushAxisAlignedClip(bounds_, D2D1_ANTIALIAS_MODE_ALIASED);

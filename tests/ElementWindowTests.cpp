@@ -128,6 +128,36 @@ int lifetime(const testing::Options& options) {
 int pixels(const testing::Options& options) {
     Application app{options.warp};
     {
+        using namespace winrt::Windows::Graphics::DirectX;
+        auto tile = std::make_shared<Tile>(0x00FF00);
+        ElementTree tree(tile);
+        tree.set_viewport({80, 80});
+        tree.update_layout();
+        auto surface = app.graphics().composition_device().CreateDrawingSurface({100, 100},
+            DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied);
+        const auto paint = [&](int start) {
+            ScopedSurfaceDraw draw(surface, app.graphics(), 120, RECT{start, start, 100, 100});
+            tree.paint(draw);
+            draw.finish();
+        };
+        const auto covered = [&](int x, int y) { return testing::surface_pixel(app, surface, x, y).a != 0; };
+
+        // At 125%, 42..50 DIPs puts both edges on pixel centers. Moving the update
+        // in the atlas must not change which pixels belong to the tile.
+        tile->set_clip(layout::Rect{42, 42, 8, 8});
+        for (int i = 0; i < 12; ++i) {
+            paint(i);
+            require(covered(52, 52) && covered(61, 61) && !covered(51, 56) && !covered(56, 51) &&
+                    !covered(62, 56) && !covered(56, 62), "A fractional element clip shifted across repaints");
+        }
+        // Recomputing the width from a different left edge must preserve the tie at 15.5 pixels.
+        tile->set_clip(layout::Rect{2.3f, 2.3f, 10.1f, 10.1f});
+        for (int i : {0, 3}) {
+            paint(i);
+            require(covered(14, 14) && !covered(15, 8) && !covered(8, 15), "A partial repaint moved the far edges");
+        }
+    }
+    {
         auto root = std::make_shared<Element>(ElementLayout{Kind::stack, layout::Axis::horizontal, 4});
         auto panel = std::make_shared<Element>();
         panel->set_preferred_size({40, 20});
