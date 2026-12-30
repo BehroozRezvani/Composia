@@ -13,6 +13,7 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Added
 
+- Derived elements can use `content_viewport()` for the local rectangle inside layout padding.
 - `Window::Frame::extended` gives applications room in the title bar while Windows
   keeps the caption buttons. Use `ElementWindow::set_title_bar` with a retained
   element or `Window::title_bar_metrics` for custom layout. The standard Windows
@@ -276,6 +277,8 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Fixed
 
+- Padding now keeps scrolling content inside its viewport. Paging, hit testing and
+  context menus use the same inset as the rows.
 - UI Automation providers held across a collapse can no longer navigate to
   children or siblings in the hidden subtree. Parent navigation still works.
 - Resizing one window could leave its contents in another window after a partial

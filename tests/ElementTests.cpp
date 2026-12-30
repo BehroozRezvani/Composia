@@ -167,6 +167,9 @@ int arrangement(const testing::Options&) {
         paddedScroll.set_viewport({120, 120});
         require(paddedScroll.focus(stack->children().back().get()) && scroller->scroll_offset() == (axis == Axis::vertical ? 200 : 210),
             "Focus left the last item in the trailing padding");
+        paddedScroll.update_layout();
+        require(paddedScroll.hit_test({12, 4}) == scroller.get() && paddedScroll.hit_test({5, 12}) == scroller.get(),
+            "Scrolled content intercepted a pointer in the padding");
         require(paddedScroll.focus(stack->children().front().get()) && scroller->scroll_offset() == 0,
             "Focus left the first item in the leading padding");
     }

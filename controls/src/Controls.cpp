@@ -553,7 +553,7 @@ void ScrollView::on_layout_updated() {
         barHovered_ = false;
         if (dragging_) { release_pointer(); }
     }
-    const auto box = bounds();
+    const auto box = content_viewport();
     const ScrollPosition now{scroll_offset(), scroll_limit(), axis_ == layout::Axis::vertical ? box.height : box.width};
     if (now == last_) { return; }
     last_ = now;
@@ -574,7 +574,8 @@ constexpr float barInset = 2, barThin = 2, barWide = 6, barReach = 12, thumbMini
 }
 std::optional<ScrollView::Thumb> ScrollView::thumb() const {
     const auto limit = scroll_limit();
-    const auto viewport = axis_ == layout::Axis::vertical ? bounds().height : bounds().width;
+    const auto view = content_viewport();
+    const auto viewport = axis_ == layout::Axis::vertical ? view.height : view.width;
     const float track = viewport - 2 * barInset;
     if (!scrollbar_ || limit <= 0 || track <= 0) { return std::nullopt; }
     const auto scaled = static_cast<float>(track * viewport / (viewport + limit));
@@ -584,7 +585,11 @@ std::optional<ScrollView::Thumb> ScrollView::thumb() const {
 }
 bool ScrollView::claims_pointer(layout::Point p) const {
     if (!thumb()) { return false; }
-    return axis_ == layout::Axis::vertical ? p.x >= bounds().width - barReach : p.y >= bounds().height - barReach;
+    const auto view = content_viewport();
+    // The track follows the viewport along the scrolling axis and the outer edge across it.
+    return axis_ == layout::Axis::vertical
+        ? p.y >= view.y && p.y < view.y + view.height && p.x >= bounds().width - barReach
+        : p.x >= view.x && p.x < view.x + view.width && p.y >= bounds().height - barReach;
 }
 float ScrollView::scrollbar_gutter() const {
     return thumb() ? barReach : 0;
@@ -608,7 +613,8 @@ void ScrollView::set_bar_hovered(bool value) {
 }
 bool ScrollView::on_pointer(const PointerEvent& e) {
     const bool vertical = axis_ == layout::Axis::vertical;
-    const float along = vertical ? e.position.y : e.position.x;
+    const auto view = content_viewport();
+    const float along = vertical ? e.position.y - view.y : e.position.x - view.x;
     const auto t = thumb();
     if (e.kind == PointerEvent::Kind::move) { set_bar_hovered(hovered() && claims_pointer(e.position)); }
     if (dragging_ && t) {
@@ -634,7 +640,7 @@ bool ScrollView::on_pointer(const PointerEvent& e) {
         dragging_ = capture_pointer();
         if (dragging_) { invalidate(); }
     } else {
-        const auto page = vertical ? bounds().height : bounds().width;
+        const auto page = vertical ? view.height : view.width;
         const auto next = scroll_offset() + (along < t->start ? -page : page);
         set_scroll_offset(std::clamp(next, 0.0, scroll_limit()));
     }
@@ -662,10 +668,11 @@ void ScrollView::paint_scrollbar(ScopedSurfaceDraw& draw) {
     const bool wide = barHovered_ || dragging_;
     const float thickness = wide ? barWide : barThin;
     const bool vertical = axis_ == layout::Axis::vertical;
-    const auto b = bounds();
-    const float edge = (vertical ? b.width : b.height) - barInset - thickness;
+    const auto b = content_viewport();
+    const float edge = (vertical ? bounds().width : bounds().height) - barInset - thickness;
     const auto rect = [&](float start, float length) {
-        return vertical ? layout::Rect{edge, start, thickness, length} : layout::Rect{start, edge, length, thickness};
+        return vertical ? layout::Rect{edge, b.y + start, thickness, length}
+                        : layout::Rect{b.x + start, edge, length, thickness};
     };
     const Scrollbar bar{rect(barInset, t->track), rect(t->start, t->length), barHovered_, dragging_};
     if (scrollbarRenderer_) {
@@ -682,7 +689,8 @@ void ScrollView::paint_scrollbar(ScopedSurfaceDraw& draw) {
 bool ScrollView::on_key(const KeyEvent& e) {
     if (!e.down || e.control || e.alt || e.shift) { return false; }
     const bool vertical = axis_ == layout::Axis::vertical;
-    const auto page = vertical ? bounds().height : bounds().width;
+    const auto view = content_viewport();
+    const auto page = vertical ? view.height : view.width;
     auto next = scroll_offset();
     if (e.key == VK_HOME) { next = 0; }
     else if (e.key == VK_END) { next = scroll_limit(); }

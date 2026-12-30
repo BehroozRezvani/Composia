@@ -1013,7 +1013,8 @@ To keep buttons in a row clear of the scrollbar's pointer area, call
 `on_scroll` on a `ScrollView`, and so a `List`, reports where the view is scrolled to, how far
 it can scroll and how long its viewport is, after each layout that changed one of them: from the
 wheel, the keys, the scrollbar, UI Automation, `set_scroll_offset`, or a change in size. A list
-reports after realizing the rows of its new position.
+reports after realizing the rows of its new position. Padding lies outside the scrollable
+viewport. A custom element can use `content_viewport()` to get that rectangle in local DIPs.
 `List::visible_rows()` gives the partially or fully visible rows as a half-open range after
 layout. `on_visible_rows_changed` reports a change to either end, including after row heights
 change at the same scroll offset. An empty list or viewport has the range `{0, 0}`.

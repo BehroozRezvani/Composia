@@ -161,6 +161,8 @@ protected:
     // Completed layout updates of the current tree, or 0 when detached. During on_layout_updated
     // the current update is still in progress.
     [[nodiscard]] std::uint64_t layout_updates() const noexcept;
+    // The space for children in local DIPs, inside the layout padding.
+    [[nodiscard]] layout::Rect content_viewport() const noexcept;
     // A virtualized scroller can lay out its children near the viewport. The extent and the
     // content coordinate at the child's origin stay precise even for a very long document.
     struct ScrollLayout { double extent, origin; };

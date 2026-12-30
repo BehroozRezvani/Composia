@@ -749,6 +749,23 @@ int scrollbar(const testing::Options&) {
 }
 
 int context(const testing::Options&) {
+    {
+        auto rows = std::make_shared<ui::List>(L"Rows", ui::Items::strings({L"A", L"B", L"C", L"D", L"E", L"F"}), 20, 100);
+        rows->set_layout({.kind = ElementLayout::Kind::scroll, .viewportLength = 100, .padding = {8, 20, 4, 0}});
+        ElementTree tree(rows);
+        tree.set_viewport({200, 100});
+        tree.update_layout();
+        tree.pointer({PointerEvent::Kind::down, {12, 24}, PointerEvent::Button::left});
+        tree.pointer({PointerEvent::Kind::up, {12, 24}, PointerEvent::Button::left});
+        require(rows->selected() == 0, "Padding moved the click to another row");
+        tree.context_menu(layout::Point{12, 24});
+        require(rows->selected() == 0 && rows->visible_rows().end == 4, "The context menu changed rows");
+        require(!rows->index_at({12, 8}) && !rows->index_at({4, 24}) && !rows->index_at({197, 24}), "Padding hit a row");
+        tree.key({VK_NEXT, true});
+        tree.update_layout();
+        require(rows->current() == 4 && rows->scroll_offset() == 20 && rows->index_at({12, 24}) == 1,
+            "Paging or hit testing ignored the content viewport");
+    }
     ui::ContextMenu menu(L"Edit", {});
     for (float width : {0.f, -1.f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
         require(testing::throws<std::invalid_argument>([&] { ui::ContextMenu invalid(L"Edit", {}, 20, 200, width); }) &&
@@ -1793,6 +1810,11 @@ void reveal_row_content() {
     tree.update_layout();
     require(button->focused() && list->scroll_offset() == 40 && tree.hit_test({8, 1}) == button.get(),
         "Tab did not reveal the focused row");
+
+    list->set_layout({.kind = ElementLayout::Kind::scroll, .padding = {.left = 24}});
+    tree.set_viewport({40, 120});
+    tree.update_layout();
+    require(list->request_focus() && button->request_focus(), "Leading padding blocked focus inside a narrow virtual row");
 }
 
 int virtualization(const testing::Options&) {
@@ -2408,6 +2430,26 @@ int roles(const testing::Options&) {
 
 // A scroll view says where it is scrolled to after each layout that changed it, however it moved.
 int scrolled(const testing::Options&) {
+    for (auto axis : {layout::Axis::vertical, layout::Axis::horizontal}) {
+        auto padded = std::make_shared<ui::ScrollView>(L"Page", axis, 100);
+        padded->set_layout({.kind = ElementLayout::Kind::scroll, .axis = axis, .padding = {10, 10, 10, 10}});
+        auto body = std::make_shared<Element>();
+        body->set_preferred_size({900, 900});
+        padded->set_content(body);
+        float viewport{};
+        auto watch = padded->on_scroll([&](const auto& p) { viewport = p.viewport; });
+        ElementTree tree(padded);
+        tree.set_viewport({100, 100});
+        tree.update_layout();
+        require(padded->request_focus(), "A padded scroller could not take focus");
+        tree.key({VK_NEXT, true});
+        require(viewport == 80 && padded->scroll_offset() == 80, "Paging included the padding");
+        const bool vertical = axis == layout::Axis::vertical;
+        require(tree.hit_test(vertical ? layout::Point{85, 50} : layout::Point{50, 85}) == body.get(),
+            "The scrollbar moved over content reserved by the padding");
+        require(tree.hit_test(vertical ? layout::Point{95, 50} : layout::Point{50, 95}) == padded.get(),
+            "The scrollbar missed its outer edge");
+    }
     using Position = ui::ScrollView::ScrollPosition;
     auto view = std::make_shared<ui::ScrollView>(L"Messages", layout::Axis::vertical, 100);
     auto content = std::make_shared<Element>();

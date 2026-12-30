@@ -667,8 +667,9 @@ void List::on_layout_updated() {
     // The rows from the one at the top of the viewport to the last that starts inside it.
     const double offset = scroll_offset();
     RowRange range{};
-    if (bounds().width > 0 && bounds().height > 0) {
-        if (const auto start = row_at(offset)) { range = {*start, rows_before(offset + bounds().height)}; }
+    const auto view = content_viewport();
+    if (view.width > 0 && view.height > 0) {
+        if (const auto start = row_at(offset)) { range = {*start, rows_before(offset + view.height)}; }
     }
     const auto origin = canvas_origin(top(range.first));
     if (origin != origin_) {
@@ -732,8 +733,9 @@ bool List::select(std::size_t index, SelectionAction action) {
     return change_row(index, action, true);
 }
 List::Index List::index_at(layout::Point point) const noexcept {
-    if (point.x < 0 || point.x >= row_width() || point.y < 0 || point.y >= bounds().height) { return std::nullopt; }
-    return row_at(double(point.y) + scroll_offset());
+    const auto view = content_viewport();
+    if (!view.contains(point.x, point.y) || point.x - view.x >= row_width()) { return std::nullopt; }
+    return row_at(double(point.y - view.y) + scroll_offset());
 }
 void List::refresh(std::size_t index) {
     if (index >= items_.count) { throw std::out_of_range("Invalid list index"); }
@@ -812,7 +814,7 @@ void List::set_overlay(std::shared_ptr<HostedVisual> overlay) {
     overlay_ = std::move(overlay);
 }
 float List::row_width() const noexcept {
-    return std::max(0.f, bounds().width - (reserveGutter_ ? scrollbar_gutter() : 0));
+    return std::max(0.f, content_viewport().width - (reserveGutter_ ? scrollbar_gutter() : 0));
 }
 layout::Rect List::row_bounds(std::size_t index) const {
     if (index >= items_.count) { throw std::out_of_range("Invalid list index"); }
@@ -823,8 +825,8 @@ void List::reveal(std::size_t index) {
     const auto y = top(index);
     const auto height = top(index + 1) - y;
     if (y < scroll_offset()) { set_scroll_offset(y); }
-    else if (y + height > scroll_offset() + bounds().height) {
-        set_scroll_offset(y + std::min(height, double(bounds().height)) - bounds().height);
+    else if (const auto page = content_viewport().height; y + height > scroll_offset() + page) {
+        set_scroll_offset(y + std::min(height, double(page)) - page);
     }
 }
 bool List::activate_selected() {
@@ -954,12 +956,12 @@ bool List::navigate(const KeyEvent& e) {
     case VK_NEXT:
         // A page on: the row a viewport's height below the top of this one, at least the next.
         candidate = !current_ ? 0 : std::min(last, std::max(*current_ + 1,
-            row_at(top(*current_) + bounds().height).value_or(last)));
+            row_at(top(*current_) + content_viewport().height).value_or(last)));
         break;
     case VK_PRIOR:
         // A page back: the first row that starts within a viewport's height above this one.
         candidate = !current_ ? last : std::min(*current_ - std::min<std::size_t>(*current_, 1),
-            rows_before(top(*current_) - bounds().height));
+            rows_before(top(*current_) - content_viewport().height));
         break;
     case VK_RIGHT: case VK_LEFT: return tree_key(e.key == VK_RIGHT);
     default: return false;
@@ -981,7 +983,7 @@ bool List::navigate(const KeyEvent& e) {
                 if (e.key == VK_HOME || e.key == VK_UP || e.key == VK_PRIOR) {
                     // Keep the separator above a group with its first item when both fit.
                     auto first = candidate;
-                    while (first && separator(first - 1) && top(candidate + 1) - top(first - 1) <= bounds().height) { --first; }
+                    while (first && separator(first - 1) && top(candidate + 1) - top(first - 1) <= content_viewport().height) { --first; }
                     if (top(first) < scroll_offset()) { set_scroll_offset(top(first)); }
                 }
             }

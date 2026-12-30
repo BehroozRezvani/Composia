@@ -16,8 +16,13 @@ Size inside(Size outer, const layout::Insets& p) {
 }
 }
 
-float Element::scroll_viewport() const noexcept {
+layout::Rect Element::content_viewport() const noexcept {
     const auto room = inside({bounds_.width, bounds_.height}, layout_.padding);
+    return {layout_.padding.left, layout_.padding.top, room.width, room.height};
+}
+
+float Element::scroll_viewport() const noexcept {
+    const auto room = content_viewport();
     return layout_.axis == layout::Axis::vertical ? room.height : room.width;
 }
 

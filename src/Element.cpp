@@ -21,6 +21,10 @@ Rect intersection(Rect a, Rect b) {
     return {x, y, std::min(a.x + a.width, b.x + b.width) - x,
                   std::min(a.y + a.height, b.y + b.height) - y};
 }
+Rect own_clip(Rect bounds, const std::optional<Rect>& clip) {
+    const Rect box{0, 0, bounds.width, bounds.height};
+    return clip ? intersection(box, *clip) : box;
+}
 void validate_size(Size s) {
     if (!std::isfinite(s.width) || !std::isfinite(s.height) || s.width < 0 || s.height < 0) {
         throw std::invalid_argument("Element dimensions must be finite and nonnegative");
@@ -282,8 +286,14 @@ void Element::update_host_layout() { if (tree_) { tree_->update_layout(); } }
 
 Rect Element::local_clip() const noexcept {
     if (collapsed_) { return {}; }
-    const Rect box{0, 0, bounds_.width, bounds_.height};
-    return clip_ ? intersection(box, *clip_) : box;
+    auto box = own_clip(bounds_, clip_);
+    if (parent_ && parent_->layout_.kind == ElementLayout::Kind::scroll && parent_->layout_.padding != layout::Insets{}) {
+        auto view = parent_->content_viewport();
+        view.x -= bounds_.x;
+        view.y -= bounds_.y;
+        box = intersection(box, view);
+    }
+    return box;
 }
 
 void Element::set_clip(std::optional<Rect> clip) {
@@ -578,8 +588,14 @@ bool Element::reveal(bool scroll) {
             const auto offset = std::clamp(target, 0.0, p->scrollLimit_);
             start = inset + static_cast<float>(position - offset);
             if (scroll) { p->set_scroll_offset(offset); }
+            const auto view = p->content_viewport();
+            // A virtual row bypassed its canvas, including the inset on the other axis.
+            if (item) { (vertical ? box.x : box.y) += vertical ? view.x : view.y; }
+            box = intersection(box, view);
         }
-        box = intersection(box, p->local_clip());
+        // For focus the parent viewport only applies after projecting its new scroll offset.
+        if (p->collapsed_) { return false; }
+        box = intersection(box, own_clip(p->bounds_, p->clip_));
         if (empty(box)) { return false; }
         item = p->scroll_item_start();
         if (item) { continue; }
