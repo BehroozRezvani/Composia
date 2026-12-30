@@ -276,6 +276,8 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Fixed
 
+- UI Automation providers held across a collapse can no longer navigate to
+  children or siblings in the hidden subtree. Parent navigation still works.
 - Resizing one window could leave its contents in another window after a partial
   repaint. `CompositionWindowTarget` now replaces the drawing surface when the
   pixel size changes. Use `brush()` for a stable reference or reacquire `surface()`

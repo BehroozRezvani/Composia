@@ -86,6 +86,12 @@ Element* ElementAutomation::first(Element& e, bool last) noexcept {
 }
 
 Element* ElementAutomation::neighbor(ElementWindow& w, Element* e, NavigateDirection dir) noexcept {
+    // A client may still hold a provider from before the collapse. Let it walk back out.
+    if (dir != NavigateDirection_Parent) {
+        for (auto* p = e; p; p = p->parent()) {
+            if (p->collapsed()) { return nullptr; }
+        }
+    }
     const bool backwards = dir == NavigateDirection_LastChild || dir == NavigateDirection_PreviousSibling;
     if (dir == NavigateDirection_FirstChild || dir == NavigateDirection_LastChild) {
         if (!e) {

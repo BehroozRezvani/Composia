@@ -611,7 +611,9 @@ applies even before the first tooltip creates its HWND.
 
 Use `findBar->set_collapsed(true)` to hide a subtree without removing it. Its slot,
 gap and Tab stops disappear. Collapse clears focus and capture, and hides the subtree
-from UI Automation navigation. `collapsed()` reports the element's own flag. Showing
+from UI Automation navigation. A provider held across a collapse can still navigate
+to its parent, but cannot reach children or siblings until the subtree reopens.
+`collapsed()` reports the element's own flag. Showing
 a parent leaves independently collapsed children hidden. Code can still set what is
 inside, such as the choice in a radio group or a list, before showing it. Use
 `set_clip` instead to keep the reserved space.

@@ -378,6 +378,50 @@ void retained_values(Controls& f) {
     stale(static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE));
 }
 
+void collapsed_navigation(Controls& f) {
+    using Fragment = wil::com_ptr<IRawElementProviderFragment>;
+    const auto navigate = [](const Fragment& from, NavigateDirection direction) {
+        Fragment next;
+        THROW_IF_FAILED(from->Navigate(direction, next.put()));
+        return next;
+    };
+    const auto list = automation_peer(*f.list).query<IRawElementProviderFragment>();
+    const auto first = navigate(list, NavigateDirection_FirstChild);
+    require(!!first, "The list had no first item");
+    const auto second = navigate(first, NavigateDirection_NextSibling);
+    require(!!second, "The list had no second item");
+    const auto editor = navigate(list, NavigateDirection_NextSibling);
+    const auto group = navigate(list, NavigateDirection_Parent);
+    require(!!editor && !!group, "Missing editor or preferences group");
+    f.list->set_collapsed(true);
+    require(!navigate(list, NavigateDirection_FirstChild) && !navigate(list, NavigateDirection_LastChild),
+            "A retained provider entered a collapsed list");
+    require(!navigate(list, NavigateDirection_NextSibling) && !navigate(list, NavigateDirection_PreviousSibling) &&
+            navigate(list, NavigateDirection_Parent).get() == group.get(), "A collapsed list could not leave by Parent alone");
+    require(!navigate(first, NavigateDirection_NextSibling) && !navigate(second, NavigateDirection_PreviousSibling),
+            "A retained item reached another hidden item");
+    require(navigate(first, NavigateDirection_Parent).get() == list.get(), "A hidden item lost its parent");
+    f.rows->set_collapsed(true);
+    f.list->set_collapsed(false);
+    require(!navigate(list, NavigateDirection_FirstChild), "Reopening a list revealed collapsed rows");
+    f.rows->set_collapsed(false);
+    require(navigate(list, NavigateDirection_FirstChild).get() == first.get() &&
+            navigate(first, NavigateDirection_NextSibling).get() == second.get(), "Reopening lost list navigation");
+
+    const auto slider = automation_peer(*f.slider).query<IRawElementProviderFragment>();
+    const auto parent = navigate(slider, NavigateDirection_Parent);
+    require(!!parent, "The slider had no parent");
+    f.wrapper->set_collapsed(true);
+    require(!navigate(slider, NavigateDirection_NextSibling) &&
+            navigate(slider, NavigateDirection_Parent).get() == parent.get(), "A hidden layout wrapper changed navigation");
+    f.wrapper->set_collapsed(false);
+
+    f.root->set_collapsed(true);
+    require(!navigate(editor, NavigateDirection_PreviousSibling) &&
+            navigate(editor, NavigateDirection_Parent).get() == group.get(), "A hidden editor lost its navigation boundary");
+    f.root->set_collapsed(false);
+}
+
 void retained_list(Controls& f) {
     auto peer = automation_peer(*f.list);
     auto scroll = peer.query<IScrollProvider>();
@@ -544,6 +588,7 @@ int fragments(const testing::Options& options) {
     require(hit.get() == child.get(), "The root lost logical focus");
     require(f.window->elements().key({VK_RETURN, true}) && f.calls == 1, "Enter did not invoke the focused button");
 
+    collapsed_navigation(f);
     retained_values(f);
     retained_list(f);
     queued_invoke(f);
