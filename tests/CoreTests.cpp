@@ -211,6 +211,29 @@ int retained_text(const testing::Options&) {
     tree.update_layout();
     require(label->desired_size().width == line.width && label->desired_size().height == line.height,
             "Centering changed the label's intrinsic dimensions");
+    tree.set_viewport({32, 200});
+    tree.update_layout();
+    require(label->desired_size().width == 32, "An unwrapped label ignored its constraint");
+    label->set_preferred_size({400, 60});
+    tree.set_viewport({500, 200});
+    tree.update_layout();
+    require(label->desired_size().width == 400 && label->desired_size().height == 60, "Text measurement lost the preferred size");
+    label->set_preferred_size({});
+    tree.update_layout();
+    require(label->desired_size().width == line.width && label->desired_size().height == line.height,
+            "The narrow or preferred size replaced the text's own dimensions");
+    auto larger = centered;
+    larger.fontSize *= 2;
+    label->set_style(larger);
+    tree.update_layout();
+    require(label->desired_size().width > line.width && label->desired_size().height > line.height,
+            "An unwrapped label kept the old font's dimensions");
+    label->set_style(centered);
+    const std::wstring original{label->text()};
+    label->set_text(L"Hi");
+    tree.update_layout();
+    require(label->desired_size().width < line.width, "The old label kept its width");
+    label->set_text(original);
     auto info = *label->accessibility();
     info.automationId = L"summary";
     label->set_accessibility(std::move(info));
@@ -220,6 +243,10 @@ int retained_text(const testing::Options&) {
     tree.set_viewport({64, 200});
     tree.update_layout();
     require(label->desired_size().height > line.height, "Text did not wrap to a narrower viewport");
+    label->set_style(centered);
+    tree.update_layout();
+    require(label->desired_size().height == line.height, "Turning off wrapping kept the wrapped height");
+    label->set_style(style);
     label->set_text(L"Hi");
     tree.update_layout();
     require(label->desired_size().height == line.height && label->desired_size().width < 64, "Stale text size");

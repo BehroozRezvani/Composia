@@ -35,6 +35,7 @@ private:
     std::wstring text_;
     Style style_;
     mutable TextLayout layout_;
+    mutable layout::Size measured_{};   // Independent of the available width only without wrapping.
 };
 
 }

@@ -39,6 +39,7 @@ void Text::set_text(std::wstring text) {
     invalidate_measure();
     text_ = std::move(text);
     layout_ = std::move(next);
+    measured_ = {};
     if (accessibility()) {
         auto info = *accessibility();
         info.name = text_;
@@ -60,21 +61,24 @@ void Text::set_style(Style style) {
     invalidate_measure();
     style_ = std::move(style);
     layout_ = std::move(next);
+    measured_ = {};
 }
 
 layout::Size Text::measure_content(layout::Size available) const {
     auto size = Element::measure_content(available);
     if (text_.empty() || available.width <= 0 || available.height <= 0) { return size; }
-    // Layout can be unbounded along either axis. Measure the full line before trimming.
-    // Avoid rounding away small advances when a label is centered in an unbounded slot.
-    auto* text = layout_.layout().get();
-    THROW_IF_FAILED(text->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING));
-    THROW_IF_FAILED(text->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR));
-    constexpr float limit = std::numeric_limits<float>::max();
-    layout_.resize(style_.wrap ? std::min(available.width, limit) : limit, limit);
-    const auto metrics = layout_.metrics();
-    return {std::max(size.width, std::ceil(metrics.widthIncludingTrailingWhitespace)),
-            std::max(size.height, std::ceil(metrics.height))};
+    // Painting resizes the layout to the slot. Keep the full line's size across resizes.
+    if (style_.wrap || measured_.height == 0) {
+        // Centering in an unbounded slot can round away small advances.
+        auto* text = layout_.layout().get();
+        THROW_IF_FAILED(text->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING));
+        THROW_IF_FAILED(text->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR));
+        constexpr float limit = std::numeric_limits<float>::max();
+        layout_.resize(style_.wrap ? std::min(available.width, limit) : limit, limit);
+        const auto metrics = layout_.metrics();
+        measured_ = {std::ceil(metrics.widthIncludingTrailingWhitespace), std::ceil(metrics.height)};
+    }
+    return {std::max(size.width, measured_.width), std::max(size.height, measured_.height)};
 }
 
 void Text::paint(ScopedSurfaceDraw& draw) {
