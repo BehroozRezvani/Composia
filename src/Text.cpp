@@ -40,6 +40,7 @@ void Text::set_text(std::wstring text) {
     text_ = std::move(text);
     layout_ = std::move(next);
     measured_ = {};
+    measuredWidth_ = -1;
     if (accessibility()) {
         auto info = *accessibility();
         info.name = text_;
@@ -62,21 +63,29 @@ void Text::set_style(Style style) {
     style_ = std::move(style);
     layout_ = std::move(next);
     measured_ = {};
+    measuredWidth_ = -1;
 }
 
 layout::Size Text::measure_content(layout::Size available) const {
     auto size = Element::measure_content(available);
     if (text_.empty() || available.width <= 0 || available.height <= 0) { return size; }
-    // Painting resizes the layout to the slot. Keep the full line's size across resizes.
-    if (style_.wrap || measured_.height == 0) {
+    // Painting resizes the layout to the slot. Cache the last measured width so same-width
+    // relayouts skip DirectWrite re-shaping and leave paint alignment untouched.
+    constexpr float limit = std::numeric_limits<float>::max();
+    const float width = style_.wrap ? std::min(available.width, limit) : limit;
+    if (measuredWidth_ < 0 || (style_.wrap && width != measuredWidth_)) {
         // Centering in an unbounded slot can round away small advances.
         auto* text = layout_.layout().get();
-        THROW_IF_FAILED(text->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING));
-        THROW_IF_FAILED(text->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR));
-        constexpr float limit = std::numeric_limits<float>::max();
-        layout_.resize(style_.wrap ? std::min(available.width, limit) : limit, limit);
+        if (text->GetTextAlignment() != DWRITE_TEXT_ALIGNMENT_LEADING) {
+            THROW_IF_FAILED(text->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING));
+        }
+        if (text->GetParagraphAlignment() != DWRITE_PARAGRAPH_ALIGNMENT_NEAR) {
+            THROW_IF_FAILED(text->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR));
+        }
+        layout_.resize(width, limit);
         const auto metrics = layout_.metrics();
         measured_ = {std::ceil(metrics.widthIncludingTrailingWhitespace), std::ceil(metrics.height)};
+        measuredWidth_ = width;
     }
     return {std::max(size.width, measured_.width), std::max(size.height, measured_.height)};
 }

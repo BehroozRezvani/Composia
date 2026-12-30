@@ -257,6 +257,27 @@ int retained_text(const testing::Options&) {
     label->set_text(L"Hi");
     label->set_style(style);
     require(!tree.take_dirty_bounds(), "Identical text or style caused a repaint");
+
+    // Wrapped text preserves exact measurements across same-width relayouts and width changes.
+    label->set_text(original);
+    style.wrap = true;
+    style.alignment = DWRITE_TEXT_ALIGNMENT_CENTER;
+    label->set_style(style);
+    tree.set_viewport({64, 200});
+    tree.update_layout();
+    const auto wrapped64 = label->desired_size();
+    tree.set_viewport({64, 180});
+    tree.update_layout();
+    require(label->desired_size().width == wrapped64.width && label->desired_size().height == wrapped64.height,
+        "Same-width vertical relayout changed wrapped text size");
+    tree.set_viewport({128, 180});
+    tree.update_layout();
+    const auto wrapped128 = label->desired_size();
+    require(wrapped128.height < wrapped64.height, "Widening viewport did not unwrap text");
+    tree.set_viewport({64, 180});
+    tree.update_layout();
+    require(label->desired_size().width == wrapped64.width && label->desired_size().height == wrapped64.height,
+        "Restoring narrow viewport did not restore wrapped text size");
     style.fontSize *= 1.5f;
     label->set_style(style);
     tree.update_layout();

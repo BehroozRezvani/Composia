@@ -300,6 +300,8 @@ an intermediate checkout should assign the wheel fields by name.
   coalesce per update and flush before focus or menu events, and
   offscreen-to-offscreen peers skip redundant `BoundingRectangle` notifications
   until returning onscreen.
+- Wrapped `Text` caches its last measured width so same-width relayouts avoid
+  redundant DirectWrite re-shaping and alignment changes.
 - Disconnecting `Window::on_key_preview` or `Window::on_key_unhandled` now
   releases captured objects once active callbacks return, matching `Signal`.
 - `Picker::set_popup_tokens` and `Picker::open_window` now style the popup
