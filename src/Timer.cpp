@@ -39,12 +39,15 @@ Timer::~Timer() {
 
 void Timer::start(std::chrono::milliseconds interval, bool repeating) {
     application_.verify_thread();
+    if (interval.count() < 0 || interval > std::chrono::duration_cast<std::chrono::milliseconds>(
+            winrt::Windows::Foundation::TimeSpan::max())) { throw winrt::hresult_invalid_argument(); }
     timer_.Stop();
+    state_->running = false;
     timer_.Interval(interval);
     timer_.IsRepeating(repeating);
     state_->repeating = repeating;
-    state_->running = true;
     timer_.Start();
+    state_->running = true;
 }
 
 void Timer::stop() noexcept {

@@ -33,6 +33,10 @@ int basics(const testing::Options& options) {
         int fired = 0;
         Timer once{app, [&] { ++fired; }};
         require(!once.running(), "A new timer was running");
+        once.start(2s);
+        require(testing::throws<winrt::hresult_error>([&] { once.start(-1ms); }) &&
+                once.running() == once.native().IsRunning(), "A failed restart left the timer state out of sync");
+        once.stop();
         once.start(20ms);
         require(once.running() && pump([&] { return fired == 1; }, 2s), "A one-shot timer did not fire");
         require(!once.running(), "A one-shot timer kept running after it fired");
