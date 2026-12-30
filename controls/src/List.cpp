@@ -911,7 +911,15 @@ bool List::tree_key(bool right) {
     const auto depth = readLevel(index);
     if (!current()) { return true; }
     if (right) {
-        if (readLevel(index + 1) > depth && current()) { go_to(index + 1); }
+        // Pass over separators and unavailable branches, without leaving this parent.
+        auto nearest = std::numeric_limits<std::size_t>::max();
+        for (auto child = index + 1; child < items_.count; ++child) {
+            const auto level = readLevel(child);
+            if (!current() || !enabled() || level <= depth) { break; }
+            if (separator(child) || level > nearest) { continue; }
+            nearest = level;
+            if (go_to(child) || !current() || !enabled()) { break; }
+        }
         return true;
     }
     // The parent is the nearest row above at a shallower level.

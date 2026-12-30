@@ -1023,6 +1023,26 @@ int current(const testing::Options&) {
 }
 
 int tree(const testing::Options&) {
+    auto disabled = std::make_shared<ui::Command>([] {});
+    disabled->enabled.set(false);
+    for (bool withChild : {true, false}) {
+        auto items = ui::Items::strings({L"Parent", L"", L"Disabled", L"Grandchild", L"Child", L"Next"});
+        items.level = [withChild](std::size_t i) -> std::size_t { return i == 3 ? 2 : (i && i < (withChild ? 5u : 4u) ? 1 : 0); };
+        items.expanded = [](std::size_t i) { return i == 0 ? std::optional{true} : std::nullopt; };
+        items.separator = [](std::size_t i) { return i == 1; };
+        items.command = [&](std::size_t i) { return i == 2 ? disabled : nullptr; };
+        ui::List group(L"Folders", items);
+        require(group.select(0) && group.navigate({VK_RIGHT, true}) && group.current() == (withChild ? 4 : 0),
+            "Right did not stop at the first available child or left the group");
+    }
+    {
+        auto items = ui::Items::strings({L"Parent", L"First child", L"Second child"});
+        items.level = [](std::size_t i) { return std::array{0u, 2u, 1u}[i]; };
+        items.expanded = [](std::size_t i) { return i == 0 ? std::optional{true} : std::nullopt; };
+        ui::List group(L"Folders", items);
+        require(group.select(0) && group.navigate({VK_RIGHT, true}) && group.current() == 1,
+            "Right skipped the first child when its level skipped a number");
+    }
     // Mail holds Inbox and Projects, and Projects holds Website; Projects starts folded.
     const std::vector<std::wstring> names{L"Mail", L"Inbox", L"Projects", L"Website"};
     const std::vector<std::size_t> levels{0, 1, 1, 2};
