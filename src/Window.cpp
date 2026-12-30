@@ -758,6 +758,7 @@ LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam
     case WM_SIZE: {
         const auto prepared = std::exchange(prepared_, std::nullopt);
         if (hwnd_ && wparam != SIZE_MINIMIZED) {
+            ++sizeChanges_;
             if (frame_ && (frame_->shapePending ||
                 (!frame_->shape.empty() && frame_->shapeMaximized != (IsZoomed(handle) != FALSE)))) {
                 apply_shape();
@@ -774,12 +775,13 @@ LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam
         return 0;
     }
     case WM_DPICHANGED: {
+        const auto before = sizeChanges_;
         const auto rect = reinterpret_cast<RECT*>(lparam);
         THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(handle, nullptr, rect->left, rect->top,
             rect->right - rect->left, rect->bottom - rect->top, SWP_NOZORDER | SWP_NOACTIVATE));
         if (closed()) { return 0; }   // A resize handler may have closed the window.
         if (frame_ && !frame_->shape.empty()) { apply_shape(); }
-        if (!closed()) { on_resize(); }
+        if (!closed() && sizeChanges_ == before) { on_resize(); }
         return 0;
     }
     case WM_DPICHANGED_AFTERPARENT:

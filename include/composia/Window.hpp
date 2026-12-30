@@ -296,6 +296,7 @@ private:
     bool hovered_{}, tracking_{}, captured_{}, reportedEnabled_{true}, destroyNotified_{};
     bool paintPending_{}, painting_{};
     bool synchronized_{};
+    unsigned sizeChanges_{};   // WM_SIZE can finish a DPI change inside SetWindowPos.
     std::optional<SIZE> next_;    // The client size that is laid out and painted before Windows applies it.
     struct Prepared { SIZE pixels{}; UINT dpi{}; };
     std::optional<Prepared> prepared_;   // Painted and committed, for the WM_SIZE that follows.

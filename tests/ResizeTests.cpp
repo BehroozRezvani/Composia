@@ -193,6 +193,16 @@ int content(const testing::Options& options) {
         require(same(sheet.arrivals.at(0).drawn, applied(hwnd)), "The size for another monitor was not prepared");
         sheet.settle();
         require(same(sheet.drawn(), applied(hwnd)), "The size for another monitor lost its content");
+        require(sheet.resizes.size() == 1, "A DPI change resized the window twice");
+        // A borderless window can also repaint when Windows updates its region.
+        if (frame != Window::Frame::resizable_borderless) {
+            require(sheet.paints.size() == 1, "A DPI resize painted the same size twice");
+        }
+        sheet.forget();
+        THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(hwnd, &box));
+        SendMessageW(hwnd, WM_DPICHANGED, MAKEWPARAM(sheet.dpi(), sheet.dpi()), reinterpret_cast<LPARAM>(&box));
+        sheet.settle();
+        require(sheet.resizes.size() == 1 && !sheet.paints.empty(), "A DPI change without a resize lost its redraw");
 
         sheet.set_synchronized_resize(false);
         check([&] { change(hwnd, {-20, 20}); }, false);
