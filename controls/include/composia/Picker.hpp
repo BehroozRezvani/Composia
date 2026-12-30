@@ -54,6 +54,8 @@ public:
         list_->set_row_renderer(std::move(renderer), std::move(overlay));
     }
     void set_popup_renderer(Renderer renderer) { list_->set_renderer(std::move(renderer)); }
+    // Overrides the tokens for the popup list and its PopupWindow frame/background/dark mode.
+    // Calling this while a PopupWindow exists also reapplies an opaque background from the tokens.
     void set_popup_tokens(std::optional<StyleTokens> tokens);
     // A dropdown's value changed, or a menu's row was chosen, the same row again included.
     Connection on_selection(std::function<void(List::Index)> f) { return changed_.connect(std::move(f)); }

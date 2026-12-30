@@ -4,6 +4,7 @@
 #include <limits>
 #include <map>
 #include <composia/HostedVisual.hpp>
+#include <dwmapi.h>
 #include <thread>
 #include <vector>
 
@@ -956,7 +957,86 @@ int dropdown_window(const testing::Options& options) {
                 std::abs(placed.bottom - placed.top - std::ceil(76 * scale)) <= 1 &&
                 std::abs(placed.top + 18 * scale - origin.y - (box.y + box.height / 2) * scale) <= 1 &&
                 list.x == 5 && list.y == 8 && GetFocus() == window.hwnd(), "Detached popup frame or alignment");
+
+        // Popup tokens must style the popup window's frame, background, and dark mode on open,
+        // live while open, and when changed inside prepareWindow (without clobbering custom styling).
+        const auto paint_popup = [](PopupWindow& w) {
+            MSG message{};
+            while (PeekMessageW(&message, w.hwnd(), 0xC000, 0xFFFF, PM_REMOVE)) {
+                DispatchMessageW(&message);
+            }
+            UpdateWindow(w.hwnd());
+        };
+        const auto dark_frame = [](HWND hwnd) -> std::optional<bool> {
+            BOOL value{};
+            if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &value, sizeof(value)))) {
+                return std::nullopt;
+            }
+            return value != FALSE;
+        };
+        const ui::StyleTokens lightTokens{.background = 0xfafafa};
+        const ui::StyleTokens darkTokens{.background = 0x101820};
+        const ui::StyleTokens updatedTokens{.background = 0x204060};
+        dropdown->set_tokens(lightTokens);
+        dropdown->set_popup_tokens(darkTokens);
         dropdown->close();
+        require(dropdown->open() && popup->is_open(), "Dropdown with popup tokens did not open");
+        paint_popup(*popup);
+        const auto popupScope = dynamic_cast<const ui::StyleScope*>(dropdown->popup().parent());
+        const auto frame_pixel = [&] {
+            return testing::surface_pixel(app, popup->composition_target().surface(), 1, 1);
+        };
+        require(popupScope && popupScope->tokens() == darkTokens &&
+            testing::matches(frame_pixel(), darkTokens.background) &&
+            dark_frame(popup->hwnd()).value_or(true), "Popup frame ignored popup tokens on open");
+        dropdown->set_popup_tokens(updatedTokens);
+        paint_popup(*popup);
+        require(popupScope->tokens() == updatedTokens &&
+            testing::matches(frame_pixel(), updatedTokens.background) &&
+            dark_frame(popup->hwnd()).value_or(true), "Live set_popup_tokens did not update open popup frame");
+        dropdown->set_popup_tokens(std::nullopt);
+        paint_popup(*popup);
+        require(popupScope->tokens() == lightTokens &&
+            testing::matches(frame_pixel(), lightTokens.background) &&
+            !dark_frame(popup->hwnd()).value_or(false), "Clearing popup tokens did not restore trigger tokens on open popup");
+        dropdown->close();
+
+        // Changing popup tokens inside prepareWindow updates the popup window, while subsequent
+        // custom window styling in prepareWindow is preserved.
+        dropdown->set_popup_presentation({.padding = 5, .prepareWindow = [&](PopupWindow&) {
+            dropdown->set_popup_tokens(darkTokens);
+        }});
+        require(dropdown->open() && popup->is_open(), "Dropdown with prepareWindow popup tokens did not open");
+        paint_popup(*popup);
+        require(popupScope->tokens() == darkTokens &&
+            testing::matches(frame_pixel(), darkTokens.background) &&
+            dark_frame(popup->hwnd()).value_or(true), "prepareWindow set_popup_tokens left stale popup window styling");
+        dropdown->close();
+        dropdown->set_popup_presentation({.padding = 5, .prepareWindow = [&](PopupWindow& w) {
+            dropdown->set_popup_tokens(lightTokens);
+            w.set_background(0x305070);
+        }});
+        require(dropdown->open() && popup->is_open(), "Dropdown with custom prepareWindow styling did not open");
+        paint_popup(*popup);
+        require(testing::matches(frame_pixel(), 0x305070), "Custom prepareWindow background was overwritten");
+        dropdown->close();
+        dropdown->set_popup_tokens(std::nullopt);
+        dropdown->set_popup_presentation({});
+
+        // Clicking the exact fractional bottom edge of the trigger must dismiss as an anchor press without reopening.
+        const auto edgeY = std::lround(30 * scale);
+        dropdown->set_preferred_size({box.width, (edgeY + .25f) / scale});
+        flush(window);
+        require(dropdown->open() && popup->is_open(), "Fractional-edge dropdown did not open");
+        const auto clickEdge = MAKELPARAM(static_cast<int>(10 * scale), edgeY);
+        PostMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, clickEdge);
+        PostMessageW(window.hwnd(), WM_LBUTTONUP, 0, clickEdge);
+        require(pump_until([&] { return !dropdown->expanded(); }), "Edge click did not dismiss dropdown");
+        flush(window);
+        require(!dropdown->expanded() && !popup->is_open() && popup->closed_by_anchor_press(),
+            "Fractional edge click was not recognized as an anchor press or reopened the dropdown");
+        dropdown->set_preferred_size({box.width, box.height});
+        flush(window);
 
         // Removing the trigger while it is open closes it.
         SendMessageW(window.hwnd(), WM_KEYDOWN, VK_F4, 0);

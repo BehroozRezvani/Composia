@@ -13,6 +13,8 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Added
 
+- `PopupWindow::show_aligned` also accepts an `ElementWindow` and `Element`,
+  matching press hit-testing at fractional DPI just as `show_below` does.
 - Derived elements can use `content_viewport()` for the local rectangle inside layout padding.
 - `Window::Frame::extended` gives applications room in the title bar while Windows
   keeps the caption buttons. Use `ElementWindow::set_title_bar` with a retained
@@ -279,6 +281,9 @@ an intermediate checkout should assign the wheel fields by name.
 
 - Disconnecting `Window::on_key_preview` or `Window::on_key_unhandled` now
   releases captured objects once active callbacks return, matching `Signal`.
+- `Picker::set_popup_tokens` and `Picker::open_window` now style the popup
+  window frame, background and dark mode from the popup's tokens, and match
+  fractional-DPI anchor hit-testing when dismissing on the trigger edge.
 - Constructing a `Window` after `Application::close()`, or failing after
   `CreateWindowExW`, no longer dispatches `WM_DESTROY` into destroyed window
   members during constructor unwinding.

@@ -531,10 +531,18 @@ int anchor(const testing::Options& options) {
             stage.click(stage.owner->hwnd(), edge);
             require(pump_until([&] { return stage.a->downs + stage.b->downs == (part ? 1u : 2u); }) && stage.a->downs == (part ? 1u : 0u),
                 "The pixel did not press the element it was meant for");
+
+            stage.a->downs = stage.b->downs = 0;
+            require(popup.show_aligned(*stage.owner, *stage.a, {100, 60}, 30), "The popup did not align to an element");
+            stage.click(stage.owner->hwnd(), edge);
+            require(pump_until([&] { return !popup.is_open(); }) && stage.a->downs == 0, "An aligned anchor edge press did not close the popup");
+            require(reasons.back() == (part ? Reason::anchor_press : Reason::outside_press) && stage.b->downs == (part ? 0u : 1u),
+                "An aligned popup's anchor ended somewhere else than its element");
         }
         stage.a->set_collapsed(true);
         flush(*stage.owner);
-        require(!popup.show_below(*stage.owner, *stage.a, {100, 60}) && !popup.is_open(), "A popup showed below a collapsed element");
+        require(!popup.show_below(*stage.owner, *stage.a, {100, 60}) && !popup.show_aligned(*stage.owner, *stage.a, {100, 60}, 30) && !popup.is_open(),
+            "A popup showed for a collapsed element");
         stage.a->set_collapsed(false);
         stage.a->set_preferred_size({100, 30});
         flush(*stage.owner);

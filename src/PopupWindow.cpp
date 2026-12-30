@@ -388,17 +388,23 @@ void PopupWindow::show_at(POINT screen, layout::Size size) {
     place(detail::place_popup(request));
 }
 
-void PopupWindow::show_below(const RECT& anchor, layout::Size size, Below below) { show_below(anchor, anchor, size, below); }
-
-bool PopupWindow::show_below(const ElementWindow& window, const Element& anchor, layout::Size size, Below below) {
-    const auto bounds = window.screen_bounds(anchor, true);
-    if (IsRectEmpty(&bounds)) { return false; }
+namespace {
+RECT pressed_rect(const ElementWindow& window, const Element& anchor) {
     // A pixel presses the element that its top-left corner is in.
     const auto box = anchor.viewport_bounds(true);
     const auto first = [factor = window.scale()](float dips) { return detail::first_pixel(dips, factor); };
     RECT pressed{first(box.x), first(box.y), first(box.x + box.width), first(box.y + box.height)};
     MapWindowPoints(window.hwnd(), nullptr, reinterpret_cast<POINT*>(&pressed), 2);
-    show_below(bounds, pressed, size, below);
+    return pressed;
+}
+}
+
+void PopupWindow::show_below(const RECT& anchor, layout::Size size, Below below) { show_below(anchor, anchor, size, below); }
+
+bool PopupWindow::show_below(const ElementWindow& window, const Element& anchor, layout::Size size, Below below) {
+    const auto bounds = window.screen_bounds(anchor, true);
+    if (IsRectEmpty(&bounds)) { return false; }
+    show_below(bounds, pressed_rect(window, anchor), size, below);
     return true;
 }
 
@@ -416,7 +422,17 @@ void PopupWindow::show_below(const RECT& anchor, const RECT& pressed, layout::Si
     place(detail::place_popup(request));
 }
 
-void PopupWindow::show_aligned(const RECT& anchor, layout::Size size, float y) {
+void PopupWindow::show_aligned(const RECT& anchor, layout::Size size, float y) { show_aligned(anchor, anchor, size, y); }
+
+bool PopupWindow::show_aligned(const ElementWindow& window, const Element& anchor, layout::Size size, float y) {
+    THROW_HR_IF(E_INVALIDARG, !std::isfinite(y) || y < 0 || y > size.height);
+    const auto bounds = window.screen_bounds(anchor, true);
+    if (IsRectEmpty(&bounds)) { return false; }
+    show_aligned(bounds, pressed_rect(window, anchor), size, y);
+    return true;
+}
+
+void PopupWindow::show_aligned(const RECT& anchor, const RECT& pressed, layout::Size size, float y) {
     THROW_HR_IF(E_INVALIDARG, !std::isfinite(y) || y < 0 || y > size.height);
     const POINT center{anchor.left + (anchor.right - anchor.left) / 2, anchor.top + (anchor.bottom - anchor.top) / 2};
     detail::PopupRequest request;
@@ -425,7 +441,7 @@ void PopupWindow::show_aligned(const RECT& anchor, layout::Size size, float y) {
     request.work = work_area(center);
     request.dpi = dpi_at(center);
     request.alignY = y;
-    anchor_ = anchor;
+    anchor_ = pressed;
     place(detail::place_popup(request));
 }
 

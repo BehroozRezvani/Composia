@@ -490,7 +490,9 @@ layout, so call `window.elements().update_layout()` after changing the tree.
 
 To position a specific point inside the popup over its trigger, call
 `popup.show_aligned(anchor, size, y)` with the screen rectangle in pixels and
-size and vertical offset in DIPs. The popup centers horizontally and aligns
+size and vertical offset in DIPs, or `popup.show_aligned(window, *button, size, y)`
+for a retained element (which matches press hit-testing at fractional DPI and
+returns false if none of the element is visible). The popup centers horizontally and aligns
 that offset with the anchor's vertical center where space allows.
 Use `Options::background` for the fill and `set_dark` for a dark frame.
 After a successful `set_backdrop`, `set_background(rgb, opacity)` can tint

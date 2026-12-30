@@ -76,6 +76,9 @@ public:
     // Center the popup horizontally on a screen rectangle. Align the point y DIPs
     // from its top with the rectangle's vertical center, within the monitor work area.
     void show_aligned(const RECT& anchor, layout::Size size, float y);
+    // Center the popup horizontally on the visible part of an element, matching press hit-testing
+    // at fractional DPI. False if nothing of the element is visible in its window as of the last layout.
+    bool show_aligned(const ElementWindow& window, const Element& anchor, layout::Size size, float y);
     void close();
     [[nodiscard]] bool is_open() const noexcept { return open_; }
     // Whether the popup closed at a press on the rectangle it was shown below, from that press
@@ -104,6 +107,7 @@ private:
     using Window::show;   // Showing goes through show_at and show_below.
     PopupWindow(Window& owner, std::shared_ptr<Surface> root, std::wstring_view name, const Options&);
     void show_below(const RECT& anchor, const RECT& pressed, layout::Size size, Below);
+    void show_aligned(const RECT& anchor, const RECT& pressed, layout::Size size, float y);
     void place(RECT bounds);
     void finish_close(CloseReason) noexcept;
     // Closes after the current message, for this showing only; a stronger reason replaces a

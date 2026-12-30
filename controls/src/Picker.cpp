@@ -214,6 +214,9 @@ void Picker::set_popup_presentation(PopupPresentation style) {
 }
 void Picker::set_popup_tokens(std::optional<StyleTokens> tokens) {
     list_->set_tokens(std::move(tokens));
+    const auto palette = list_->own_tokens().value_or(this->tokens());
+    if (scope_) { scope_->set_tokens(palette); }
+    if (window_ && window_->hwnd()) { style_popup(*window_, palette); }
     // A look can paint the space around the list with them.
     if (auto* frame = list_->parent()) { frame->invalidate(); }
 }
@@ -442,7 +445,7 @@ bool Picker::open_window(ElementWindow& owner) {
     const auto box = viewport_bounds(true);
     if (box.width <= 0 || box.height <= 0) { return false; }
     if (window_ && (!window_->hwnd() || window_->owner_hwnd() != GetAncestor(owner.hwnd(), GA_ROOT))) { release_window(); }
-    const auto palette = tokens();
+    const auto palette = list_->own_tokens().value_or(tokens());
     if (!window_) {
         scope_ = std::make_shared<PopupFrame>(palette);
         PopupWindow::Options options;
@@ -482,9 +485,10 @@ bool Picker::open_window(ElementWindow& owner) {
     });
     anchor_ = owner.screen_bounds(*this, true);
     const layout::Size size{box.width + 2 * pad, height + 2 * edge};
-    if (align) { window_->show_aligned(anchor_, size, edge + center); }
-    else { window_->show_below(anchor_, size, pad ? PopupWindow::Below::leading : PopupWindow::Below::match_width); }
-    if (!*alive || !window_ || !window_->is_open()) { return false; }
+    const bool shown = align
+        ? window_->show_aligned(owner, *this, size, edge + center)
+        : window_->show_below(owner, *this, size, pad ? PopupWindow::Below::leading : PopupWindow::Below::match_width);
+    if (!shown || !*alive || !window_ || !window_->is_open()) { return false; }
     set_expanded(true);
     undo.release();
     if (auto i = list_->selected()) { list_->reveal(*i); }
