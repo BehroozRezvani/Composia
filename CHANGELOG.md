@@ -235,6 +235,8 @@ an intermediate checkout should assign the wheel fields by name.
   `GraphicsDevice::try_recover_hardware()` report software rendering and let
   `Application::run()` recover to hardware on DXGI adapter changes after an
   automatic software fallback.
+- `ScrollView::scrollbar_gutter()` is now public so callers outside `List` can
+  query the pointer strip claimed by an active scrollbar.
 
 ### Changed
 

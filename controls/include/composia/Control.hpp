@@ -239,6 +239,8 @@ public:
     // Hides or shows the scrollbar; scrolling by wheel, keyboard and automation is unaffected.
     void set_scrollbar(bool visible);
     [[nodiscard]] bool scrollbar() const noexcept { return scrollbar_; }
+    // Breadth claimed by the scrollbar for pointer input while it is present.
+    [[nodiscard]] float scrollbar_gutter() const;
 protected:
     bool on_key(const KeyEvent&) override;
     bool on_pointer(const PointerEvent&) override;
@@ -247,8 +249,6 @@ protected:
     void on_capture_lost() noexcept override;
     void paint_over(ScopedSurfaceDraw&) override;
     [[nodiscard]] bool claims_pointer(layout::Point) const override;
-    // Breadth claimed by the scrollbar for pointer input while it is present.
-    [[nodiscard]] float scrollbar_gutter() const;
 private:
     struct Thumb { float start, length, track; };
     [[nodiscard]] std::optional<Thumb> thumb() const;

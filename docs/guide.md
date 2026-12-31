@@ -916,7 +916,10 @@ Separators and explicit row heights keep their sizes. Use
 Wrap the window content in one `PopupHost` to host dropdowns and menus above sibling
 controls. It places each popup below or above its trigger according to the available
 space, clips it to the host and dismisses it on outside press, focus loss or Tab.
-The trigger exposes ExpandCollapse and a relationship to the open list.
+The trigger exposes ExpandCollapse and a relationship to the open list. Because a
+`PopupHost` draws its popup on the window's canvas, any overlapping `HostedVisual`
+(such as a `List::set_overlay` or an animated composition visual) renders above it; a popup opened
+without a `PopupHost` uses its own `PopupWindow` and is unaffected.
 
 A look can use `Picker::set_popup_presentation` before opening. The list keeps the trigger's
 width and gains `padding` outside it where space permits. `verticalPadding` adds to that above
