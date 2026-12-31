@@ -290,6 +290,8 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Fixed
 
+- Mouse wheel input over a disabled element now bubbles from its nearest enabled
+  ancestor.
 - `ScrollView` (and `List`) hover and scrollbar transitions now invalidate only
   the scrollbar gutter rather than the entire viewport when no background,
   overlay or custom scrollbar renderer is installed.

@@ -640,9 +640,9 @@ weight takes it: at the `start` (the default), in the `center`, or at the `end`.
 alignment arranges the children again without measuring them again, though a child kept
 narrower than the container lays out its own children at that breadth.
 
-The wheel scrolls the nearest scroll container on its axis under the pointer that can still
-move, by the lines Windows is set to scroll per detent (16 DIPs a line), or by the viewport's
-length when it is set to scroll a page.
+The wheel scrolls the nearest enabled scroll container on its axis under the pointer that
+can still move (passing through disabled descendants), by the lines Windows is set to scroll
+per detent (16 DIPs a line), or by the viewport's length when it is set to scroll a page.
 
 Every container insets its children by its `padding` (`layout::Insets`, or `Insets::all(n)`
 for the same space on each edge). The padding adds to the container's intrinsic size, so a

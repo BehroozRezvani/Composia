@@ -744,6 +744,26 @@ int routing(const testing::Options&) {
         !tree.pointer({PointerEvent::Kind::down, {1, 1}, PointerEvent::Button::left}), "Disabled subtree received input");
     root->set_enabled(true);
     require(tree.move_focus() && back->focused(), "Re-enabled tab stop was lost");
+    // Wheel input over a disabled child still scrolls the nearest enabled scroll ancestor,
+    // while presses over the disabled child remain rejected and a disabled scroller refuses wheel input.
+    {
+        auto scroller = std::make_shared<Element>(ElementLayout{Kind::scroll});
+        auto disabledChild = std::make_shared<Probe>();
+        disabledChild->set_preferred_size({60, 200});
+        disabledChild->set_enabled(false);
+        scroller->add(disabledChild);
+        ElementTree wheelTree(scroller);
+        wheelTree.set_viewport({60, 40});
+        wheelTree.update_layout();
+        require(!wheelTree.pointer({PointerEvent::Kind::down, {10, 10}, PointerEvent::Button::left}),
+            "A press reached a disabled child");
+        require(wheelTree.pointer({PointerEvent::Kind::wheel, {10, 10}, PointerEvent::Button::none, -1}) &&
+            scroller->scroll_offset() > 0, "Wheel input over a disabled child did not scroll its enabled ancestor");
+        const auto afterScroll = scroller->scroll_offset();
+        scroller->set_enabled(false);
+        require(!wheelTree.pointer({PointerEvent::Kind::wheel, {10, 10}, PointerEvent::Button::none, -1}) &&
+            scroller->scroll_offset() == afterScroll, "Wheel input scrolled a disabled scroll container");
+    }
     struct Widget { Probe face; };
     auto widget = std::make_shared<Widget>();
     root->add(std::shared_ptr<Element>(widget, &widget->face));

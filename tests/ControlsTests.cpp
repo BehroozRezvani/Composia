@@ -1879,6 +1879,22 @@ void deep_scroll() {
         check(70.5f, 500001)->viewport_bounds().y == 70.5f, "Rounded a deep scroll");
     watch.disconnect();
 
+    // Wheel input over a row whose command is disabled still scrolls the list.
+    {
+        auto disabled = std::make_shared<ui::Command>([] {});
+        disabled->enabled.set(false);
+        ui::Items wheelItems{20, [](std::size_t i) { return std::to_wstring(i); }};
+        wheelItems.command = [&](std::size_t i) { return i == 0 ? disabled : nullptr; };
+        auto wheelList = std::make_shared<ui::List>(L"Disabled rows", std::move(wheelItems), 24, 96);
+        auto host = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        host->add(wheelList);
+        ElementTree wheelTree(host);
+        wheelTree.set_viewport({120, 96});
+        wheelTree.update_layout();
+        require(wheelTree.pointer({Kind::wheel, {20, 12}, {}, -1}) && wheelList->scroll_offset() > 0,
+            "Wheel over a list row with a disabled command did not scroll the list");
+    }
+
     // Cross a block boundary in both directions while the row under the pointer stays live.
     list->set_scroll_offset(8191);
     tree.update_layout();
