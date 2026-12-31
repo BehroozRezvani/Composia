@@ -235,11 +235,17 @@ an intermediate checkout should assign the wheel fields by name.
   `GraphicsDevice::try_recover_hardware()` report software rendering and let
   `Application::run()` recover to hardware on DXGI adapter changes after an
   automatic software fallback.
+- `Element::scroll_into_view()` scrolls ancestor scroll containers minimally to
+  show an element, and `Element::contains_focus()` reports whether an element or
+  any descendant holds tree focus. Derived elements can also use protected
+  `Element::focus_revision()` and `Element::relayout_on_focus_exit()`.
 - `ScrollView::scrollbar_gutter()` is now public so callers outside `List` can
   query the pointer strip claimed by an active scrollbar.
 
 ### Changed
 
+- Shift with the vertical mouse wheel (`MK_SHIFT` without `MK_CONTROL`) now
+  scrolls horizontal scroll containers instead of vertical ones.
 - `composia/List.hpp` no longer includes `<composia/ElementAccessibility.hpp>`
   or `<windows.h>`, and `composia/Controls.hpp` no longer includes
   `<composia/ElementAccessibility.hpp>` transitively. Code inspecting
@@ -296,6 +302,11 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Fixed
 
+- Focusing on a left press no longer scrolls ancestor scroll containers, and
+  Tab focus, `ElementTree::focus()`, and `Element::scroll_into_view()` leave
+  the scroll offset unchanged when the viewport already lies inside an element
+  longer than it, so clicks inside a tall `RadioGroup` or `List` inside a
+  `ScrollView` no longer jump away before release.
 - `Window::center_on()` now centers on the owner's monitor work area when the
   owner is minimized and recenters once if moving across monitors triggers a
   DPI change.

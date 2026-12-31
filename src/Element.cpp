@@ -275,6 +275,16 @@ void Element::set_scroll_offset(double value) {
 
 bool Element::focused() const noexcept { return tree_ && tree_->focused_ == this; }
 
+bool Element::contains_focus() const noexcept {
+    if (!tree_) { return false; }
+    for (const Element* p = tree_->focused_; p; p = p->parent_) {
+        if (p == this) { return true; }
+    }
+    return false;
+}
+
+std::uint64_t Element::focus_revision() const noexcept { return tree_ ? tree_->focusRevision_ : 0; }
+
 void Element::set_tooltip(std::wstring value) {
     if (tooltip_ == value) { return; }
     tooltip_ = std::move(value);
@@ -474,9 +484,10 @@ void ElementTree::notify_graphics_recreated() noexcept {
 void ElementTree::release_window() noexcept {
     if (!window_) { return; }
     windowReleased_ = true;
-    focused_ = nullptr;
+    if (std::exchange(focused_, nullptr)) { ++focusRevision_; }
     pendingFocus_.reset();
     pendingFocusWindow_ = false;
+    pendingFocusScroll_ = true;
     // A hosted window that hides as it detaches gives the keyboard focus back to the window, whose
     // focus handling must then leave alone a tree that is coming apart.
     releasing_ = true;
@@ -557,11 +568,12 @@ void ElementTree::update_layout() {
     const bool settled = !root_->arrangeDirty_;
     // A focus move a layout hook asked for, now that the bounds it reveals are final.
     const bool focusWindow = std::exchange(pendingFocusWindow_, false);
+    const bool focusScroll = std::exchange(pendingFocusScroll_, true);
     if (const auto pending = std::exchange(pendingFocus_, {}).lock(); pending && settled && !windowReleased_) {
         if (focusWindow) {
             if (window_) { (void)window_->focus_element(*pending); }
         } else {
-            (void)focus(pending.get());
+            (void)focus_impl(pending.get(), focusScroll);
         }
     }
     // Content that appeared, went or moved under a still pointer (rows replaced, a scroll) takes
@@ -649,6 +661,27 @@ Element* ElementTree::hit_test(Point p) {
     return invalid() ? nullptr : hit;
 }
 
+bool Element::scroll_into_view() {
+    return tree_ && tree_->scroll_into_view(*this);
+}
+
+bool ElementTree::scroll_into_view(Element& element) {
+    if (element.tree_ != this || windowReleased_) { return false; }
+    element.check_mutation();
+    const Window::DispatchScope dispatch{ownerWindow_};
+    const auto keep = reference(&element);
+    if (!updatingLayout_) {
+        update_layout();
+        if (element.tree_ != this || windowReleased_) { return false; }
+    }
+    for (auto* p = &element; p; p = p->parent_) {
+        if (p->detaching_) { return false; }
+    }
+    if (!element.reveal(false)) { return false; }
+    if (element.tree_ != this || windowReleased_) { return false; }
+    return element.reveal(true) && element.tree_ == this && !windowReleased_;
+}
+
 bool Element::reveal(bool scroll) {
     auto* const tree = tree_;
     if (!tree || tree->windowReleased_) { return false; }
@@ -662,10 +695,12 @@ bool Element::reveal(bool scroll) {
             auto& start = vertical ? box.y : box.x;
             const float length = vertical ? box.height : box.width;
             const auto inset = vertical ? p->layout_.padding.top : p->layout_.padding.left;
-            // A virtual item already supplies its position in content coordinates.
-            const auto position = item.value_or(p->scrollOffset_ - inset) + start;
-            const auto first = position - std::max(0.0f, p->scroll_viewport() - length);
-            const auto target = std::clamp(p->scrollOffset_, first, position);
+            // A virtual item already supplies its position in content coordinates; otherwise
+            // convert from the last arranged offset so repeated calls in a layout hook agree.
+            const auto position = item.value_or(p->arrangedScrollOffset_ - inset) + start;
+            // Elements longer than the viewport keep the current offset while the viewport stays inside them.
+            const double edge = position + double(length) - double(p->scroll_viewport());
+            const auto target = std::clamp(p->scrollOffset_, std::min(position, edge), std::max(position, edge));
             const auto offset = std::clamp(target, 0.0, p->scrollLimit_);
             start = inset + static_cast<float>(position - offset);
             if (scroll) { p->set_scroll_offset(offset); }

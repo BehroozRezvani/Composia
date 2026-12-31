@@ -17,7 +17,8 @@ struct PointerEvent {
     unsigned modifiers{};                     // Win32 mouse key state (MK_SHIFT, MK_LBUTTON, ...).
     bool doubleClick{};
     // Keep the 0.3 positional initializer intact. Append new fields here.
-    float wheelLines{3};                      // Lines a detent scrolls, as the system is set.
+    // Lines (or characters for WM_MOUSEHWHEEL and Shift+WM_MOUSEWHEEL) a detent scrolls.
+    float wheelLines{3};
     bool wheelPages{};                        // A detent scrolls a page instead (WHEEL_PAGESCROLL).
     std::uint32_t timeMs{};                   // Message time in milliseconds. Subtract unsigned, as it wraps.
 };

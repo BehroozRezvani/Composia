@@ -112,7 +112,15 @@ public:
     void set_scroll_offset(double);
     [[nodiscard]] double scroll_offset() const noexcept { return scrollOffset_; }
     [[nodiscard]] double scroll_limit() const noexcept { return scrollLimit_; }
+    // Scrolls ancestor scroll containers minimally so this element is visible in the viewport.
+    // Updates scroll offsets against the last arranged bounds (call update_layout before reading
+    // updated viewport_bounds; inside on_layout_updated it uses the current pass's arrangement
+    // without reentering layout). Returns false if detached, collapsed, clipped out of view,
+    // detaching, or hosted in a closed window.
+    bool scroll_into_view();
     [[nodiscard]] bool focused() const noexcept;
+    // True when this element or any descendant holds focus in its tree.
+    [[nodiscard]] bool contains_focus() const noexcept;
     // Focused, and the window shows keyboard focus (Window::focus_visible): draw a focus ring.
     [[nodiscard]] bool focus_visible() const noexcept;
     bool request_focus();
@@ -138,6 +146,8 @@ protected:
     void notify_current_changed();
     virtual bool automation_focusable() const noexcept { return focusable(); }
     virtual bool request_automation_focus() { return request_focus(); }
+    // Advances whenever the tree's focused element changes; 0 when detached.
+    [[nodiscard]] std::uint64_t focus_revision() const noexcept;
     [[nodiscard]] ElementWindow* host_window() const noexcept;
     void update_host_layout();
     // Additional enabled gate for controls bound to a command.
@@ -156,6 +166,9 @@ protected:
     // ElementWindow runs layout before it opens its surface for a paint or a snapshot, so the
     // callback may draw surfaces of its own.
     void observe_layout(bool value = true) noexcept { observeLayout_ = value; }
+    // Schedule an arrangement pass once focus leaves this subtree (used by virtualized rows
+    // retained offscreen only while a descendant holds focus).
+    void relayout_on_focus_exit(bool value = true) noexcept { relayoutOnFocusExit_ = value; }
     [[nodiscard]] bool layout_pending() const noexcept { return arrangeDirty_; }
     virtual void on_layout_updated() {}
     // Completed layout updates of the current tree, or 0 when detached. During on_layout_updated
@@ -193,6 +206,9 @@ protected:
     virtual bool on_key(const KeyEvent&) { return false; }
     // A context menu request, from the element under the pointer or the focused element up.
     virtual bool on_context_menu(const ContextMenuEvent&) { return false; }
+    // Complete UTF-16 code points delivered by ElementWindow (reassembling surrogate pairs on
+    // WM_CHAR, supporting WM_UNICHAR, and dropping control characters including 0x7F and
+    // unpaired surrogates).
     virtual bool on_text_input(std::wstring_view) { return false; }
 
 private:
@@ -222,7 +238,7 @@ private:
     Element* last_descendant() noexcept;
     Element* adjacent(bool backwards) noexcept;
 
-    bool observeLayout_{}, hover_{}, available_{true}, collapsed_{}, shrink_{true};
+    bool observeLayout_{}, relayoutOnFocusExit_{}, hover_{}, available_{true}, collapsed_{}, shrink_{true};
     Element* parent_{};
     std::unique_ptr<ElementAccessibility> accessibility_;
     std::wstring tooltip_;
@@ -237,7 +253,7 @@ private:
     layout::Size preferred_{}, desired_{}, constraint_{};
     layout::Point offset_{};
     float grow_{}, basis_{}, basisCross_{};
-    double scrollOffset_{}, scrollLimit_{};
+    double scrollOffset_{}, scrollLimit_{}, arrangedScrollOffset_{};
     int z_{};
     bool measureDirty_{true}, arrangeDirty_{true}, orderDirty_{true}, orderedBands_{}, focusable_{}, enabled_{true}, detaching_{};
     bool focusOnPress_{true}, hitTestable_{true};
@@ -306,6 +322,8 @@ private:
     Element* next_focus_from(Element*, bool backwards, bool wrap);
     // By the layout as it is, starting with the element itself if inclusive.
     Element* find_focus(Element* from, bool backwards, bool wrap, bool inclusive);
+    bool focus_impl(Element*, bool scroll);
+    bool scroll_into_view(Element&);
     void change_focus(Element*);
     void lose_focus();
     // Moves each hosted window and visual to its element's place in the window, after layout.
@@ -322,6 +340,7 @@ private:
     std::function<void()> requestUpdate_;
     std::vector<Recipient> route_;
     Element* focused_{};
+    std::uint64_t focusRevision_{};
     // Where the focused element was when it could no longer have the focus: at an element that is
     // still in the tree, or after the one that came before it.
     struct LostFocus { std::weak_ptr<Element> at; bool after{}; } lostFocus_;
@@ -337,6 +356,7 @@ private:
     std::uint64_t layoutUpdates_{};   // Completed: neither ended by an exception nor left unsettled.
     std::weak_ptr<Element> pendingFocus_;   // Asked for from a layout hook; given once layout settles.
     bool pendingFocusWindow_{};             // Pending focus came through ElementWindow::focus_element.
+    bool pendingFocusScroll_{true};         // Whether the deferred focus move should reveal its target.
     std::vector<std::shared_ptr<Element>> layoutCallbacks_;
     std::vector<HostedWindow*> hosted_;
     std::vector<HostedVisual*> visuals_;

@@ -646,6 +646,8 @@ narrower than the container lays out its own children at that breadth.
 The wheel scrolls the nearest enabled scroll container on its axis under the pointer that
 can still move (passing through disabled descendants), by the lines Windows is set to scroll
 per detent (16 DIPs a line), or by the viewport's length when it is set to scroll a page.
+Holding Shift (without Ctrl) turns the vertical wheel into horizontal scrolling, so it
+scrolls horizontal containers instead of vertical ones.
 
 Every container insets its children by its `padding` (`layout::Insets`, or `Insets::all(n)`
 for the same space on each edge). The padding adds to the container's intrinsic size, so a
@@ -691,11 +693,15 @@ relying on the element's arrangement again.
 ### Keyboard navigation
 
 `set_focusable(true)` adds an element to keyboard navigation. A left press focuses the
-nearest focusable ancestor, including the hit itself, unless that element called
-`set_focus_on_press(false)`, as a splitter does: the press then leaves the focus where it was,
-in the tree or in a window it hosts. Tab and Shift+Tab traverse insertion
-order and scroll a focused descendant into view. At a scroll boundary, wheel input
-continues to the enclosing container. Individual drawn elements have logical keyboard
+nearest focusable ancestor, including the hit itself, without scrolling ancestor views, unless
+that element called `set_focus_on_press(false)`, as a splitter does: the press then leaves the
+focus where it was, in the tree or in a window it hosts. Tab and Shift+Tab traverse insertion
+order and scroll a focused descendant into view (leaving the scroll offset alone when the
+viewport already lies inside an element taller than it). Call `Element::scroll_into_view()` to
+scroll an arbitrary element into view, and `Element::contains_focus()` to test whether focus is
+on an element or one of its descendants. Shift with the vertical mouse wheel scrolls horizontal
+containers. At a scroll boundary, wheel input continues to the enclosing container. Individual
+drawn elements have logical keyboard
 focus. Call `window.focus_element(element)` to give a drawn control both Windows and retained
 keyboard focus. Disabling a retained ancestor clears focus inside it and takes the subtree
 out of pointer interaction and Tab traversal.

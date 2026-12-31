@@ -774,6 +774,155 @@ int routing(const testing::Options&) {
         require(!wheelTree.pointer({PointerEvent::Kind::wheel, {10, 10}, PointerEvent::Button::none, -1}) &&
             scroller->scroll_offset() == afterScroll, "Wheel input scrolled a disabled scroll container");
     }
+
+    // Left press focuses without scrolling ancestor views, and reveal()/scroll_into_view() keep the
+    // offset stable when the viewport already lies inside a taller element.
+    {
+        auto scroller = std::make_shared<Element>(ElementLayout{Kind::scroll});
+        auto column = std::make_shared<Element>(ElementLayout{Kind::stack});
+        auto heading = leaf(100, 40);
+        auto tall = leaf(100, 600);
+        tall->set_focusable(true);
+        tall->pointer = [](const auto&) { return true; };
+        auto partlyVisible = leaf(100, 32);
+        partlyVisible->set_focusable(true);
+        partlyVisible->pointer = [](const auto&) { return true; };
+        auto tail = leaf(100, 200);
+        column->add(heading);
+        column->add(tall);
+        column->add(partlyVisible);
+        column->add(tail);
+        scroller->add(column);
+        ElementTree scrollTree(scroller);
+        scrollTree.set_viewport({100, 100});
+        scrollTree.update_layout();
+
+        // Viewport inside tall element: press and scroll_into_view() both leave offset unchanged.
+        scroller->set_scroll_offset(200);
+        scrollTree.update_layout();
+        require(scrollTree.pointer({PointerEvent::Kind::down, {20, 50}, PointerEvent::Button::left}) &&
+            tall->focused() && scroller->scroll_offset() == 200,
+            "Press inside a tall focusable element jumped the scroll view");
+        require(scroller->contains_focus() && column->contains_focus() && tall->contains_focus() && !heading->contains_focus(),
+            "contains_focus did not match the focused ancestor chain");
+        require(tall->scroll_into_view() && scroller->scroll_offset() == 200,
+            "scroll_into_view jumped when the viewport already lay inside a tall element");
+
+        // Above tall element -> aligns top (40); below tall element -> aligns bottom (640 - 100 = 540).
+        scroller->set_scroll_offset(0);
+        scrollTree.update_layout();
+        require(tall->scroll_into_view() && scroller->scroll_offset() == 40,
+            "scroll_into_view did not align the top of a tall element below the viewport");
+        scroller->set_scroll_offset(700);
+        scrollTree.update_layout();
+        require(tall->scroll_into_view() && scroller->scroll_offset() == 540,
+            "scroll_into_view did not align the bottom of a tall element above the viewport");
+
+        // Press on a partly visible element (y in [640, 672], viewport [550, 650]) focuses without scrolling.
+        scroller->set_scroll_offset(550);
+        scrollTree.update_layout();
+        require(scrollTree.pointer({PointerEvent::Kind::down, {20, 95}, PointerEvent::Button::left}) &&
+            partlyVisible->focused() && scroller->scroll_offset() == 550,
+            "Press on a partly visible element shifted the viewport before release");
+        // Programmatic scroll_into_view() scrolls the partly visible element fully into view (572).
+        require(partlyVisible->scroll_into_view() && scroller->scroll_offset() == 572,
+            "scroll_into_view did not reveal a partly visible element");
+
+        // Detached, collapsed, and clipped-out elements return false without mutating scroll offset.
+        auto detached = leaf(20, 20);
+        require(!detached->scroll_into_view() && !detached->contains_focus(), "Detached element scrolled or reported focus");
+        partlyVisible->set_collapsed(true);
+        scroller->set_scroll_offset(0);
+        scrollTree.update_layout();
+        require(!partlyVisible->scroll_into_view() && scroller->scroll_offset() == 0,
+            "Collapsed element mutated scroll offset");
+        partlyVisible->set_collapsed(false);
+        partlyVisible->set_clip(layout::Rect{0, 0, 0, 0});
+        scrollTree.update_layout();
+        require(!partlyVisible->scroll_into_view() && scroller->scroll_offset() == 0,
+            "Clipped-out element mutated scroll offset");
+        partlyVisible->set_clip(std::nullopt);
+
+        // scroll_into_view() works from on_layout_updated() without reentering update_layout(),
+        // and calling it repeatedly in the same hook must not overscroll against stale bounds.
+        [[maybe_unused]] auto focusFn = &ElementTree::focus;
+        struct Hooked : Element {
+            Hooked() { observe_layout(); }
+            std::function<void()> hook;
+            void on_layout_updated() override { if (auto f = std::exchange(hook, {})) { f(); } }
+        };
+        {
+            auto sc = std::make_shared<Element>(ElementLayout{Kind::scroll});
+            auto col = std::make_shared<Element>(ElementLayout{Kind::stack});
+            auto lead = leaf(100, 300);
+            auto target = std::make_shared<Hooked>();
+            target->set_preferred_size({100, 20});
+            auto trailing = leaf(100, 500);
+            col->add(lead);
+            col->add(target);
+            col->add(trailing);
+            sc->add(col);
+            ElementTree t(sc);
+            t.set_viewport({100, 100});
+            bool firstOk{}, secondOk{};
+            target->hook = [&] {
+                firstOk = target->scroll_into_view();
+                secondOk = target->scroll_into_view();
+            };
+            t.update_layout();
+            const auto vis = target->viewport_bounds(true);
+            require(firstOk && secondOk && sc->scroll_offset() == 220 && vis.y == 80 && vis.height == 20,
+                "Repeated scroll_into_view calls during on_layout_updated overscrolled");
+
+            // A press deferred from a layout hook must preserve non-scrolling focus after layout settles.
+            auto deferTarget = leaf(100, 40);
+            deferTarget->set_focusable(true);
+            deferTarget->pointer = [](const auto&) { return true; };
+            col->add(deferTarget);
+            sc->set_scroll_offset(730);
+            t.update_layout();
+            // deferTarget sits at [820, 860], viewport is [730, 830] (partly visible at y=95).
+            target->hook = [&] {
+                t.pointer({PointerEvent::Kind::down, {20, 95}, PointerEvent::Button::left});
+            };
+            target->set_preferred_size({100, 20.5f});
+            t.update_layout();
+            require(deferTarget->focused() && sc->scroll_offset() == 730,
+                "Press focus deferred from a layout hook unexpectedly scrolled the view");
+        }
+    }
+
+    // Shift + vertical wheel scrolls horizontal scroll containers (unless Ctrl is also held)
+    // and does not scroll vertical ones.
+    {
+        auto hScroller = std::make_shared<Element>(ElementLayout{Kind::scroll, layout::Axis::horizontal});
+        auto vScroller = std::make_shared<Element>(ElementLayout{Kind::scroll, layout::Axis::vertical});
+        auto wide = leaf(600, 600);
+        vScroller->add(wide);
+        hScroller->add(vScroller);
+        ElementTree wheelTree(hScroller);
+        wheelTree.set_viewport({100, 100});
+        wheelTree.update_layout();
+
+        PointerEvent shiftWheel{PointerEvent::Kind::wheel, {50, 50}, PointerEvent::Button::none, -1};
+        shiftWheel.modifiers = MK_SHIFT;
+        require(wheelTree.pointer(shiftWheel) && hScroller->scroll_offset() == 48 && vScroller->scroll_offset() == 0,
+            "Shift+wheel did not scroll the horizontal container instead of the vertical one");
+
+        PointerEvent ctrlShiftWheel = shiftWheel;
+        ctrlShiftWheel.modifiers = MK_SHIFT | MK_CONTROL;
+        require(wheelTree.pointer(ctrlShiftWheel) && hScroller->scroll_offset() == 48 && vScroller->scroll_offset() == 48,
+            "Ctrl+Shift+wheel unexpectedly remapped to horizontal scrolling");
+
+        // A vertical-only scroll container ignores Shift+wheel.
+        auto vOnly = std::make_shared<Element>(ElementLayout{Kind::scroll, layout::Axis::vertical});
+        vOnly->add(leaf(100, 600));
+        ElementTree vOnlyTree(vOnly);
+        vOnlyTree.set_viewport({100, 100});
+        vOnlyTree.update_layout();
+        require(!vOnlyTree.pointer(shiftWheel) && vOnly->scroll_offset() == 0,
+            "Shift+wheel scrolled a vertical-only scroll container");
+    }
     struct Widget { Probe face; };
     auto widget = std::make_shared<Widget>();
     root->add(std::shared_ptr<Element>(widget, &widget->face));

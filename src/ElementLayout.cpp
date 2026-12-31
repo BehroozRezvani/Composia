@@ -56,7 +56,7 @@ void Element::set_layout(ElementLayout value) {
     if (layout_.kind != value.kind || layout_.axis != value.axis) { basisCross_ = -1; }
     layout_ = value;
     orderDirty_ = true;
-    scrollOffset_ = scrollLimit_ = 0;
+    scrollOffset_ = scrollLimit_ = arrangedScrollOffset_ = 0;
     invalidate_measure();
 }
 
@@ -111,7 +111,7 @@ Size Element::layout_children(Size available, bool arranging, layout::Point orig
     auto children = children_ | std::views::filter([](const auto& child) { return !child->collapsed_; });
     if (children.empty()) {
         scrollLimit_ = 0;
-        if (arranging) { scrollOffset_ = 0; }
+        if (arranging) { scrollOffset_ = arrangedScrollOffset_ = 0; }
         return {};
     }
     using enum ElementLayout::Kind;
@@ -190,6 +190,7 @@ Size Element::layout_children(Size available, bool arranging, layout::Point orig
             const auto range = scroll_layout(main(extent));
             scrollLimit_ = std::max(0.0, range.extent - main(available));
             scrollOffset_ = std::min(scrollOffset_, scrollLimit_);
+            arrangedScrollOffset_ = scrollOffset_;
             place(child, static_cast<float>(range.origin - scrollOffset_), std::max(main(extent), main(available)));
         }
         return layout_.viewportLength ? size(*layout_.viewportLength, cross(extent)) : extent;

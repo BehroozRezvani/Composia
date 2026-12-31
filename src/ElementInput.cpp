@@ -97,17 +97,20 @@ bool ElementTree::pointer(PointerEvent event) {
         const auto keepTarget = reference(target);
         for (auto* p = target; p; p = p->parent_) {
             if (!p->focusable_) { continue; }
-            if (p->focusOnPress_) { focus(p); }
+            if (p->focusOnPress_) { focus_impl(p, false); }
             break;
         }
         if (windowReleased_ || revision != pointerRevision_ || target->tree_ != this || !target->enabled()) { return false; }
     }
     const auto viewportPosition = event.position;
+    const auto wheelAxis = (event.wheelAxis == layout::Axis::vertical &&
+        (event.modifiers & MK_SHIFT) && !(event.modifiers & MK_CONTROL))
+        ? layout::Axis::horizontal : event.wheelAxis;
     return bubble(*target, [&](Element& element, layout::Point origin) {
         event.position = {viewportPosition.x - origin.x, viewportPosition.y - origin.y};
         if (element.on_pointer(event)) { return true; }
         if (!windowReleased_ && element.tree_ == this && event.kind == PointerEvent::Kind::wheel &&
-            element.layout_.kind == ElementLayout::Kind::scroll && element.layout_.axis == event.wheelAxis) {
+            element.layout_.kind == ElementLayout::Kind::scroll && element.layout_.axis == wheelAxis) {
             // As far per detent as the system asks: lines of 16 DIPs, or the viewport's length.
             constexpr float line = 16;
             const float step = event.wheelPages ? std::max(line, element.scroll_viewport()) : event.wheelLines * line;
@@ -247,7 +250,9 @@ bool ElementTree::text_input(std::wstring_view text) {
     });
 }
 
-bool ElementTree::focus(Element* element) {
+bool ElementTree::focus(Element* element) { return focus_impl(element, true); }
+
+bool ElementTree::focus_impl(Element* element, bool scroll) {
     root_->check_mutation();
     if (element && (element->tree_ != this || windowReleased_)) { return false; }
     const Window::DispatchScope dispatch{ownerWindow_};
@@ -256,10 +261,12 @@ bool ElementTree::focus(Element* element) {
     if (updatingLayout_ && element) {
         pendingFocus_ = next;
         pendingFocusWindow_ = false;
+        pendingFocusScroll_ = scroll;
         return true;
     }
     pendingFocus_.reset();
     pendingFocusWindow_ = false;
+    pendingFocusScroll_ = true;
     if (element) {
         update_layout(); // A hover callback may remove or disable the prospective focus.
         if (windowReleased_ || element->tree_ != this || !element->focusable_ ||
@@ -269,8 +276,10 @@ bool ElementTree::focus(Element* element) {
         }
         if (!element->reveal(false)) { return false; }
         if (windowReleased_ || element->tree_ != this) { return false; }
-        element->reveal(true);
-        if (windowReleased_ || element->tree_ != this) { return false; }
+        if (scroll) {
+            element->reveal(true);
+            if (windowReleased_ || element->tree_ != this) { return false; }
+        }
     }
     lostFocus_ = {};
     change_focus(element);
@@ -279,9 +288,21 @@ bool ElementTree::focus(Element* element) {
 
 void ElementTree::change_focus(Element* element) {
     if (focused_ == element) { return; }
+    ++focusRevision_;
     const auto previous = reference(focused_), next = reference(element);
     focused_ = element;
-    if (previous) { previous->invalidate(); previous->on_focus_changed(false); }
+    if (previous) {
+        previous->invalidate();
+        if (!windowReleased_) {
+            for (auto* p = previous.get(); p; p = p->parent_) {
+                if (p->relayoutOnFocusExit_ && !p->detaching_ && !p->contains_focus()) {
+                    p->relayoutOnFocusExit_ = false;
+                    p->mark_layout(false);
+                }
+            }
+        }
+        previous->on_focus_changed(false);
+    }
     if (windowReleased_ && element) {
         if (focused_ == element) { focused_ = nullptr; }
         return;
