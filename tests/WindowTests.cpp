@@ -600,6 +600,95 @@ int retire(const testing::Options&) {
             (void)PeekMessageW(&quit, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE);
         }
     }
+
+    // Centering on a minimized owner centers on that monitor's work area rather than the parked icon corner.
+    {
+        TestWindow owner{app};
+        owner.show(SW_SHOWNOACTIVATE);
+        const HMONITOR ownerMonitor = MonitorFromWindow(owner.hwnd(), MONITOR_DEFAULTTONEAREST);
+        owner.show(SW_MINIMIZE);
+        require(IsIconic(owner.hwnd()), "Test owner did not minimize");
+        TestWindow dialog{app};
+        THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(dialog.hwnd(), nullptr, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+        dialog.center_on(owner.hwnd());
+        require(MonitorFromWindow(dialog.hwnd(), MONITOR_DEFAULTTONEAREST) == ownerMonitor,
+            "center_on a minimized owner moved to the wrong monitor");
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        THROW_IF_WIN32_BOOL_FALSE(GetMonitorInfoW(ownerMonitor, &monitor));
+        RECT box{};
+        THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(dialog.hwnd(), &box));
+        const auto& work = monitor.rcWork;
+        const auto w = box.right - box.left, h = box.bottom - box.top;
+        const auto expectedX = std::clamp(work.left + (work.right - work.left - w) / 2, work.left, std::max(work.left, work.right - w));
+        const auto expectedY = std::clamp(work.top + (work.bottom - work.top - h) / 2, work.top, std::max(work.top, work.bottom - h));
+        require(box.left == expectedX && box.top == expectedY,
+            "center_on a minimized owner did not center on the monitor work area");
+    }
+
+    // When moving in center_on triggers WM_DPICHANGED and resizes the window, center_on recenters once
+    // for the new size and still isolates prior errors and retirement across the second move.
+    {
+        TestWindow owner{app};
+        THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(owner.hwnd(), nullptr, 300, 220, 400, 300, SWP_NOZORDER | SWP_NOACTIVATE));
+        RECT around{};
+        THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(owner.hwnd(), &around));
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        THROW_IF_WIN32_BOOL_FALSE(GetMonitorInfoW(MonitorFromWindow(owner.hwnd(), MONITOR_DEFAULTTONEAREST), &monitor));
+        const auto& work = monitor.rcWork;
+        for (const int mode : {0, 1, 2}) {
+            bool destroyed{};
+            auto dialog = std::make_unique<Watched>(app, destroyed);
+            auto* raw = dialog.get();
+            THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(raw->hwnd(), nullptr, 20, 20, 120, 100, SWP_NOZORDER | SWP_NOACTIVATE));
+            // Seed a prior handled error so center_on must isolate it across both moves.
+            raw->action = [&] { raw->action = {}; throw std::runtime_error("prior move error"); };
+            SendMessageW(raw->hwnd(), actionMessage, 0, 0);
+            PostQuitMessage(0);
+            try { (void)app.run(); } catch (const std::runtime_error&) {}
+            MSG quit{};
+            (void)PeekMessageW(&quit, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE);
+
+            int stage{};
+            raw->moved = [&] {
+                if (stage == 0) {
+                    stage = 1;
+                    RECT suggested{around.left + 10, around.top + 10, around.left + 270, around.top + 190};
+                    SendMessageW(raw->hwnd(), WM_DPICHANGED, MAKEWPARAM(144, 144), reinterpret_cast<LPARAM>(&suggested));
+                } else if (stage == 1) {
+                    // WM_DPICHANGED's own SetWindowPos; the next move is center_on's recentering pass.
+                    stage = 2;
+                } else if (stage == 2 && mode > 0) {
+                    stage = 3;
+                    app.retire(std::move(dialog));
+                    if (mode == 2) { throw std::runtime_error("second move error"); }
+                }
+            };
+            raw->center_on(owner.hwnd());
+            if (mode == 0) {
+                RECT box{};
+                THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(raw->hwnd(), &box));
+                const auto w = box.right - box.left, h = box.bottom - box.top;
+                const auto expectedX = std::clamp(around.left + (around.right - around.left - w) / 2, work.left, std::max(work.left, work.right - w));
+                const auto expectedY = std::clamp(around.top + (around.bottom - around.top - h) / 2, work.top, std::max(work.top, work.bottom - h));
+                require(w == 260 && h == 180 && box.left == expectedX && box.top == expectedY,
+                    "center_on did not recenter after WM_DPICHANGED resized the window");
+                std::string preserved;
+                try { raw->rethrow_callback_error(); } catch (const std::runtime_error& e) { preserved = e.what(); }
+                require(preserved == "prior move error", "center_on lost a prior callback error after recentering");
+            } else {
+                require(destroyed, "Window retired during center_on recentering was not destroyed");
+                if (mode == 2) {
+                    PostQuitMessage(0);
+                    std::string caught;
+                    try { (void)app.run(); } catch (const std::runtime_error& e) { caught = e.what(); }
+                    require(caught == "second move error", "Exception thrown on center_on recentering did not reach run()");
+                    (void)PeekMessageW(&quit, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE);
+                }
+            }
+        }
+    }
     app.close();
     return 0;
 }

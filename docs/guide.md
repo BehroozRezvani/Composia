@@ -86,7 +86,9 @@ have its previous size. Use `WM_WINDOWPOSCHANGED` for the new screen position.
 
 `Window::Options` gives a window its styles, extended styles and owner at creation, which a
 dialog or a popup needs: Windows takes an owner and `WS_EX_NOREDIRECTIONBITMAP` only then, and
-changing styles later redraws the frame. `center_on(owner)` places a dialog over its owner, and
+changing styles later redraws the frame. `center_on(owner)` places a dialog over its owner
+(centering on the owner's monitor work area if the owner is minimized, and recentering once
+when moving across monitors changes DPI), and
 a `ModalScope` disables the owner for as long as the dialog is open, as a modal dialog does,
 without a nested message loop. `set_minimum_size` keeps the client area at least as large as the
 content needs, in DIPs, when the user sizes the window. For example,

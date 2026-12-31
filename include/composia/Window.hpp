@@ -93,7 +93,8 @@ public:
     // An on_message that returns a result for WM_GETMINMAXINFO decides instead.
     void set_minimum_size(layout::Size client);
     // Moves a top-level window to the middle of another (its owner, say), kept on that window's
-    // monitor's work area, at its current size.
+    // monitor's work area. Centers on that monitor's work area if other is minimized, and
+    // recenters once if moving across monitors changes the window's DPI.
     void center_on(HWND other);
     void rethrow_callback_error();
     [[nodiscard]] HWND hwnd() const noexcept { return hwnd_.get(); }
@@ -312,6 +313,7 @@ private:
     bool paintPending_{}, painting_{};
     bool synchronized_{};
     unsigned sizeChanges_{};   // WM_SIZE can finish a DPI change inside SetWindowPos.
+    unsigned dpiChanges_{};    // Advances on WM_DPICHANGED so center_on detects cross-DPI resizing.
     std::optional<SIZE> next_;    // The client size that is laid out and painted before Windows applies it.
     struct Prepared { SIZE pixels{}; UINT dpi{}; };
     std::optional<Prepared> prepared_;   // Painted and committed, for the WM_SIZE that follows.

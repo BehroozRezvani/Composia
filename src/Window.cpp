@@ -242,24 +242,43 @@ void Window::center_on(HWND other) {
     if (!topLevel_ || !other) { return; }
     RECT self{}, around{};
     THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(handle, &self));
-    THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(other, &around));
     MONITORINFO monitor{};
     monitor.cbSize = sizeof(monitor);
     THROW_IF_WIN32_BOOL_FALSE(GetMonitorInfoW(MonitorFromWindow(other, MONITOR_DEFAULTTONEAREST), &monitor));
-    const auto w = self.right - self.left, h = self.bottom - self.top;
+    if (IsIconic(other)) {
+        around = monitor.rcWork;
+    } else {
+        THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(other, &around));
+    }
     const auto& work = monitor.rcWork;
-    const auto x = std::clamp(around.left + (around.right - around.left - w) / 2, work.left, std::max(work.left, work.right - w));
-    const auto y = std::clamp(around.top + (around.bottom - around.top - h) / 2, work.top, std::max(work.top, work.bottom - h));
+    const auto position_for = [&](const RECT& box) noexcept -> POINT {
+        const auto w = box.right - box.left, h = box.bottom - box.top;
+        return {
+            std::clamp(around.left + (around.right - around.left - w) / 2, work.left, std::max(work.left, work.right - w)),
+            std::clamp(around.top + (around.bottom - around.top - h) / 2, work.top, std::max(work.top, work.bottom - h))
+        };
+    };
     const auto alive = alive_;
     auto prior = std::exchange(callbackError_, nullptr);
     const auto restore = wil::scope_exit([&] noexcept {
         if (*alive && prior) { callbackError_ = std::move(prior); }
     });
-    THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(handle, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
-    if (!*alive) { return; }
-    if (callbackError_) {
-        auto error = callbackError_;
-        std::rethrow_exception(error);
+    const auto move = [&](POINT to) {
+        THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(handle, nullptr, to.x, to.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+        if (!*alive) { return false; }
+        if (callbackError_) {
+            auto error = callbackError_;
+            std::rethrow_exception(error);
+        }
+        return hwnd() == handle;
+    };
+    const auto beforeDpi = dpi();
+    const auto beforeDpiChanges = dpiChanges_;
+    if (!move(position_for(self))) { return; }
+    if (dpi() != beforeDpi || dpiChanges_ != beforeDpiChanges) {
+        THROW_IF_WIN32_BOOL_FALSE(GetWindowRect(handle, &self));
+        const auto recentered = position_for(self);
+        if (recentered.x != self.left || recentered.y != self.top) { (void)move(recentered); }
     }
 }
 
@@ -645,6 +664,9 @@ void Window::track(UINT message, WPARAM wparam, LPARAM lparam) {
             !(GetWindowLongPtrW(hwnd_.get(), GWL_STYLE) & WS_VISIBLE)) { ++showings_; }
         // A handler that chooses a size while one is prepared runs again once Windows has applied that.
         if (!(reinterpret_cast<const WINDOWPOS*>(lparam)->flags & SWP_NOSIZE)) { next_.reset(); prepared_.reset(); }
+        break;
+    case WM_DPICHANGED:
+        ++dpiChanges_;
         break;
     case WM_MOVE:
     case WM_DISPLAYCHANGE:

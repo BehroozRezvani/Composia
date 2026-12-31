@@ -290,6 +290,9 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Fixed
 
+- `Window::center_on()` now centers on the owner's monitor work area when the
+  owner is minimized and recenters once if moving across monitors triggers a
+  DPI change.
 - `PopupWindow::show_below()` and `show_aligned()` now pick the anchor's
   monitor with `MonitorFromRect` (updating work area, DPI, and `owner_area`
   together), avoiding the wrong monitor on anchors flush with a monitor edge.
