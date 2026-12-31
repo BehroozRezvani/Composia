@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <commctrl.h>
+#include <UIAutomationCore.h>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -619,6 +620,42 @@ int hosted(const testing::Options& options) {
         content->remove(*host);
         flush(window);
         require(!shown() && GetFocus() != edit.hwnd(), "A removed hosted window kept its place or the focus");
+
+        // Deferred focus_element from a layout hook moves native focus between hosted windows once
+        // layout settles, and cancelling pending focus with focus(nullptr) leaves native focus alone.
+        {
+            struct LayoutRoot final : Element {
+                LayoutRoot() : Element(ElementLayout{Kind::stack}) { observe_layout(); }
+                std::function<void()> act;
+                void on_layout_updated() override { if (const auto once = std::exchange(act, {})) { once(); } }
+            };
+            auto lroot = std::make_shared<LayoutRoot>();
+            ElementWindow lwin{app, L"Deferred hosted focus", 200, 120, lroot};
+            NativeControl editA{lwin, L"EDIT", WS_TABSTOP | WS_VISIBLE | ES_AUTOHSCROLL};
+            NativeControl editB{lwin, L"EDIT", WS_TABSTOP | WS_VISIBLE | ES_AUTOHSCROLL};
+            auto hostA = std::make_shared<HostedWindow>(editA.hwnd());
+            auto hostB = std::make_shared<HostedWindow>(editB.hwnd());
+            hostA->set_preferred_size({120, 30});
+            hostB->set_preferred_size({120, 30});
+            lroot->add(hostA);
+            lroot->add(hostB);
+            lwin.show(SW_SHOWNORMAL);
+            flush(lwin);
+            require(lwin.focus_element(*hostA) && GetFocus() == editA.hwnd(), "Focus first hosted edit");
+            bool queued{};
+            lroot->act = [&] { queued = lwin.focus_element(*hostB); };
+            lroot->add(std::make_shared<Element>());
+            flush(lwin);
+            require(queued && GetFocus() == editB.hwnd() && !lwin.elements().focused(),
+                "Deferred focus_element from a layout hook did not transfer native focus to the second hosted edit");
+            lroot->act = [&] {
+                (void)lwin.focus_element(*hostA);
+                (void)lwin.elements().focus(nullptr);
+            };
+            lroot->add(std::make_shared<Element>());
+            flush(lwin);
+            require(GetFocus() == editB.hwnd(), "Cancelled deferred focus_element still moved native focus");
+        }
     }
     app.close();
     return 0;
@@ -774,27 +811,582 @@ int layout_closes(const testing::Options& options) {
     struct Reader final : Element {
         Reader() { observe_layout(); }
         std::function<void()> act;
+        unsigned presses{};
         void on_layout_updated() override { if (const auto once = std::exchange(act, {})) { once(); } }
+        bool on_pointer(const PointerEvent& e) override {
+            if (e.kind == PointerEvent::Kind::down) { ++presses; }
+            return false;
+        }
     };
-    enum class By { update, resize, paint };
+    struct TrackedTile final : Tile {
+        using Tile::Tile;
+        unsigned presses{}, focusGained{};
+        std::function<void()> onFocus;
+        bool on_pointer(const PointerEvent& e) override {
+            if (e.kind != PointerEvent::Kind::down) { return false; }
+            ++presses;
+            lastPress = e.position;
+            return true;
+        }
+        void on_focus_changed(bool gained) override {
+            if (!gained) { return; }
+            ++focusGained;
+            if (const auto once = std::exchange(onFocus, {})) { once(); }
+        }
+    };
+    enum class By { update, resize, paint, press, press_focused, focus, snapshot };
+    testing::reset_keyboard();
     Application app{options.warp};
     for (const bool hosted : {false, true}) {
-        for (const auto by : {By::update, By::resize, By::paint}) {
+        for (const auto by : {By::update, By::resize, By::paint, By::press, By::press_focused, By::focus, By::snapshot}) {
+            if (hosted && by == By::press_focused) { continue; }
             const auto root = std::make_shared<Reader>();
+            const auto target = std::make_shared<TrackedTile>(0x406080);
+            target->set_preferred_size({80, 30});
+            target->set_focusable(true);
+            root->add(target);
             ElementWindow window{app, L"Layout that closes", 200, 120, root};
             NativeControl edit{window, L"EDIT", WS_TABSTOP | WS_VISIBLE | ES_AUTOHSCROLL};
             if (hosted) { root->add(std::make_shared<HostedWindow>(edit.hwnd())); }
-            window.show(SW_SHOWNOACTIVATE);
+            window.show(by == By::press_focused ? SW_SHOWNORMAL : SW_SHOWNOACTIVATE);
             flush(window);
+            if (by == By::press_focused) {
+                window.focus();
+                require(window.focused(), "Focused press test window did not take focus");
+            }
             root->act = [&] { THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd())); };
             if (by == By::resize) {
                 THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(window.hwnd(), nullptr, 0, 0, 300, 200, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
+            } else if (by == By::press || by == By::press_focused) {
+                root->add(std::make_shared<Tile>(0x203040));
+                SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(10, 10));
+                window.rethrow_callback_error();
+                require(target->presses == 0 && root->presses == 0, "A left press reached a window closed during layout");
+            } else if (by == By::focus) {
+                root->add(std::make_shared<Tile>(0x203040));
+                require(!window.focus_element(*target) && !window.elements().focused() &&
+                    !target->focused() && target->focusGained == 0,
+                    "focus_element succeeded or left retained focus after layout closed the window");
+            } else if (by == By::snapshot) {
+                root->add(std::make_shared<Tile>(0x203040));
+                require(testing::rejects(HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE),
+                    [&] { (void)window.snapshot({0, 0, 20, 20}); }),
+                    "snapshot did not report invalid window handle when layout closed the window");
+                require(testing::rejects(HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE),
+                    [&] { (void)window.snapshot({0, 0, 20, 20}); }),
+                    "snapshot accepted an already-closed window");
             } else {
                 root->add(std::make_shared<Tile>(0x203040));
                 if (by == By::paint) { window.invalidate(); UpdateWindow(window.hwnd()); }
             }
             flush(window);
             require(!window.hwnd(), "The layout did not close the window");
+        }
+    }
+    // Direct layout, focus, hit-test, pointer, UIA hit-test, and snapshot calls outside window_proc
+    // must defer Application::retire until the outer operation finishes unwinding.
+    enum class DirectRetire { layout_hook, deferred_focus, focus_element, snapshot, hit_test, move_focus, pointer, uia_hit_test };
+    for (const auto mode : {DirectRetire::layout_hook, DirectRetire::deferred_focus,
+                            DirectRetire::focus_element, DirectRetire::snapshot,
+                            DirectRetire::hit_test, DirectRetire::move_focus,
+                            DirectRetire::pointer, DirectRetire::uia_hit_test}) {
+        struct WatchedWindow final : ElementWindow {
+            WatchedWindow(Application& a, std::shared_ptr<Element> r, bool& d)
+                : ElementWindow(a, L"Direct retire", 200, 120, std::move(r)), destroyed(d) {}
+            ~WatchedWindow() override { destroyed = true; }
+            bool& destroyed;
+        };
+        bool destroyed{}, dispatchingDuring{}, aliveDuring{};
+        const auto root = std::make_shared<Reader>();
+        const auto target = std::make_shared<TrackedTile>(0x406080);
+        target->set_preferred_size({80, 30});
+        target->set_focusable(true);
+        root->add(target);
+        auto win = std::make_unique<WatchedWindow>(app, root, destroyed);
+        auto* raw = win.get();
+        raw->show(SW_SHOWNOACTIVATE);
+        flush(*raw);
+        auto retireNow = [&] {
+            dispatchingDuring = raw->dispatching();
+            app.retire(std::move(win));
+            aliveDuring = !destroyed;
+        };
+        if (mode == DirectRetire::layout_hook) {
+            root->act = retireNow;
+            root->add(std::make_shared<Tile>(0x203040));
+            raw->elements().update_layout();
+        } else if (mode == DirectRetire::deferred_focus) {
+            target->onFocus = retireNow;
+            root->act = [&] { (void)raw->focus_element(*target); };
+            root->add(std::make_shared<Tile>(0x203040));
+            raw->elements().update_layout();
+        } else if (mode == DirectRetire::focus_element) {
+            target->onFocus = retireNow;
+            (void)raw->focus_element(*target);
+        } else if (mode == DirectRetire::snapshot) {
+            root->act = retireNow;
+            root->add(std::make_shared<Tile>(0x203040));
+            (void)raw->snapshot({0, 0, 20, 20});
+        } else if (mode == DirectRetire::hit_test) {
+            root->act = retireNow;
+            root->add(std::make_shared<Tile>(0x203040));
+            require(raw->elements().hit_test({10, 10}) == nullptr,
+                "Direct hit_test returned a dangling element from a retiring window");
+        } else if (mode == DirectRetire::move_focus) {
+            root->act = retireNow;
+            root->add(std::make_shared<Tile>(0x203040));
+            (void)raw->elements().move_focus();
+        } else if (mode == DirectRetire::pointer) {
+            root->act = retireNow;
+            root->add(std::make_shared<Tile>(0x203040));
+            (void)raw->elements().pointer({PointerEvent::Kind::move, {10, 10}});
+        } else {
+            (void)SendMessageW(raw->hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
+            wil::com_ptr<IRawElementProviderFragmentRoot> fragmentRoot;
+            require(raw->automation_provider() &&
+                SUCCEEDED(raw->automation_provider()->QueryInterface(IID_PPV_ARGS(fragmentRoot.put()))),
+                "ElementWindow did not provide a UIA fragment root");
+            POINT screen{10, 10};
+            ClientToScreen(raw->hwnd(), &screen);
+            root->act = retireNow;
+            root->add(std::make_shared<Tile>(0x203040));
+            wil::com_ptr<IRawElementProviderFragment> hit;
+            (void)fragmentRoot->ElementProviderFromPoint(static_cast<double>(screen.x), static_cast<double>(screen.y), hit.put());
+        }
+        require(dispatchingDuring && aliveDuring && destroyed,
+            "Direct layout, focus, hit-test, pointer, UIA, or snapshot call destroyed a retired window early or leaked it");
+    }
+
+    // Deferred retained focus requested before DestroyWindow, Tab when layout closes the window, and a
+    // two-layout positional context_menu closure must all stop before focusing or firing callbacks.
+    {
+        // 1. tree.focus(target) followed by DestroyWindow() inside a layout hook.
+        const auto root = std::make_shared<Reader>();
+        const auto target = std::make_shared<TrackedTile>(0x406080);
+        target->set_preferred_size({80, 30});
+        target->set_focusable(true);
+        root->add(target);
+        ElementWindow window{app, L"Deferred focus close", 200, 120, root};
+        window.show(SW_SHOWNOACTIVATE);
+        flush(window);
+        root->act = [&] {
+            (void)window.elements().focus(target.get());
+            THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd()));
+        };
+        root->add(std::make_shared<Tile>(0x203040));
+        flush(window);
+        require(!window.hwnd() && !window.elements().focused() && !target->focused() && target->focusGained == 0,
+            "Deferred retained focus survived host window closure");
+    }
+    {
+        // 2. Tab when pending layout closes the window.
+        const auto root = std::make_shared<Reader>();
+        const auto target = std::make_shared<TrackedTile>(0x406080);
+        target->set_preferred_size({80, 30});
+        target->set_focusable(true);
+        root->add(target);
+        ElementWindow window{app, L"Tab close", 200, 120, root};
+        window.show(SW_SHOWNOACTIVATE);
+        flush(window);
+        root->act = [&] { THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd())); };
+        root->add(std::make_shared<Tile>(0x203040));
+        SendMessageW(window.hwnd(), WM_KEYDOWN, VK_TAB, 0);
+        require(!window.hwnd() && !window.elements().focused() && !target->focused() && target->focusGained == 0,
+            "Tab focused an element after layout closed the window");
+    }
+    {
+        // 3. Two-layout positional context_menu: first update_layout runs deferred focus which dirties
+        // layout again, and hit_test runs the second layout pass that closes the window.
+        const auto root = std::make_shared<Reader>();
+        const auto target = std::make_shared<TrackedTile>(0x406080);
+        target->set_preferred_size({80, 30});
+        target->set_focusable(true);
+        unsigned menus{};
+        target->menu = [&](const ContextMenuEvent&) { ++menus; return true; };
+        root->add(target);
+        ElementWindow window{app, L"Context menu two-pass close", 200, 120, root};
+        window.show(SW_SHOWNOACTIVATE);
+        flush(window);
+        target->onFocus = [&] {
+            root->act = [&] { THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd())); };
+            root->add(std::make_shared<Tile>(0x203040));
+        };
+        root->act = [&] { (void)window.elements().focus(target.get()); };
+        root->add(std::make_shared<Tile>(0x203040));
+        require(!window.elements().context_menu(layout::Point{10, 10}) && !window.hwnd() && menus == 0,
+            "Positional context_menu fired after a second layout pass closed the window");
+    }
+    {
+        // 4. Two-layout snapshot: deferred focus dirties layout again and closes the window before draw.
+        const auto root = std::make_shared<Reader>();
+        const auto target = std::make_shared<TrackedTile>(0x406080);
+        target->set_preferred_size({80, 30});
+        target->set_focusable(true);
+        root->add(target);
+        ElementWindow window{app, L"Snapshot two-pass close", 200, 120, root};
+        window.show(SW_SHOWNOACTIVATE);
+        flush(window);
+        target->onFocus = [&] {
+            root->act = [&] { THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd())); };
+            root->add(std::make_shared<Tile>(0x203040));
+        };
+        root->act = [&] { (void)window.elements().focus(target.get()); };
+        root->add(std::make_shared<Tile>(0x203040));
+        require(testing::rejects(HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE),
+            [&] { (void)window.snapshot({0, 0, 20, 20}); }) && !window.hwnd(),
+            "snapshot did not settle follow-up layout or report invalid window handle");
+    }
+    {
+        // 5. Child pointer/wheel handler closing the host window and returning false must stop bubbling
+        // and wheel fallback before reaching ancestor handlers or scrolling.
+        for (const bool wheel : {false, true}) {
+            struct ClosingChild final : Element {
+                std::function<void()> onInput;
+                bool on_pointer(const PointerEvent&) override {
+                    if (const auto once = std::exchange(onInput, {})) { once(); }
+                    return false;
+                }
+            };
+            auto root = std::make_shared<Reader>();
+            root->set_layout({Kind::scroll});
+            auto child = std::make_shared<ClosingChild>();
+            child->set_preferred_size({80, 300});
+            root->add(child);
+            ElementWindow window{app, L"Bubble close", 200, 120, root};
+            window.show(SW_SHOWNOACTIVATE);
+            flush(window);
+            child->onInput = [&] { THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(window.hwnd())); };
+            if (wheel) {
+                require(!window.elements().pointer({PointerEvent::Kind::wheel, {10, 10}, PointerEvent::Button::none, -1}) &&
+                    !window.hwnd() && root->scroll_offset() == 0,
+                    "Wheel fallback scrolled a window after a child pointer handler closed it");
+            } else {
+                require(!window.elements().pointer({PointerEvent::Kind::down, {10, 10}, PointerEvent::Button::left}) &&
+                    !window.hwnd() && root->presses == 0,
+                    "Pointer event continued bubbling to ancestor after a child closed the window");
+            }
+        }
+    }
+    {
+        // 6. Retiring the window inside claims_pointer() during direct hit_test, or inside
+        // on_graphics_recreated() during notify_graphics_recreated(), must defer destruction safely.
+        struct WatchedWindow final : ElementWindow {
+            WatchedWindow(Application& a, std::shared_ptr<Element> r, bool& d)
+                : ElementWindow(a, L"Callback retire", 200, 120, std::move(r)), destroyed(d) {}
+            ~WatchedWindow() override { destroyed = true; }
+            bool& destroyed;
+        };
+        struct ClaimingTile final : Element {
+            std::function<void()> onClaim, onRecreate;
+            bool claims_pointer(layout::Point) const override {
+                if (onClaim) { onClaim(); }
+                return true;
+            }
+            void on_graphics_recreated() noexcept override {
+                if (onRecreate) { onRecreate(); }
+            }
+        };
+        for (const bool graphics : {false, true}) {
+            bool destroyed{}, dispatchingDuring{}, aliveDuring{};
+            auto root = std::make_shared<Element>(ElementLayout{Kind::stack});
+            auto first = std::make_shared<ClaimingTile>();
+            first->set_preferred_size({80, 30});
+            auto second = std::make_shared<ClaimingTile>();
+            second->set_preferred_size({80, 30});
+            root->add(first);
+            root->add(second);
+            auto win = std::make_unique<WatchedWindow>(app, root, destroyed);
+            auto* raw = win.get();
+            raw->show(SW_SHOWNOACTIVATE);
+            flush(*raw);
+            auto retireNow = [&] {
+                if (!win) { return; }
+                dispatchingDuring = raw->dispatching();
+                app.retire(std::move(win));
+                aliveDuring = !destroyed;
+            };
+            if (graphics) {
+                first->onRecreate = retireNow;
+                raw->elements().notify_graphics_recreated();
+            } else {
+                first->onClaim = retireNow;
+                require(raw->elements().hit_test({10, 10}) == nullptr,
+                    "hit_test returned a dangling element after claims_pointer retired the window");
+            }
+            require(dispatchingDuring && aliveDuring && destroyed,
+                "claims_pointer or notify_graphics_recreated destroyed a retired window early or leaked it");
+        }
+    }
+    {
+        // 7. Direct paint_at_size() retirement, two-layout paint_at_size() closure before draw,
+        // focus closure inside scroll_item_start() during reveal, and direct retirement after HWND closure.
+        struct DirectPaintWindow final : ElementWindow {
+            DirectPaintWindow(Application& a, std::shared_ptr<Element> r, bool& d)
+                : ElementWindow(a, L"Direct paint", 200, 120, std::move(r)), destroyed(d) {}
+            ~DirectPaintWindow() override { destroyed = true; }
+            using ElementWindow::paint_at_size;
+            bool& destroyed;
+        };
+        {
+            bool destroyed{}, dispatchingDuring{}, aliveDuring{};
+            auto root = std::make_shared<Reader>();
+            auto win = std::make_unique<DirectPaintWindow>(app, root, destroyed);
+            auto* raw = win.get();
+            raw->show(SW_SHOWNOACTIVATE);
+            flush(*raw);
+            const auto pixels = raw->client_pixels();
+            root->act = [&] {
+                dispatchingDuring = raw->dispatching();
+                app.retire(std::move(win));
+                aliveDuring = !destroyed;
+            };
+            root->add(std::make_shared<Tile>(0x203040));
+            raw->paint_at_size(pixels);
+            require(dispatchingDuring && aliveDuring && destroyed,
+                "Direct paint_at_size destroyed a retired window early or leaked it");
+        }
+        {
+            bool destroyed{};
+            auto root = std::make_shared<Reader>();
+            auto target = std::make_shared<TrackedTile>(0x406080);
+            target->set_preferred_size({80, 30});
+            target->set_focusable(true);
+            root->add(target);
+            DirectPaintWindow win{app, root, destroyed};
+            win.show(SW_SHOWNOACTIVATE);
+            flush(win);
+            const auto paintsBefore = target->paints;
+            const auto pixels = win.client_pixels();
+            target->onFocus = [&] {
+                root->act = [&] { THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(win.hwnd())); };
+                root->add(std::make_shared<Tile>(0x203040));
+            };
+            root->act = [&] { (void)win.elements().focus(target.get()); };
+            root->add(std::make_shared<Tile>(0x203040));
+            win.paint_at_size(pixels);
+            require(!win.hwnd() && target->paints == paintsBefore,
+                "paint_at_size opened a draw after a follow-up layout pass closed the window");
+        }
+        {
+            struct RevealClosingTile final : Tile {
+                using Tile::Tile;
+                unsigned focusGained{};
+                mutable std::function<void()> onReveal;
+                std::optional<double> scroll_item_start() const noexcept override {
+                    if (const auto once = std::exchange(onReveal, {})) { once(); }
+                    return {};
+                }
+                void on_focus_changed(bool gained) override { if (gained) { ++focusGained; } }
+            };
+            auto root = std::make_shared<Element>(ElementLayout{Kind::stack});
+            auto target = std::make_shared<RevealClosingTile>(0x406080);
+            target->set_preferred_size({80, 30});
+            target->set_focusable(true);
+            root->add(target);
+            ElementWindow win{app, L"Reveal close", 200, 120, root};
+            const auto cleanup = win.on_destroy([&] { if (target->parent()) { root->remove(*target); } });
+            win.show(SW_SHOWNOACTIVATE);
+            flush(win);
+            target->onReveal = [&] { (void)DestroyWindow(win.hwnd()); };
+            require(!win.focus_element(*target) && !win.hwnd() && !target->parent() && !win.elements().focused() &&
+                !target->focused() && target->focusGained == 0,
+                "focus_element left retained focus or crashed after scroll_item_start detached the target");
+        }
+        {
+            // Sole-owner next_focus() when candidate's or ancestor's scroll_item_start() closes the host
+            // and on_destroy removes the tree's last owning reference to the candidate.
+            struct RevealHook final : Element {
+                explicit RevealHook(ElementLayout l = {}) : Element(l) {}
+                mutable std::function<void()> onReveal;
+                std::optional<double> scroll_item_start() const noexcept override {
+                    if (const auto once = std::exchange(onReveal, {})) { once(); }
+                    return {};
+                }
+            };
+            for (const bool onAncestor : {false, true}) {
+                auto root = std::make_shared<Element>(ElementLayout{Kind::stack});
+                auto container = std::make_shared<RevealHook>(ElementLayout{Kind::stack});
+                std::shared_ptr<RevealHook> candidate{new RevealHook()};
+                candidate->set_preferred_size({80, 30});
+                candidate->set_focusable(true);
+                auto* rawCandidate = candidate.get();
+                std::weak_ptr<RevealHook> weakCandidate = candidate;
+                container->add(std::move(candidate));
+                root->add(container);
+                ElementWindow win{app, L"Sole-owner next_focus reveal", 200, 120, root};
+                const auto cleanup = win.on_destroy([&] {
+                    if (rawCandidate->parent()) { container->remove(*rawCandidate); }
+                });
+                win.show(SW_SHOWNOACTIVATE);
+                flush(win);
+                (onAncestor ? container.get() : rawCandidate)->onReveal = [&] { (void)DestroyWindow(win.hwnd()); };
+                require(win.elements().next_focus() == nullptr && !win.hwnd() && weakCandidate.expired(),
+                    "next_focus accessed or returned a sole-owner candidate destroyed during reveal");
+            }
+        }
+        {
+            // Sole-owner hit_test() when child's claims_pointer() closes the host, on_destroy drops the
+            // child's last owning reference, and claims_pointer() returns false.
+            struct DestroyingClaim final : Element {
+                mutable std::function<void()> onClaim;
+                bool claims_pointer(layout::Point) const override {
+                    if (const auto once = std::exchange(onClaim, {})) { once(); }
+                    return false;
+                }
+            };
+            auto root = std::make_shared<Element>(ElementLayout{Kind::stack});
+            std::shared_ptr<DestroyingClaim> child{new DestroyingClaim()};
+            child->set_preferred_size({80, 30});
+            auto* rawChild = child.get();
+            std::weak_ptr<DestroyingClaim> weakChild = child;
+            root->add(std::move(child));
+            ElementWindow win{app, L"Sole-owner hit_test claim", 200, 120, root};
+            const auto cleanup = win.on_destroy([&] {
+                if (rawChild->parent()) { root->remove(*rawChild); }
+            });
+            win.show(SW_SHOWNOACTIVATE);
+            flush(win);
+            rawChild->onClaim = [&] { (void)DestroyWindow(win.hwnd()); };
+            require(win.elements().hit_test({10, 10}) == nullptr && !win.hwnd() && weakChild.expired(),
+                "hit_test continued traversing a sole-owner child destroyed during claims_pointer");
+        }
+        {
+            // Sole-owner cursor_at() when child's cursor_at() closes the host, on_destroy drops the
+            // child's last owning reference, and cursor_at() returns std::nullopt.
+            struct DestroyingCursor final : Element {
+                mutable std::function<void()> onCursor;
+                std::optional<Cursor> cursor_at(layout::Point) const override {
+                    if (const auto once = std::exchange(onCursor, {})) { once(); }
+                    return std::nullopt;
+                }
+            };
+            auto root = std::make_shared<Element>(ElementLayout{Kind::stack});
+            std::shared_ptr<DestroyingCursor> child{new DestroyingCursor()};
+            child->set_preferred_size({80, 30});
+            auto* rawChild = child.get();
+            std::weak_ptr<DestroyingCursor> weakChild = child;
+            root->add(std::move(child));
+            ElementWindow win{app, L"Sole-owner cursor_at", 200, 120, root};
+            const auto cleanup = win.on_destroy([&] {
+                if (rawChild->parent()) { root->remove(*rawChild); }
+            });
+            win.show(SW_SHOWNOACTIVATE);
+            flush(win);
+            rawChild->onCursor = [&] { (void)DestroyWindow(win.hwnd()); };
+            require(win.elements().cursor_at({10, 10}) == Cursor::arrow && !win.hwnd() && weakChild.expired(),
+                "cursor_at accessed a sole-owner child destroyed during cursor lookup");
+        }
+        {
+            // Nested hit_test() rebuilding parent's order_ vector during claims_pointer() must not
+            // invalidate the outer hit() reverse iterator.
+            struct RebuildingClaim final : Element {
+                mutable std::function<void()> onClaim;
+                bool claims_pointer(layout::Point) const override {
+                    if (const auto once = std::exchange(onClaim, {})) { once(); }
+                    return false;
+                }
+            };
+            auto root = std::make_shared<Element>(ElementLayout{Kind::overlay});
+            auto back = std::make_shared<Element>();
+            back->set_preferred_size({80, 30});
+            std::shared_ptr<RebuildingClaim> front{new RebuildingClaim()};
+            front->set_preferred_size({80, 30});
+            auto* rawFront = front.get();
+            std::weak_ptr<RebuildingClaim> weakFront = front;
+            root->add(back);
+            root->add(std::move(front));
+            ElementTree tree{root};
+            tree.set_viewport({200, 120});
+            tree.update_layout();
+            rawFront->onClaim = [&] {
+                root->remove(*rawFront);
+                for (int i = 0; i < 32; ++i) {
+                    auto filler = std::make_shared<Element>();
+                    filler->set_preferred_size({80, 30});
+                    root->add(std::move(filler));
+                }
+                (void)tree.hit_test({10, 10});
+            };
+            require(tree.hit_test({10, 10}) == nullptr && weakFront.expired(),
+                "Nested hit_test order_ rebuild corrupted outer hit traversal");
+        }
+        {
+            // If focused element A's scroll_item_start() removes A and focuses B during update_layout(),
+            // update_layout() must not clear B's focus.
+            struct FocusMovingReveal final : Element {
+                mutable std::function<void()> onReveal;
+                std::optional<double> scroll_item_start() const noexcept override {
+                    if (const auto once = std::exchange(onReveal, {})) { once(); }
+                    return {};
+                }
+            };
+            auto root = std::make_shared<Element>(ElementLayout{Kind::stack});
+            auto first = std::make_shared<FocusMovingReveal>();
+            first->set_preferred_size({80, 30});
+            first->set_focusable(true);
+            auto second = std::make_shared<Element>();
+            second->set_preferred_size({80, 30});
+            second->set_focusable(true);
+            root->add(first);
+            root->add(second);
+            ElementTree tree{root};
+            tree.set_viewport({200, 120});
+            require(tree.focus(first.get()) && first->focused(), "Focus first before reveal redirect");
+            first->onReveal = [&] {
+                root->remove(*first);
+                (void)tree.focus(second.get());
+            };
+            second->set_preferred_size({80, 32});
+            tree.update_layout();
+            require(second->focused() && tree.focused() == second.get(),
+                "update_layout cleared focus established reentrantly during reveal");
+        }
+        {
+            // Non-settling layout hooks must stop at the 16-pass limit in both snapshot() and paint_at_size().
+            for (const bool snap : {false, true}) {
+                struct Oscillating final : Element {
+                    Oscillating() { observe_layout(); }
+                    unsigned passes{};
+                    float h{10};
+                    void on_layout_updated() override {
+                        ++passes;
+                        h = h == 10 ? 11 : 10;
+                        set_preferred_size({30, h});
+                    }
+                };
+                bool destroyed{};
+                auto root = std::make_shared<Element>(ElementLayout{Kind::stack});
+                auto osc = std::make_shared<Oscillating>();
+                osc->set_preferred_size({30, 10});
+                root->add(osc);
+                DirectPaintWindow win{app, root, destroyed};
+                win.show(SW_SHOWNOACTIVATE);
+                const auto pixels = win.client_pixels();
+                osc->passes = 0;
+                osc->set_preferred_size({30, 12});
+                if (snap) { (void)win.snapshot({0, 0, 20, 20}); }
+                else { win.paint_at_size(pixels); }
+                require(osc->passes == 16, "Non-settling layout exceeded the 16-pass limit in snapshot or paint_at_size");
+            }
+        }
+        {
+            // Direct update_layout() on a still-alive ElementWindow after its HWND has closed still defers retire.
+            bool destroyed{}, dispatchingDuring{}, aliveDuring{};
+            auto root = std::make_shared<Reader>();
+            auto win = std::make_unique<DirectPaintWindow>(app, root, destroyed);
+            auto* raw = win.get();
+            raw->show(SW_SHOWNOACTIVATE);
+            flush(*raw);
+            THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(raw->hwnd()));
+            root->act = [&] {
+                dispatchingDuring = raw->dispatching();
+                app.retire(std::move(win));
+                aliveDuring = !destroyed;
+            };
+            root->add(std::make_shared<Tile>(0x203040));
+            raw->elements().update_layout();
+            require(dispatchingDuring && aliveDuring && destroyed,
+                "Direct update_layout after HWND closure destroyed a retired window early or leaked it");
         }
     }
     app.close();

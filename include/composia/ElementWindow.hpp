@@ -34,7 +34,8 @@ public:
     // or replacing the bar leaves its last layout, preferred size and no-shrink setting.
     void set_title_bar(const std::shared_ptr<Element>& bar);
     // Gives keyboard focus to this window and reveals the requested retained tab stop. For a
-    // HostedWindow element, the focus goes to its window.
+    // HostedWindow element, the focus goes to its window. Called during a layout callback, it
+    // queues the move until layout settles and returns true if queued.
     bool focus_element(Element&);
     // Present pending tree damage and the placement of hosted visuals in the same dispatcher
     // update. Requests coalesce; useful when one animation moves painted and hosted content.

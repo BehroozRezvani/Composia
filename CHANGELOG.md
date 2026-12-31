@@ -295,9 +295,15 @@ an intermediate checkout should assign the wheel fields by name.
   isolates prior errors and guards against retirement during `SetWindowPos`.
 - Tabbing out of a `HostedWindow` now holds the element alive and defers parent
   window retirement across `leave()`, and forwards escaping exceptions to
-  `Application::run()`.
-- `ElementWindow` now hides active tooltips when their source element is
-  destroyed without starting another tooltip under an unmoved pointer.
+  `Application::run()`. Direct `ElementTree`, `ElementWindow::focus_element`,
+  `ElementWindow::snapshot`, and UIA `ElementProviderFromPoint` calls also defer
+  `Application::retire()` until they return.
+- `ElementWindow` and `ElementTree` now cancel pending focus and reject further
+  pointer, focus, key, and context-menu routing once `release_window()` detaches
+  a closed host window, check window liveness in `snapshot`, complete deferred
+  `focus_element` requests once layout settles (skipping deferred focus when
+  layout hits the pass limit), and hide active tooltips when their source element
+  is destroyed without starting another tooltip under an unmoved pointer.
 - Mouse wheel input over a disabled element now bubbles from its nearest enabled
   ancestor, and `Element` accessibility key handling consumes held Enter and
   Space repeats for `invoke` and selection toggling (falling through to `invoke`

@@ -230,6 +230,7 @@ private:
     std::size_t siblingIndex_{};
     std::vector<std::shared_ptr<Element>> children_;
     std::vector<Element*> order_;
+    std::uint64_t orderRevision_{};
     ElementLayout layout_;
     layout::Rect bounds_{};
     std::optional<layout::Rect> clip_;
@@ -300,6 +301,8 @@ private:
     friend struct ElementAutomation;
     friend struct ElementProvider;
     void release_window() noexcept;
+    void draw_surface(ScopedSurfaceDraw&, bool clear);
+    void draw_area(ScopedSurfaceDraw&, layout::Rect area, bool clear);
     Element* next_focus_from(Element*, bool backwards, bool wrap);
     // By the layout as it is, starting with the element itself if inclusive.
     Element* find_focus(Element* from, bool backwards, bool wrap, bool inclusive);
@@ -333,10 +336,13 @@ private:
     bool updatingLayout_{};
     std::uint64_t layoutUpdates_{};   // Completed: neither ended by an exception nor left unsettled.
     std::weak_ptr<Element> pendingFocus_;   // Asked for from a layout hook; given once layout settles.
+    bool pendingFocusWindow_{};             // Pending focus came through ElementWindow::focus_element.
     std::vector<std::shared_ptr<Element>> layoutCallbacks_;
     std::vector<HostedWindow*> hosted_;
     std::vector<HostedVisual*> visuals_;
     ElementWindow* window_{};
+    ElementWindow* ownerWindow_{};
+    bool windowReleased_{};
     layout::Size viewport_{};
     std::optional<std::uint32_t> background_;
     std::optional<layout::Rect> dirty_;

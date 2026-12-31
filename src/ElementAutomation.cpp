@@ -387,12 +387,17 @@ HRESULT ElementAutomation::ElementProviderFromPoint(double x, double y,
     if (!window) {
         return UIA_E_ELEMENTNOTAVAILABLE;
     }
+    const Window::DispatchScope dispatch{window};
     POINT p{LONG(x), LONG(y)};
     if (!ScreenToClient(window->hwnd(), &p)) {
         return UIA_E_ELEMENTNOTAVAILABLE;
     }
     try {
-        for (auto* e = window->elements().hit_test(window->to_dips(p)); e; e = e->parent()) {
+        auto* e = window->elements().hit_test(window->to_dips(p));
+        if (!window || !window->hwnd()) {
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        }
+        for (; e; e = e->parent()) {
             if (exposed(*e)) {
                 return fragment(e, out);
             }

@@ -404,10 +404,13 @@ void Application::notify_graphics_recreated() {
     std::exception_ptr firstError;
     for (auto window : snapshot) {
         if (std::ranges::find(windows_, window) != windows_.end() && window->hwnd()) {
+            const Window::DispatchScope dispatch{window};
             try {
                 window->release_graphics_resources();
-                window->on_graphics_recreated();
-                if (std::ranges::find(windows_, window) != windows_.end() && window->hwnd()) { window->invalidate(); }
+                if (window->hwnd() && !window->retiring_) { window->on_graphics_recreated(); }
+                if (std::ranges::find(windows_, window) != windows_.end() && window->hwnd() && !window->retiring_) {
+                    window->invalidate();
+                }
             } catch (...) { if (!firstError) { firstError = std::current_exception(); } }
         }
     }

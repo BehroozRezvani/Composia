@@ -375,11 +375,20 @@ int layout_hooks(const testing::Options&) {
     tree.update_layout();
     require(!target->focused() && tree.focused() == nullptr, "focus(nullptr) during layout kept an earlier pending focus");
 
-    // A hook that never lets layout settle: update_layout still returns.
+    // A hook that never lets layout settle: update_layout still returns, even when requesting focus.
     float height = 10;
-    watcher->hook = [&] { height = height == 10 ? 11 : 10; watcher->set_preferred_size({30, height}); };
+    unsigned passes{};
+    tree.focus(nullptr);
+    watcher->hook = [&] {
+        ++passes;
+        height = height == 10 ? 11 : 10;
+        watcher->set_preferred_size({30, height});
+        (void)tree.focus(target.get());
+    };
     watcher->set_preferred_size({30, 13});
     tree.update_layout();
+    require(passes == 16 && !target->focused() && tree.focused() == nullptr,
+        "Deferred focus bypassed the layout pass limit or applied before layout settled");
     watcher->hook = nullptr;
     tree.update_layout();
 
@@ -744,6 +753,7 @@ int routing(const testing::Options&) {
         !tree.pointer({PointerEvent::Kind::down, {1, 1}, PointerEvent::Button::left}), "Disabled subtree received input");
     root->set_enabled(true);
     require(tree.move_focus() && back->focused(), "Re-enabled tab stop was lost");
+
     // Wheel input over a disabled child still scrolls the nearest enabled scroll ancestor,
     // while presses over the disabled child remain rejected and a disabled scroller refuses wheel input.
     {

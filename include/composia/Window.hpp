@@ -100,9 +100,9 @@ public:
     [[nodiscard]] UINT dpi() const noexcept;
     [[nodiscard]] SIZE client_pixels() const;
     [[nodiscard]] bool top_level() const noexcept { return topLevel_; }
-    // True while the window handles a message or hosted Tab traversal: inside its window procedure,
-    // a modal loop one of its handlers started included, while an update paints it, or while Tab
-    // leaves a hosted child. Application::retire waits for this to end.
+    // True while the window handles a message or an active tree/window operation (window procedure,
+    // nested modal loop, synchronized update, hosted Tab traversal, or direct tree layout, focus,
+    // input, hit-test, or snapshot calls). Application::retire waits for this to end.
     [[nodiscard]] bool dispatching() const noexcept { return dispatchDepth_ != 0; }
     // Whether keyboard focus is shown (a focus ring): from a key press anywhere in this window's
     // top-level window until a mouse button is pressed there, as the web's :focus-visible. A child

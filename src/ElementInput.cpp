@@ -23,21 +23,30 @@ bool ElementTree::bubble(Element& target, Handler&& handle) {
         it->origin = origin;
     }
     for (const auto& [element, position] : path) {
+        if (windowReleased_) { return false; }
         if (element->tree_ == this && handle(*element, position)) { return true; }
     }
     return false;
 }
 
 Cursor ElementTree::cursor_at(layout::Point position) {
-    for (auto* p = captured_ ? captured_ : hit_test(position); p; p = p->parent_) {
-        if (!p->enabled()) { continue; }
+    const Window::DispatchScope dispatch{ownerWindow_};
+    if (windowReleased_) { return Cursor::arrow; }
+    auto* hit = captured_ ? captured_ : hit_test(position);
+    if (windowReleased_) { return Cursor::arrow; }
+    for (auto* p = hit; p;) {
+        const auto keep = reference(p);
+        if (!p->enabled()) { p = p->parent_; continue; }
         const auto box = p->viewport_bounds();
         if (const auto cursor = p->cursor_at({position.x - box.x, position.y - box.y})) { return *cursor; }
+        if (windowReleased_ || p->tree_ != this) { return Cursor::arrow; }
+        p = p->parent_;
     }
     return Cursor::arrow;
 }
 
 bool ElementTree::press_keeps_focus(layout::Point position) {
+    const Window::DispatchScope dispatch{ownerWindow_};
     for (auto* p = captured_ ? captured_ : hit_test(position); p; p = p->parent_) {
         if (p->focusable_) { return !p->focusOnPress_; }
     }
@@ -47,6 +56,8 @@ bool ElementTree::press_keeps_focus(layout::Point position) {
 bool ElementTree::pointer(PointerEvent event) {
     // A nested pointer dispatch or leave supersedes this event; layout-driven hover updates do not.
     // A captured release still completes if only non-gesture or other-button input intervened on the same capture.
+    const Window::DispatchScope dispatch{ownerWindow_};
+    if (windowReleased_) { return false; }
     const auto revision = ++pointerRevision_;
     const auto button = static_cast<std::size_t>(event.button);
     const bool buttonEdge = (event.kind == PointerEvent::Kind::down || event.kind == PointerEvent::Kind::up) &&
@@ -62,11 +73,13 @@ bool ElementTree::pointer(PointerEvent event) {
     pointerAt_.reset();
     repeats_ = 0;
     auto* hit = hit_test(event.position);
+    if (windowReleased_) { return false; }
     if (revision != pointerRevision_) {
         if (!keepRelease()) { return false; }
     } else {
         pointerAt_ = event.position;
         const bool stillHit = update_hover(hit);
+        if (windowReleased_) { return false; }
         if (revision != pointerRevision_) {
             if (!keepRelease()) { return false; }
         } else if (event.kind == PointerEvent::Kind::up && !sameGesture()) {
@@ -87,13 +100,13 @@ bool ElementTree::pointer(PointerEvent event) {
             if (p->focusOnPress_) { focus(p); }
             break;
         }
-        if (revision != pointerRevision_ || target->tree_ != this || !target->enabled()) { return false; }
+        if (windowReleased_ || revision != pointerRevision_ || target->tree_ != this || !target->enabled()) { return false; }
     }
     const auto viewportPosition = event.position;
     return bubble(*target, [&](Element& element, layout::Point origin) {
         event.position = {viewportPosition.x - origin.x, viewportPosition.y - origin.y};
         if (element.on_pointer(event)) { return true; }
-        if (element.tree_ == this && event.kind == PointerEvent::Kind::wheel &&
+        if (!windowReleased_ && element.tree_ == this && event.kind == PointerEvent::Kind::wheel &&
             element.layout_.kind == ElementLayout::Kind::scroll && element.layout_.axis == event.wheelAxis) {
             // As far per detent as the system asks: lines of 16 DIPs, or the viewport's length.
             constexpr float line = 16;
@@ -145,6 +158,7 @@ bool ElementTree::update_hover(Element* next) {
     return hovered_ == next;
 }
 void ElementTree::pointer_leave() {
+    const Window::DispatchScope dispatch{ownerWindow_};
     ++pointerRevision_;
     pointerAt_.reset();
     update_hover(nullptr);
@@ -191,21 +205,29 @@ void Element::release_pointer() noexcept {
 }
 
 bool ElementTree::key(const KeyEvent& event) {
+    const Window::DispatchScope dispatch{ownerWindow_};
+    if (windowReleased_) { return false; }
     update_layout();
+    if (windowReleased_) { return false; }
     if (focused_ && bubble(*focused_, [&](Element& element, layout::Point) {
-        return element.on_key(event) || (element.tree_ == this && element.accessibility_ && element.accessibility_key(event));
+        return element.on_key(event) || (!windowReleased_ && element.tree_ == this && element.accessibility_ && element.accessibility_key(event));
     })) {
         return true;
     }
+    if (windowReleased_) { return false; }
     constexpr unsigned tab = 0x09;
     return event.down && event.key == tab && !event.alt && !event.control && move_focus(event.shift);
 }
 bool ElementTree::context_menu(std::optional<layout::Point> position) {
+    const Window::DispatchScope dispatch{ownerWindow_};
+    if (windowReleased_) { return false; }
     update_layout();
+    if (windowReleased_) { return false; }
     Element* target{};
     layout::Point at{};
     if (position) {
         target = hit_test(*position);
+        if (windowReleased_) { return false; }
         at = *position;
     } else if (focused_) {
         target = focused_;
@@ -219,30 +241,36 @@ bool ElementTree::context_menu(std::optional<layout::Point> position) {
 }
 
 bool ElementTree::text_input(std::wstring_view text) {
-    return focused_ && focused_->enabled() && bubble(*focused_, [&](Element& e, layout::Point) {
+    const Window::DispatchScope dispatch{ownerWindow_};
+    return !windowReleased_ && focused_ && focused_->enabled() && bubble(*focused_, [&](Element& e, layout::Point) {
         return e.on_text_input(text);
     });
 }
 
 bool ElementTree::focus(Element* element) {
     root_->check_mutation();
-    if (element && element->tree_ != this) { return false; }
+    if (element && (element->tree_ != this || windowReleased_)) { return false; }
+    const Window::DispatchScope dispatch{ownerWindow_};
     const auto next = reference(element);
     // Moved from a layout hook, the focus would reveal bounds still settling: it moves after.
     if (updatingLayout_ && element) {
         pendingFocus_ = next;
+        pendingFocusWindow_ = false;
         return true;
     }
     pendingFocus_.reset();
+    pendingFocusWindow_ = false;
     if (element) {
         update_layout(); // A hover callback may remove or disable the prospective focus.
-        if (element->tree_ != this || !element->focusable_ || !element->enabled() ||
-            (window_ && !window_->enabled())) { return false; }
+        if (windowReleased_ || element->tree_ != this || !element->focusable_ ||
+            !element->enabled() || (window_ && !window_->enabled())) { return false; }
         for (auto* p = element; p; p = p->parent_) {
             if (p->detaching_) { return false; }
         }
         if (!element->reveal(false)) { return false; }
+        if (windowReleased_ || element->tree_ != this) { return false; }
         element->reveal(true);
+        if (windowReleased_ || element->tree_ != this) { return false; }
     }
     lostFocus_ = {};
     change_focus(element);
@@ -254,6 +282,10 @@ void ElementTree::change_focus(Element* element) {
     const auto previous = reference(focused_), next = reference(element);
     focused_ = element;
     if (previous) { previous->invalidate(); previous->on_focus_changed(false); }
+    if (windowReleased_ && element) {
+        if (focused_ == element) { focused_ = nullptr; }
+        return;
+    }
     if (next && focused_ == element) { next->invalidate(); next->on_focus_changed(true); }
     if (window_ && window_->focused()) { ElementAutomation::focus_changed(*window_); }
 }
@@ -289,41 +321,64 @@ Element* Element::adjacent(bool backwards) noexcept {
 }
 
 Element* ElementTree::next_focus(bool backwards, bool wrap) {
+    const Window::DispatchScope dispatch{ownerWindow_};
+    const auto invalid = [&] {
+        return windowReleased_ || (ownerWindow_ && ownerWindow_->retiring_ && ownerWindow_->dispatchDepth_ == 1);
+    };
     // Handlers of the layout can take away the element to start from, so it is chosen afterwards.
     update_layout();
+    if (invalid()) { return nullptr; }
+    Element* found{};
     if (const auto lost = focused_ ? nullptr : lostFocus_.at.lock(); lost && lost->tree_ == this) {
-        return find_focus(lost.get(), backwards, wrap, backwards && lostFocus_.after);
+        found = find_focus(lost.get(), backwards, wrap, backwards && lostFocus_.after);
+    } else {
+        found = find_focus(focused_, backwards, wrap, false);
     }
-    return find_focus(focused_, backwards, wrap, false);
+    return invalid() ? nullptr : found;
 }
 
 Element* ElementTree::next_focus_from(Element* from, bool backwards, bool wrap) {
+    const Window::DispatchScope dispatch{ownerWindow_};
     const auto keepFrom = reference(from);
+    const auto invalid = [&] {
+        return windowReleased_ || (ownerWindow_ && ownerWindow_->retiring_ && ownerWindow_->dispatchDepth_ == 1);
+    };
     update_layout();
-    return from && from->tree_ != this ? nullptr : find_focus(from, backwards, wrap, false);
+    if (invalid() || (from && from->tree_ != this)) { return nullptr; }
+    auto* found = find_focus(from, backwards, wrap, false);
+    return invalid() ? nullptr : found;
 }
 
 Element* ElementTree::find_focus(Element* from, bool backwards, bool wrap, bool inclusive) {
     const auto first = [&] { return backwards ? root_->last_descendant() : root_.get(); };
     auto* candidate = !from ? first() : inclusive ? from : from->adjacent(backwards);
     for (;;) {
+        if (windowReleased_) { return nullptr; }
         if (!candidate) {
             if (!wrap || !from) { return nullptr; }
             candidate = first();
             wrap = false;
         }
-        if (candidate->focusable_ && candidate->enabled() && candidate->reveal(false)) { return candidate; }
+        if (candidate->focusable_ && candidate->enabled()) {
+            const auto keepCandidate = reference(candidate);
+            const bool revealed = candidate->reveal(false);
+            if (windowReleased_ || candidate->tree_ != this) { return nullptr; }
+            if (revealed) { return candidate; }
+        }
         candidate = candidate->adjacent(backwards);
     }
 }
 
 bool ElementTree::move_focus(bool backwards, bool wrap) {
+    const Window::DispatchScope dispatch{ownerWindow_};
+    if (windowReleased_) { return false; }
     auto* next = next_focus(backwards, wrap);
-    return next && focus(next);
+    return !windowReleased_ && next && focus(next);
 }
 
 void ElementTree::place_windows() {
     if (!window_ || (hosted_.empty() && visuals_.empty())) { return; }
+    const Window::DispatchScope dispatch{ownerWindow_};
     update_layout();
     if (!window_) { return; }   // Closed by a handler of the layout.
     for (auto* visual : visuals_) { visual->place(*window_); }

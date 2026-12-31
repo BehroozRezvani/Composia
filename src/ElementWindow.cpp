@@ -87,7 +87,7 @@ ElementWindow::ElementWindow(Application& app, std::wstring_view title, int widt
       }),
       target_(*this, content == Content::composition && (!parent || CompositionWindowTarget::hosts_children(parent))
           ? CompositionWindowTarget::Hosting::shared : CompositionWindowTarget::Hosting::standalone) {
-    tree_.window_ = this;
+    tree_.window_ = tree_.ownerWindow_ = this;
     destroying_ = on_destroy([this] {
         hide_tooltip();
         tooltip_.reset();
@@ -97,7 +97,11 @@ ElementWindow::ElementWindow(Application& app, std::wstring_view title, int widt
     on_resize();
 }
 
-ElementWindow::~ElementWindow() { ElementAutomation::disconnect(*this); tree_.release_window(); }
+ElementWindow::~ElementWindow() {
+    ElementAutomation::disconnect(*this);
+    tree_.ownerWindow_ = nullptr;
+    tree_.release_window();
+}
 
 void ElementWindow::follow_tooltip(Element* source, bool keyboard) {
     const auto current = tipSource_.lock();
@@ -201,16 +205,24 @@ void ElementWindow::refresh_tooltip() {
 }
 
 bool ElementWindow::focus_element(Element& element) {
+    const DispatchScope dispatch{this};
     if (!hwnd() || !enabled() || !takes_focus() || !tree_.focus(&element)) { return false; }
+    if (!*dispatch.alive || !hwnd()) { return false; }
+    if (tree_.updatingLayout_) {
+        tree_.pendingFocusWindow_ = true;
+        return true;
+    }
     if (auto* hosted = dynamic_cast<HostedWindow*>(&element)) {
+        const auto keep = tree_.reference(&element);
         tree_.place_windows();
+        if (!*dispatch.alive || !hwnd() || !in_tree(element, tree_) || tree_.focused() != &element) { return false; }
         if (!hosted->take_focus()) { return false; }
         // From another hosted window the focus passed this one by, which would not hear of its loss.
-        if (tree_.focused() == &element) { save_focus(); }
+        if (*dispatch.alive && hwnd() && tree_.focused() == &element) { save_focus(); }
         return true;
     }
     focus();
-    return focused() && tree_.focused() == &element;
+    return *dispatch.alive && hwnd() && focused() && tree_.focused() == &element;
 }
 
 HWND ElementWindow::outside_tab_stop(bool backwards) const {
@@ -277,19 +289,26 @@ composition::SpriteVisual ElementWindow::snapshot(layout::Rect area) {
         area.width <= 0 || area.height <= 0) {
         throw std::invalid_argument("Expected an area with a size");
     }
+    (void)require_hwnd();
+    const DispatchScope dispatch{this};
     auto& app = application();
+    // Layout first: its hooks may draw surfaces of their own, which cannot start inside this draw.
+    // A deferred focus or hover callback can dirty layout again; settle it before opening the surface.
+    for (int pass = 0; pass < 16; ++pass) {
+        tree_.update_layout();
+        (void)require_hwnd();
+        if (!tree_.changedSince_) { break; }
+    }
     const double scale = this->scale();
     const winrt::Windows::Foundation::Size pixels{static_cast<float>(std::ceil(area.width * scale)),
                                                   static_cast<float>(std::ceil(area.height * scale))};
     composition::CompositionDrawingSurface surface{nullptr};
-    // Layout first: its hooks may draw surfaces of their own, which cannot start inside this draw.
-    tree_.update_layout();
     app.render([&] {
         surface = app.graphics().composition_device().CreateDrawingSurface(pixels,
             winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
             winrt::Windows::Graphics::DirectX::DirectXAlphaMode::Premultiplied);
         ScopedSurfaceDraw draw{surface, app.graphics(), dpi()};
-        tree_.paint(draw, area);
+        tree_.draw_area(draw, area, true);
         draw.finish();
     });
     auto sprite = app.compositor().CreateSpriteVisual();
@@ -308,6 +327,7 @@ void ElementWindow::set_damage_expander(DamageExpander expand) {
 }
 
 void ElementWindow::on_resize() {
+    const DispatchScope dispatch{this};
     if (extended_frame()) { layout_title_bar(); }
     const auto b = client_bounds();
     tree_.set_viewport({b.width, b.height});
@@ -320,16 +340,21 @@ void ElementWindow::on_paint() {
 }
 
 void ElementWindow::paint_at_size(SIZE pixels) {
-    // Layout runs before the window's surface is opened for drawing: a layout hook may draw a
-    // surface of its own (only one surface can be drawn at a time), and a hook that throws must not
-    // leave a partial update of the window's surface uncleared. The viewport is the size render
-    // gives the painter, so the paint's own layout pass finds nothing left to do.
+    const DispatchScope dispatch{this};
+    if (!hwnd()) { return; }
+    // Layout first: its hooks may draw surfaces of their own (only one surface can be drawn at a
+    // time), and a hook that throws must not leave a partial update of the window's surface
+    // uncleared. The viewport is the size render gives the painter, so setting it again in the
+    // painter does not dirty the layout.
     if (pixels.cx > 0 && pixels.cy > 0 && !IsIconic(hwnd())) {
         // Leave Resize to render_at_size, inside the device-loss retry.
         const auto factor = scale();
         tree_.set_viewport({static_cast<float>(pixels.cx) / factor, static_cast<float>(pixels.cy) / factor});
-        tree_.update_layout();
-        if (!hwnd()) { return; }   // Closed by a handler of the layout.
+        for (int pass = 0; pass < 16; ++pass) {
+            tree_.update_layout();
+            if (!hwnd()) { return; }   // Closed by a handler of the layout.
+            if (!tree_.changedSince_) { break; }
+        }
     }
     const RECT whole{0, 0, pixels.cx, pixels.cy};
     auto requested = paint_rect();
@@ -355,7 +380,7 @@ void ElementWindow::paint_at_size(SIZE pixels) {
                 tree_.dirty_.reset();
                 consumed = true;
             }
-            tree_.paint(draw);
+            tree_.draw_surface(draw, true);
         });
     } catch (...) {
         if (consumed) { tree_.damage({0, 0, tree_.viewport_.width, tree_.viewport_.height}); }
@@ -549,11 +574,14 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
     // keeps out of the focus a press gives.
     tree_.pressFocus_ = takes_focus();
     if (event.kind == Kind::down && event.button == Button::left && tree_.pressFocus_ && !focused() && !tree_.press_keeps_focus(event.position)) {
+        if (!hwnd()) { return 0; }
         pointerFocus_ = true;
         const auto reset = wil::scope_exit([&] { pointerFocus_ = false; });
         focus();
     }
+    if (!hwnd()) { return 0; }
     const bool handled = tree_.pointer(event);
+    if (!hwnd()) { return 0; }
     // While an element holds the pointer Windows asks for no cursor: its shape is kept here, so a
     // drag that leaves the element keeps it.
     if (event.kind == Kind::move && tree_.captured_) { SetCursor(LoadCursorW(nullptr, system_cursor(tree_.cursor_at(event.position)))); }

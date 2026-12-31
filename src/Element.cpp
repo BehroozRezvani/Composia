@@ -1,4 +1,5 @@
 #include <composia/Element.hpp>
+#include <composia/ElementWindow.hpp>
 #include <composia/HostedVisual.hpp>
 #include <composia/HostedWindow.hpp>
 #include "ElementAutomation.hpp"
@@ -383,6 +384,7 @@ std::span<Element* const> Element::visible_children(Rect local, bool point) {
             std::stable_sort(order_.begin(), order_.end(), [](auto a, auto b) { return a->z_ < b->z_; });
         }
         orderDirty_ = false;
+        ++orderRevision_;
     }
     std::span<Element* const> all = order_;
     if (!orderedBands_ || all.size() < 8) { return all; }
@@ -402,12 +404,20 @@ std::span<Element* const> Element::visible_children(Rect local, bool point) {
 }
 
 Element* Element::hit(Point local) {
-    if (claims_pointer(local)) { return this; }
-    for (auto* child : visible_children({local.x, local.y, 0, 0}, true) | std::views::reverse) {
+    auto* const tree = tree_;
+    if (!tree || tree->windowReleased_) { return nullptr; }
+    const auto keep = tree->reference(this);
+    const bool claimed = claims_pointer(local);
+    if (tree_ != tree || tree->windowReleased_) { return nullptr; }
+    if (claimed) { return this; }
+    const auto children = visible_children({local.x, local.y, 0, 0}, true);
+    const auto orderRevision = orderRevision_;
+    for (auto* child : children | std::views::reverse) {
         if (child->hostsVisual_ || child->detaching_) { continue; }
         const auto box = child->bounds_;
         if (!child->local_clip().contains(local.x - box.x, local.y - box.y)) { continue; }
         if (auto* found = child->hit({local.x - box.x, local.y - box.y})) { return found; }
+        if (tree_ != tree || tree->windowReleased_ || orderDirty_ || orderRevision_ != orderRevision) { return nullptr; }
     }
     return hitTestable_ ? this : nullptr;
 }
@@ -456,11 +466,17 @@ ElementTree::ElementTree(std::shared_ptr<Element> root, std::function<void()> re
 
 ElementTree::~ElementTree() { root_->attach(nullptr); }
 
-void ElementTree::notify_graphics_recreated() noexcept { root_->notify_graphics_recreated(); }
+void ElementTree::notify_graphics_recreated() noexcept {
+    const Window::DispatchScope dispatch{ownerWindow_};
+    root_->notify_graphics_recreated();
+}
 
 void ElementTree::release_window() noexcept {
     if (!window_) { return; }
+    windowReleased_ = true;
     focused_ = nullptr;
+    pendingFocus_.reset();
+    pendingFocusWindow_ = false;
     // A hosted window that hides as it detaches gives the keyboard focus back to the window, whose
     // focus handling must then leave alone a tree that is coming apart.
     releasing_ = true;
@@ -505,7 +521,9 @@ constexpr unsigned maximumRepeats = 16;
 
 void ElementTree::update_layout() {
     root_->check_mutation();
-    if (updatingLayout_ || (!root_->arrangeDirty_ && layoutCallbacks_.empty())) { return; }
+    if (updatingLayout_) { return; }
+    if (!root_->arrangeDirty_ && layoutCallbacks_.empty()) { changedSince_ = false; return; }
+    const Window::DispatchScope dispatch{ownerWindow_};
     {
         updatingLayout_ = true;
         const auto reset = wil::scope_exit([&] { updatingLayout_ = traversing_ = false; });
@@ -538,14 +556,23 @@ void ElementTree::update_layout() {
     }
     const bool settled = !root_->arrangeDirty_;
     // A focus move a layout hook asked for, now that the bounds it reveals are final.
-    if (const auto pending = std::exchange(pendingFocus_, {}).lock()) { (void)focus(pending.get()); }
+    const bool focusWindow = std::exchange(pendingFocusWindow_, false);
+    if (const auto pending = std::exchange(pendingFocus_, {}).lock(); pending && settled && !windowReleased_) {
+        if (focusWindow) {
+            if (window_) { (void)window_->focus_element(*pending); }
+        } else {
+            (void)focus(pending.get());
+        }
+    }
     // Content that appeared, went or moved under a still pointer (rows replaced, a scroll) takes
     // the hover where the pointer rests, as if it had moved there.
     // An element that moves away from the pointer when it is hovered, and back when it is not, would
     // do so for ever. The hover then waits for the pointer to move.
     const bool follows = pointerAt_ && settled && repeats_ < maximumRepeats;
     if (follows) { update_hover(hit_test(*pointerAt_)); }
-    if (focused_ && !focused_->reveal(false)) { lose_focus(); }
+    if (const auto current = windowReleased_ ? nullptr : reference(focused_)) {
+        if (!current->reveal(false) && !windowReleased_ && focused_ == current.get()) { lose_focus(); }
+    }
     changedSince_ = settled && root_->arrangeDirty_;
     if (!changedSince_) {
         if (follows || !pointerAt_) { repeats_ = 0; }
@@ -555,6 +582,7 @@ void ElementTree::update_layout() {
 }
 
 std::optional<Rect> ElementTree::take_dirty_bounds() {
+    const Window::DispatchScope dispatch{ownerWindow_};
     update_layout();
     scheduled_ = false;
     // A handler of the hover or the focus changed the layout again, which this update no longer covers.
@@ -568,11 +596,12 @@ void ElementTree::set_background(std::optional<std::uint32_t> rgb) {
     damage({0, 0, viewport_.width, viewport_.height});
 }
 
-void ElementTree::paint(ScopedSurfaceDraw& surface) {
-    // The update's pixels start undefined: clear them before anything that can throw.
-    if (background_) { surface.clear_opaque(*background_); }
-    else { surface.context()->Clear(D2D1::ColorF(0, 0.0f)); }
-    update_layout();
+void ElementTree::draw_surface(ScopedSurfaceDraw& surface, bool clear) {
+    root_->check_mutation();
+    if (clear) {
+        if (background_) { surface.clear_opaque(*background_); }
+        else { surface.context()->Clear(D2D1::ColorF(0, 0.0f)); }
+    }
     traversing_ = true;
     const auto reset = wil::scope_exit([&] { traversing_ = false; });
     const auto r = surface.update_bounds();
@@ -581,9 +610,18 @@ void ElementTree::paint(ScopedSurfaceDraw& surface) {
     root_->draw(surface, {}, {r.left, r.top, r.right - r.left, r.bottom - r.top}, {base, {}});
 }
 
-void ElementTree::paint(ScopedSurfaceDraw& surface, Rect area) {
-    surface.context()->Clear(D2D1::ColorF(0, 0.0f));
+void ElementTree::paint(ScopedSurfaceDraw& surface) {
+    const Window::DispatchScope dispatch{ownerWindow_};
+    // The update's pixels start undefined: clear them before anything that can throw.
+    if (background_) { surface.clear_opaque(*background_); }
+    else { surface.context()->Clear(D2D1::ColorF(0, 0.0f)); }
     update_layout();
+    draw_surface(surface, false);
+}
+
+void ElementTree::draw_area(ScopedSurfaceDraw& surface, Rect area, bool clear) {
+    root_->check_mutation();
+    if (clear) { surface.context()->Clear(D2D1::ColorF(0, 0.0f)); }
     traversing_ = true;
     const auto reset = wil::scope_exit([&] { traversing_ = false; });
     D2D1::Matrix3x2F base;
@@ -591,14 +629,30 @@ void ElementTree::paint(ScopedSurfaceDraw& surface, Rect area) {
     root_->draw(surface, {-area.x, -area.y}, {0, 0, area.width, area.height}, {base, {}});
 }
 
-Element* ElementTree::hit_test(Point p) {
+void ElementTree::paint(ScopedSurfaceDraw& surface, Rect area) {
+    const Window::DispatchScope dispatch{ownerWindow_};
+    surface.context()->Clear(D2D1::ColorF(0, 0.0f));
     update_layout();
+    draw_area(surface, area, false);
+}
+
+Element* ElementTree::hit_test(Point p) {
+    const Window::DispatchScope dispatch{ownerWindow_};
+    const auto invalid = [&] {
+        return windowReleased_ || (ownerWindow_ && ownerWindow_->retiring_ && ownerWindow_->dispatchDepth_ == 1);
+    };
+    update_layout();
+    if (invalid()) { return nullptr; }
     const auto r = root_->bounds_;
     if (p.x < 0 || p.y < 0 || p.x >= viewport_.width || p.y >= viewport_.height || !root_->local_clip().contains(p.x - r.x, p.y - r.y)) { return nullptr; }
-    return root_->hit({p.x - r.x, p.y - r.y});
+    auto* hit = root_->hit({p.x - r.x, p.y - r.y});
+    return invalid() ? nullptr : hit;
 }
 
 bool Element::reveal(bool scroll) {
+    auto* const tree = tree_;
+    if (!tree || tree->windowReleased_) { return false; }
+    const auto keepSelf = tree->reference(this);
     Rect box{0, 0, bounds_.width, bounds_.height};
     std::optional<double> item;
     for (auto* p = this; p; p = p->parent_) {
@@ -624,12 +678,14 @@ bool Element::reveal(bool scroll) {
         if (p->collapsed_) { return false; }
         box = intersection(box, own_clip(p->bounds_, p->clip_));
         if (empty(box)) { return false; }
+        const auto keep = tree->reference(p);
         item = p->scroll_item_start();
+        if (tree_ != tree || tree->windowReleased_ || p->tree_ != tree) { return false; }
         if (item) { continue; }
         box.x += p->bounds_.x;
         box.y += p->bounds_.y;
     }
-    return !empty(intersection(box, {0, 0, tree_->viewport_.width, tree_->viewport_.height}));
+    return !empty(intersection(box, {0, 0, tree->viewport_.width, tree->viewport_.height}));
 }
 
 }
