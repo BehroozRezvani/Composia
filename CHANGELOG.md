@@ -293,6 +293,9 @@ an intermediate checkout should assign the wheel fields by name.
 - `Window::window_proc` now reports each new callback exception to `Application`
   rather than repeating a window's earlier handled error, and `Window::center_on`
   isolates prior errors and guards against retirement during `SetWindowPos`.
+- Tabbing out of a `HostedWindow` now holds the element alive and defers parent
+  window retirement across `leave()`, and forwards escaping exceptions to
+  `Application::run()`.
 - `ElementWindow` now hides active tooltips when their source element is
   destroyed without starting another tooltip under an unmoved pointer.
 - Mouse wheel input over a disabled element now bubbles from its nearest enabled

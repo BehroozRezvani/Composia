@@ -63,6 +63,7 @@ public:
 
 private:
     friend class Window;
+    friend class HostedWindow;
     friend class TextBox;
     friend class Timer;
     friend class PopupWindow;

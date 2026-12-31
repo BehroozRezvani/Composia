@@ -1,4 +1,5 @@
 #include <composia/HostedWindow.hpp>
+#include <composia/Application.hpp>
 #include <composia/ElementWindow.hpp>
 #include <algorithm>
 #include <climits>
@@ -57,8 +58,13 @@ LRESULT CALLBACK HostedWindow::subclass(HWND hwnd, UINT message, WPARAM wparam, 
     }
     case WM_KEYDOWN:
         if (wparam == VK_TAB && self->tabbing_) {
+            auto* host = self->host_window();
+            auto* app = host ? &host->application() : nullptr;
             try { self->leave(key_down(VK_SHIFT)); }
-            catch (...) { LOG_CAUGHT_EXCEPTION(); }
+            catch (...) {
+                if (app) { app->report_error(std::current_exception()); }
+                else { LOG_CAUGHT_EXCEPTION(); }
+            }
             return 0;
         }
         break;
@@ -149,13 +155,17 @@ void HostedWindow::on_detaching() noexcept { hide(); }
 bool HostedWindow::leave(bool backwards) {
     auto* host = host_window();
     if (!host || !host->hwnd()) { return false; }
+    const auto keep = host->elements().reference(this);
+    const Window::DispatchScope dispatch{host};
     auto* next = host->elements().next_focus_from(this, backwards, false);
+    if (!*dispatch.alive || host_window() != host || !host->hwnd()) { return false; }
     if (!next) {
         if (const auto outside = host->outside_tab_stop(backwards)) {
             SetFocus(outside);
             return GetFocus() == outside;
         }
         next = host->elements().next_focus_from(this, backwards, true);
+        if (!*dispatch.alive || host_window() != host || !host->hwnd()) { return false; }
     }
     return next && next != this && host->focus_element(*next);
 }

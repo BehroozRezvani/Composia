@@ -419,6 +419,12 @@ void Window::rethrow_callback_error() {
     }
 }
 
+Window::DispatchScope::~DispatchScope() noexcept {
+    if (window && *alive && --window->dispatchDepth_ == 0 && window->retiring_) {
+        window->application_.release_retired(*window);
+    }
+}
+
 LRESULT CALLBACK Window::window_proc(HWND handle, UINT message, WPARAM wparam, LPARAM lparam) noexcept {
     auto self = reinterpret_cast<Window*>(GetWindowLongPtrW(handle, GWLP_USERDATA));
     if (message == WM_NCCREATE) {

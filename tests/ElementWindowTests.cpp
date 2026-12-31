@@ -805,6 +805,7 @@ int layout_closes(const testing::Options& options) {
 // hosted window hides and hands the focus back to the window, which must not then walk elements
 // that already left the tree (here the focusable one before it).
 int hosted_teardown(const testing::Options& options) {
+    testing::reset_keyboard();
     Application app{options.warp};
     {
         auto root = std::make_shared<Element>(ElementLayout{Kind::stack});
@@ -836,6 +837,159 @@ int hosted_teardown(const testing::Options& options) {
         window.reset();
         require(!IsWindow(edit.hwnd()), "The hosted window outlived its window");
         require(!before->focused() && !host->focused(), "An element kept the focus of a destroyed window");
+
+        // Tab leaving a HostedWindow whose layout hook removes the element and destroys its HWND must not UAF.
+        // Allocate HostedWindow separately from the control block so weak_ptr does not keep its storage alive.
+        {
+            struct SelfRemovingRoot final : Element {
+                SelfRemovingRoot() : Element(ElementLayout{Kind::stack}) { observe_layout(); }
+                std::function<void()> act;
+                void on_layout_updated() override { if (const auto once = std::exchange(act, {})) { once(); } }
+            };
+            auto root2 = std::make_shared<SelfRemovingRoot>();
+            ElementWindow win2{app, L"Hosted Tab UAF", 200, 120, root2};
+            NativeControl edit2{win2, L"EDIT", WS_TABSTOP | WS_VISIBLE | ES_AUTOHSCROLL};
+            std::shared_ptr<HostedWindow> host2{new HostedWindow(edit2.hwnd())};
+            host2->set_preferred_size({120, 30});
+            root2->add(host2);
+            std::weak_ptr<HostedWindow> weakHost = host2;
+            win2.show(SW_SHOWNORMAL);
+            flush(win2);
+            require(win2.focus_element(*host2) && GetFocus() == edit2.hwnd(), "Focus single hosted window");
+            auto* rawHost = host2.get();
+            host2.reset();
+            root2->act = [&] {
+                root2->remove(*rawHost);
+                THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(edit2.hwnd()));
+            };
+            root2->add(std::make_shared<Element>()); // Dirty layout so next_focus_from runs on_layout_updated.
+            MSG message{};
+            message.hwnd = edit2.hwnd();
+            message.message = WM_KEYDOWN;
+            message.wParam = VK_TAB;
+            (void)SendMessageW(edit2.hwnd(), WM_GETDLGCODE, VK_TAB, reinterpret_cast<LPARAM>(&message));
+            SendMessageW(edit2.hwnd(), WM_KEYDOWN, VK_TAB, 0);
+            require(weakHost.expired() && !IsWindow(edit2.hwnd()), "Hosted window was not removed during Tab");
+        }
+
+        // Retiring the parent ElementWindow from a layout or focus callback during Tab out of a hosted
+        // child must defer destruction until HostedWindow::leave() finishes, and still report errors.
+        for (const int stage : {0, 1, 2}) {
+            struct WatchedWindow final : ElementWindow {
+                WatchedWindow(Application& a, std::shared_ptr<Element> r, bool& d)
+                    : ElementWindow(a, L"Hosted Tab Retire Parent", 200, 120, std::move(r)), destroyed(d) {}
+                ~WatchedWindow() override { destroyed = true; }
+                bool& destroyed;
+            };
+            struct RetireRoot final : Element {
+                RetireRoot() : Element(ElementLayout{Kind::stack}) { observe_layout(); }
+                std::function<void()> act;
+                void on_layout_updated() override { if (const auto once = std::exchange(act, {})) { once(); } }
+            };
+            struct RetireFocus final : Tile {
+                using Tile::Tile;
+                std::function<void()> onFocus;
+                void on_focus_changed(bool gained) override {
+                    if (gained) { if (const auto once = std::exchange(onFocus, {})) { once(); } }
+                }
+            };
+            bool destroyed{}, aliveDuringCallback{}, dispatchingDuringCallback{};
+            auto rootR = std::make_shared<RetireRoot>();
+            auto nextR = std::make_shared<RetireFocus>(0x406080);
+            nextR->set_preferred_size({100, 20});
+            nextR->set_focusable(true);
+            auto winR = std::make_unique<WatchedWindow>(app, rootR, destroyed);
+            auto* rawWinR = winR.get();
+            // Child edit is destroyed with its parent HWND; keep NativeControl scoped before retirement.
+            const HWND editHwnd = CreateWindowExW(0, L"EDIT", nullptr, WS_CHILD | WS_TABSTOP | WS_VISIBLE | ES_AUTOHSCROLL,
+                0, 0, 120, 30, rawWinR->hwnd(), nullptr, GetModuleHandleW(nullptr), nullptr);
+            THROW_LAST_ERROR_IF_NULL(editHwnd);
+            auto hostR = std::make_shared<HostedWindow>(editHwnd);
+            hostR->set_preferred_size({120, 30});
+            rootR->add(hostR);
+            rootR->add(nextR);
+            rawWinR->show(SW_SHOWNORMAL);
+            flush(*rawWinR);
+            require(rawWinR->focus_element(*hostR) && GetFocus() == editHwnd, "Focus hosted window before parent retire");
+            auto retireParent = [&] {
+                dispatchingDuringCallback = rawWinR->dispatching();
+                app.retire(std::move(winR));
+                aliveDuringCallback = !destroyed;
+            };
+            if (stage == 0) {
+                rootR->act = retireParent;
+                rootR->add(std::make_shared<Element>());
+            } else {
+                nextR->onFocus = [&, stage] {
+                    retireParent();
+                    if (stage == 2) { throw std::runtime_error("retired hosted tab error"); }
+                };
+            }
+            MSG message{};
+            message.hwnd = editHwnd;
+            message.message = WM_KEYDOWN;
+            message.wParam = VK_TAB;
+            (void)SendMessageW(editHwnd, WM_GETDLGCODE, VK_TAB, reinterpret_cast<LPARAM>(&message));
+            SendMessageW(editHwnd, WM_KEYDOWN, VK_TAB, 0);
+            require(dispatchingDuringCallback && aliveDuringCallback && destroyed,
+                "Parent window retired during hosted Tab was destroyed early or leaked");
+            if (stage == 2) {
+                PostQuitMessage(0);
+                std::string caught;
+                try { (void)app.run(); } catch (const std::runtime_error& error) { caught = error.what(); }
+                require(caught == "retired hosted tab error",
+                    "An exception thrown while retiring the parent during hosted Tab was lost");
+                MSG quit{};
+                (void)PeekMessageW(&quit, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE);
+            }
+        }
+
+        // An exception thrown while Tab leaves a HostedWindow must reach Application::run(), even if the
+        // throwing focus handler detaches the HostedWindow first.
+        for (const bool detachFirst : {false, true}) {
+            struct ThrowingFocus final : Tile {
+                using Tile::Tile;
+                bool armed{};
+                std::function<void()> beforeThrow;
+                void on_focus_changed(bool gained) override {
+                    if (!gained || !armed) { return; }
+                    if (const auto once = std::exchange(beforeThrow, {})) { once(); }
+                    throw std::runtime_error("hosted tab error");
+                }
+            };
+            auto root3 = std::make_shared<Element>(ElementLayout{Kind::stack});
+            auto next = std::make_shared<ThrowingFocus>(0x406080);
+            next->set_preferred_size({100, 20});
+            next->set_focusable(true);
+            ElementWindow win3{app, L"Hosted Tab Error", 200, 120, root3};
+            NativeControl edit3{win3, L"EDIT", WS_TABSTOP | WS_VISIBLE | ES_AUTOHSCROLL};
+            auto host3 = std::make_shared<HostedWindow>(edit3.hwnd());
+            host3->set_preferred_size({120, 30});
+            root3->add(host3);
+            root3->add(next);
+            win3.show(SW_SHOWNORMAL);
+            flush(win3);
+            require(win3.focus_element(*host3) && GetFocus() == edit3.hwnd(), "Focus hosted window before throwing Tab");
+            next->armed = true;
+            if (detachFirst) {
+                auto* rawRoot = root3.get();
+                auto* rawHost = host3.get();
+                host3.reset();
+                next->beforeThrow = [rawRoot, rawHost] { rawRoot->remove(*rawHost); };
+            }
+            testing::reset_keyboard();
+            MSG message{};
+            message.hwnd = edit3.hwnd();
+            message.message = WM_KEYDOWN;
+            message.wParam = VK_TAB;
+            (void)SendMessageW(edit3.hwnd(), WM_GETDLGCODE, VK_TAB, reinterpret_cast<LPARAM>(&message));
+            SendMessageW(edit3.hwnd(), WM_KEYDOWN, VK_TAB, 0);
+            PostMessageW(win3.hwnd(), WM_CLOSE, 0, 0);
+            std::string caught;
+            try { (void)app.run(); } catch (const std::runtime_error& error) { caught = error.what(); }
+            require(caught == "hosted tab error", "An exception from Tab leaving a HostedWindow was lost");
+            if (win3.hwnd()) { DestroyWindow(win3.hwnd()); }
+        }
     }
     app.close();
     return 0;

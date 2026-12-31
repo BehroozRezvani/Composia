@@ -100,8 +100,9 @@ public:
     [[nodiscard]] UINT dpi() const noexcept;
     [[nodiscard]] SIZE client_pixels() const;
     [[nodiscard]] bool top_level() const noexcept { return topLevel_; }
-    // True while the window handles a message: inside its window procedure, a modal loop one of its
-    // handlers started included, or while an update paints it. Application::retire waits for this to end.
+    // True while the window handles a message or hosted Tab traversal: inside its window procedure,
+    // a modal loop one of its handlers started included, while an update paints it, or while Tab
+    // leaves a hosted child. Application::retire waits for this to end.
     [[nodiscard]] bool dispatching() const noexcept { return dispatchDepth_ != 0; }
     // Whether keyboard focus is shown (a focus ring): from a key press anywhere in this window's
     // top-level window until a mouse button is pressed there, as the web's :focus-visible. A child
@@ -252,7 +253,21 @@ protected:
 
 private:
     friend class Application;
+    friend struct ElementAutomation;
+    friend class ElementTree;
+    friend class ElementWindow;
+    friend class HostedWindow;
     friend class ScopedSurfaceDraw;
+    struct DispatchScope {
+        Window* window{};
+        std::shared_ptr<bool> alive;
+        explicit DispatchScope(Window* w) noexcept : window(w), alive(w ? w->alive_ : nullptr) {
+            if (window) { ++window->dispatchDepth_; }
+        }
+        ~DispatchScope() noexcept;
+        DispatchScope(const DispatchScope&) = delete;
+        DispatchScope& operator=(const DispatchScope&) = delete;
+    };
     void apply_text_smoothing(ScopedSurfaceDraw&);
     struct TextRendering;
     std::unique_ptr<TextRendering> textRendering_;
