@@ -294,6 +294,9 @@ an intermediate checkout should assign the wheel fields by name.
   ancestor, and `Element` accessibility key handling consumes held Enter and
   Space repeats for `invoke` and selection toggling (falling through to `invoke`
   on Space when no selection container owns the item).
+- Shared top-level `CompositionWindowTarget` teardown no longer detaches the
+  target's root visual from its internal parent, avoiding caught `E_INVALIDARG`
+  failures and ensuring `target_.Close()` runs.
 - `ScrollView` (and `List`) hover and scrollbar transitions now invalidate only
   the scrollbar gutter rather than the entire viewport when no background,
   overlay or custom scrollbar renderer is installed.

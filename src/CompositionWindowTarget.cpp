@@ -41,7 +41,7 @@ struct CompositionWindowTarget::Host {
     Application& application;
     Window& window;
     HWND hwnd{}, parent{};
-    bool addedTransparent{};
+    bool attachedToParent{}, addedTransparent{};
     bool sizing{}, fitting{};
 
     Host(CompositionWindowTarget& target, Window& window) : owner(target), application(window.application()), window(window), hwnd(window.hwnd()) {
@@ -55,6 +55,7 @@ struct CompositionWindowTarget::Host {
             owner.frame_.RelativeSizeAdjustment({0, 0});
             owner.frame_.Clip(application.compositor().CreateInsetClip());
             host->owner.frame_.Children().InsertAtTop(owner.frame_);
+            attachedToParent = true;
             const auto style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             addedTransparent = !(style & WS_EX_TRANSPARENT);
             SetLastError(0);
@@ -77,7 +78,10 @@ struct CompositionWindowTarget::Host {
         }
         try {
             owner.frame_.IsVisible(false);
-            if (const auto visual = owner.frame_.Parent()) { visual.Children().Remove(owner.frame_); }
+            if (attachedToParent) {
+                if (const auto visual = owner.frame_.Parent()) { visual.Children().Remove(owner.frame_); }
+                attachedToParent = false;
+            }
         } catch (...) { LOG_CAUGHT_EXCEPTION(); }
     }
 

@@ -79,6 +79,18 @@ int arguments(const testing::Options& options) {
         require(!child.hwnd() && !CompositionWindowTarget::hosts_children(hwnd), "Parent destruction retained a child host");
         require(rejects(HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE), [&] { app.update(child, [] {}); }), "Update accepted a destroyed root");
     }
+    // Destroying shared top-level and child composition targets must not trigger caught WIL failures.
+    {
+        static unsigned wilFailures = 0;
+        wilFailures = 0;
+        wil::SetResultLoggingCallback([](const wil::FailureInfo&) noexcept { ++wilFailures; });
+        const auto resetCallback = wil::scope_exit([] noexcept { wil::SetResultLoggingCallback(nullptr); });
+        {
+            Pane top{app};
+            Pane sub{app, top.hwnd()};
+        }
+        require(wilFailures == 0, "Shared composition target teardown triggered a WIL failure");
+    }
     app.close();
     return 0;
 }
