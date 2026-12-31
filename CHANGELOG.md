@@ -290,6 +290,9 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Fixed
 
+- `TextBox::paint()` now fills its background with `D2D1_ANTIALIAS_MODE_ALIASED`
+  (restoring the previous antialias mode afterwards), avoiding blended hairline
+  seams on fractional-DPI boundaries.
 - `Window::window_proc` now reports each new callback exception to `Application`
   rather than repeating a window's earlier handled error, and `Window::center_on`
   isolates prior errors and guards against retirement during `SetWindowPos`.

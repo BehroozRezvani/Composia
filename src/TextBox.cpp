@@ -213,7 +213,11 @@ void TextBox::paint(ScopedSurfaceDraw& draw) {
     }
     const auto b = bounds();
     auto dc = draw.context().get();
-    dc->FillRectangle({0, 0, b.width, b.height}, draw.solid_brush(color(options_.background)));
+    auto* background = draw.solid_brush(color(options_.background));
+    const auto previousAntialias = dc->GetAntialiasMode();
+    dc->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+    dc->FillRectangle({0, 0, b.width, b.height}, background);
+    dc->SetAntialiasMode(previousAntialias);
     draw_text(draw);
     draw_caret(draw);
     if (b.width >= 1 && b.height >= 1) {

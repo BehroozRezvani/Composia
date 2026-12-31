@@ -752,7 +752,13 @@ preferred size for your design. Focus, hover, press, selected state and disabled
 are available on every `Control`. The retained textbox keeps its Rich Edit painter and
 text operations. Use `state_of(box)` in that painter and call `draw_text` and `draw_caret`.
 
-An element already clips its renderer to its bounds. To clip a label to a smaller box,
+An element already clips its renderer to its bounds with `D2D1_ANTIALIAS_MODE_ALIASED`.
+At fractional scales such as 125% or 175%, opaque neighbors that meet between pixels can
+show a blended hairline seam if each draws an antialiased `FillRectangle` to its bounds,
+because the shared edge receives partial coverage while the clip snaps to pixels. Switch
+to `D2D1_ANTIALIAS_MODE_ALIASED` for opaque rectangular fills and restore the previous
+antialias mode afterwards, or slightly overdraw the rectangle so the element's aliased clip
+defines the shared edge cleanly. To clip a label to a smaller box,
 call `PushAxisAlignedClip` with `D2D1_ANTIALIAS_MODE_ALIASED`, draw the label with
 `DrawTextLayout` and call `PopAxisAlignedClip`. Only the clip edges snap to pixels.
 The glyphs keep their smoothing. On Intel HD Graphics 5500, `D2D1_DRAW_TEXT_OPTIONS_CLIP`

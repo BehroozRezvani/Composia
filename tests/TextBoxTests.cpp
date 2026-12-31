@@ -949,6 +949,68 @@ int rendering(const testing::Options& options) {
         check();
     }
     {
+        // At fractional scales (125%, 150%, 175%), TextBox fills its background aliased so touching
+        // opaque neighbors leave no blended hairline seam, and leaves the context's antialias mode intact.
+        using namespace winrt::Windows::Graphics::DirectX;
+        struct AliasedTile final : Element {
+            void paint(ScopedSurfaceDraw& draw) override {
+                auto* dc = draw.context().get();
+                auto* brush = draw.solid_brush(0xffffff);
+                const auto previous = dc->GetAntialiasMode();
+                dc->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+                dc->FillRectangle({0, 0, bounds().width, bounds().height}, brush);
+                dc->SetAntialiasMode(previous);
+            }
+        };
+        for (const UINT dpi : {120u, 144u, 168u}) {
+            const float scale = static_cast<float>(dpi) / 96.0f;
+            for (const float topHeight : {33.0f, 99.0f}) {
+                auto root = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+                auto above = std::make_shared<AliasedTile>();
+                above->set_preferred_size({80, topHeight});
+                // Focus the editor with matching white background and border so any seam shows as dark pixels.
+                auto edit = std::make_shared<TextBox>(TextBox::Options{
+                    .name = L"Seam",
+                    .foreground = RGB(255, 255, 255),
+                    .background = RGB(255, 255, 255),
+                    .selectionColor = RGB(255, 255, 255)});
+                edit->set_preferred_size({80, 33});
+                auto below = std::make_shared<AliasedTile>();
+                below->set_preferred_size({80, 33});
+                root->add(above);
+                root->add(edit);
+                root->add(below);
+                ElementTree tree{root};
+                tree.set_background(0x000000);
+                const float totalHeight = topHeight + 66.0f;
+                tree.set_viewport({80, totalHeight});
+                require(tree.focus(edit.get()), "Seam test editor did not take focus");
+                const auto pxW = static_cast<LONG>(std::ceil(80.0f * scale));
+                const auto pxH = static_cast<LONG>(std::ceil(totalHeight * scale));
+                auto surface = app.graphics().composition_device().CreateDrawingSurface(
+                    {static_cast<float>(pxW), static_cast<float>(pxH)},
+                    DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied);
+                D2D1_ANTIALIAS_MODE modeAfter{};
+                {
+                    ScopedSurfaceDraw draw(surface, app.graphics(), dpi);
+                    tree.paint(draw);
+                    modeAfter = draw.context()->GetAntialiasMode();
+                    draw.finish();
+                }
+                require(modeAfter == D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    "TextBox::paint did not restore the D2D antialias mode");
+                const LONG sampleX = pxW / 2;
+                const LONG firstEdge = static_cast<LONG>(std::floor(topHeight * scale));
+                const LONG lastEdge = static_cast<LONG>(std::ceil((topHeight + 33.0f) * scale));
+                for (LONG y = std::max<LONG>(0, firstEdge - 2); y <= std::min<LONG>(pxH - 1, lastEdge + 2); ++y) {
+                    const auto p = testing::surface_pixel(app, surface, sampleX, y);
+                    require(p.r == 255 && p.g == 255 && p.b == 255,
+                        "Fractional-DPI TextBox boundary left a blended seam");
+                }
+            }
+        }
+    }
+    {
         auto outer = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::scroll});
         auto edit = std::make_shared<TextBox>(TextBox::Options{.name = L"Notes", .multiline = true, .fontSize = 20},
                                               L"1\r2\r3\r4\r5\r6\r7\r8\r9\r10\r11\r12\r13\r14\r15\r16");
