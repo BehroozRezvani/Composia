@@ -514,12 +514,20 @@ int Application::run() {
         rethrow_callback_error();
         if (!has_windows()) { return 0; }
         commit();
-        const HANDLE handles[]{graphics().removed_event()};
-        const auto wait = MsgWaitForMultipleObjectsEx(1, handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        HANDLE handles[2]{graphics().removed_event(), graphics().adapters_changed_event()};
+        const DWORD count = handles[1] ? 2u : 1u;
+        // MsgWaitForMultipleObjectsEx with MWMO_INPUTAVAILABLE returns queued input immediately
+        // without inspecting handles, so check signaled graphics events non-blockingly first.
+        auto wait = WaitForMultipleObjects(count, handles, FALSE, 0);
+        if (wait == WAIT_TIMEOUT) {
+            wait = MsgWaitForMultipleObjectsEx(count, handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        }
         THROW_LAST_ERROR_IF(wait == WAIT_FAILED);
         if (wait == WAIT_OBJECT_0) {
             detail::log(LogLevel::warning, "event=device_removed hresult=" + detail::hex(graphics().d3d_device()->GetDeviceRemovedReason()));
             graphics().recreate();
+        } else if (count == 2 && wait == WAIT_OBJECT_0 + 1) {
+            (void)graphics().try_recover_hardware();
         }
         MSG message{};
         for (int dispatched = 0; dispatched != 64 && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE); ++dispatched) {

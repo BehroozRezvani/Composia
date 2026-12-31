@@ -25,14 +25,24 @@ public:
     // them, so visuals and surfaces survive; surface content must be drawn again. Nothing changes
     // if creating the replacement fails. On success the generation advances and on_recreated runs.
     void recreate();
+    // Attempts to switch from a software fallback back to a hardware adapter without disturbing
+    // the current device when hardware is still unavailable. Does nothing when already on hardware
+    // or constructed with forceWarp. Returns true if the device was replaced (on_recreated runs).
+    bool try_recover_hardware();
     // Runs after every replacement with the new generation. Keep the Connection for as long as the
     // callback should run.
     Connection on_recreated(std::function<void(std::uint64_t)> callback) { return recreated_.connect(std::move(callback)); }
     // True for the errors that mean the device is gone (removed, reset, hung, or a Direct2D target
     // to recreate), and for any error while the current device reports itself removed.
     [[nodiscard]] bool is_device_loss(HRESULT error) const noexcept;
+    // True when currently backed by software rendering (WARP or Microsoft Basic Render Driver)
+    // or when the adapter could not be confirmed as hardware.
+    [[nodiscard]] bool software() const noexcept { return software_; }
     // Signaled when Direct3D removes the device; Application::run waits on it.
     [[nodiscard]] HANDLE removed_event() const noexcept { return removedEvent_.get(); }
+    // Signaled when the system's DXGI adapter list changes while running on an automatic software
+    // fallback (null on hardware or forceWarp); Application::run waits on it to retry hardware.
+    [[nodiscard]] HANDLE adapters_changed_event() const noexcept { return adaptersChangedEvent_.get(); }
     // Starts at 1 and advances with every replacement.
     [[nodiscard]] std::uint64_t generation() const noexcept { return generation_; }
     // Process-wide unique token for the current Direct2D device instance; advances on every
@@ -58,7 +68,10 @@ public:
     [[nodiscard]] bool virtual_update_pending() const noexcept { return virtualUpdatePending_; }
 
 private:
+    bool create_device(bool hardwareOnly);
     void unregister_device() noexcept;
+    void watch_adapters() noexcept;
+    void unwatch_adapters() noexcept;
 
     composition::Compositor compositor_{nullptr};
     composition::CompositionGraphicsDevice compositionDevice_{nullptr};
@@ -71,7 +84,12 @@ private:
     wil::unique_handle removedEvent_;
     DWORD removedCookie_{};
     bool registered_{};
+    wil::com_ptr<IDXGIFactory7> adapterFactory_;
+    wil::unique_handle adaptersChangedEvent_;
+    DWORD adaptersCookie_{};
+    bool adaptersRegistered_{};
     bool forceWarp_{};
+    bool software_{};
     mutable bool virtualUpdatePending_{};
     std::uint64_t generation_{};
     std::uint64_t deviceToken_{};

@@ -144,23 +144,127 @@ int sequential(const testing::Options&) {
     return 0;
 }
 
-// Without a hardware device, the application runs on WARP and reports why.
+// Without a hardware device, the application runs on WARP, reports why, and can recover to
+// hardware when DXGI adapters change without disturbing surfaces while hardware stays unavailable.
 int hardware_fallback(const testing::Options&) {
+    {
+        // Explicit forceWarp never watches adapters or switches away from software rendering.
+        Application forced{true};
+        require(forced.graphics().software() && forced.graphics().adapters_changed_event() == nullptr,
+            "forceWarp did not report software or unexpectedly watched adapters");
+        require(!forced.graphics().try_recover_hardware() && forced.graphics().generation() == 1,
+            "forceWarp attempted hardware recovery");
+        forced.close();
+    }
+    bool machineHasHardware{};
+    {
+        Application probe{false};
+        machineHasHardware = !probe.graphics().software();
+        require(!machineHasHardware || probe.graphics().adapters_changed_event() == nullptr,
+            "A hardware device unexpectedly watched adapter changes");
+        probe.close();
+    }
     std::vector<std::string> events;
+    std::function<void(std::string_view)> onLog;
     set_log_handler([&](LogLevel level, std::string_view message) {
         events.push_back((level == LogLevel::warning ? "warning " : "info ") + std::string{message});
+        if (onLog) { onLog(message); }
     });
     const auto restore = wil::scope_exit([] { set_log_handler(nullptr); });
     detail::failurePoint = detail::FailurePoint::hardwareDevice;
+    detail::failureCount = 2;
     Application app{false};
     const auto logged = [&](std::string_view text) {
         return std::ranges::any_of(events, [&](const std::string& event) { return event == text; });
     };
     require(logged("warning event=hardware_device_unavailable hresult=0x887A0004 fallback=warp"), "The hardware failure was not reported");
     require(logged("info event=graphics_device_created generation=1 driver=warp"), "The application did not fall back to WARP");
+    require(app.graphics().software() && app.graphics().adapters_changed_event() != nullptr,
+        "Automatic WARP fallback did not report software or arm adapter watching");
     require(app.graphics().d3d_device()->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0, "The fallback device has no usable feature level");
+
+    unsigned notifications{};
+    auto connection = app.graphics().on_recreated([&](auto) { ++notifications; });
+
+    // Hardware still unavailable: existing WARP device and generation stay untouched, no invalidation.
+    const auto warpDevice = app.graphics().d3d_device();
+    detail::failurePoint = detail::FailurePoint::hardwareDevice;
+    detail::failureCount = 1;
+    require(!app.graphics().try_recover_hardware() && app.graphics().generation() == 1 && notifications == 0 &&
+        app.graphics().software() && app.graphics().d3d_device().get() == warpDevice.get() &&
+        app.graphics().adapters_changed_event() != nullptr,
+        "Failed hardware recovery disturbed the existing WARP device");
+
+    // Mid-switch failure during opportunistic recovery rolls back cleanly without throwing.
+    if (machineHasHardware) {
+        detail::failurePoint = detail::FailurePoint::compositionSwitch;
+        detail::failureCount = 1;
+        require(!app.graphics().try_recover_hardware() && app.graphics().generation() == 1 && notifications == 0 &&
+            app.graphics().software() && app.graphics().d3d_device().get() == warpDevice.get() &&
+            app.graphics().adapters_changed_event() != nullptr,
+            "Mid-switch failure during hardware recovery corrupted or invalidated the WARP device");
+    }
+
+    // An adapter signal arriving during a WARP recreate() (after hardware failed and before WARP
+    // commits) must survive recreate() so Application::run() immediately recovers to hardware.
+    {
+        bool signaledInFallback{};
+        onLog = [&](std::string_view message) {
+            if (message.starts_with("event=hardware_device_unavailable")) {
+                const HANDLE event = app.graphics().adapters_changed_event();
+                if (event && SetEvent(event)) { signaledInFallback = true; }
+            }
+        };
+        detail::failurePoint = detail::FailurePoint::hardwareDevice;
+        detail::failureCount = 2;
+        app.graphics().recreate();
+        onLog = {};
+        require(signaledInFallback && app.graphics().software() && app.graphics().generation() == 2 &&
+            notifications == 1 && app.graphics().adapters_changed_event() != nullptr,
+            "Fallback recreate did not remain on WARP with an armed adapter event");
+        Window window{app, L"Adapter recovery", 120, 80};
+        require(app.post([&] { DestroyWindow(window.hwnd()); }), "Could not post window close");
+        require(app.run() == 0, "Application loop failed during adapter recovery");
+    }
+    if (machineHasHardware) {
+        require(!app.graphics().software() && app.graphics().generation() == 3 && notifications == 2 &&
+            app.graphics().adapters_changed_event() == nullptr,
+            "Adapter signal during WARP fallback did not survive to recover hardware in Application::run");
+
+        // A transient single-attempt hardware failure during recreate() recovers immediately on the
+        // re-probe after arming the watch instead of falling back to WARP.
+        detail::failurePoint = detail::FailurePoint::hardwareDevice;
+        detail::failureCount = 1;
+        app.graphics().recreate();
+        require(!app.graphics().software() && app.graphics().generation() == 4 && notifications == 3 &&
+            app.graphics().adapters_changed_event() == nullptr,
+            "Transient hardware failure during recreate did not recover on the post-watch probe");
+
+        // An adapter whose identity cannot be classified is treated conservatively in both
+        // recreate() (keeps software() true and adapter watching armed) and try_recover_hardware().
+        detail::failurePoint = detail::FailurePoint::adapterIdentity;
+        detail::failureCount = 2;
+        app.graphics().recreate();
+        const auto unknownDevice = app.graphics().d3d_device();
+        require(app.graphics().software() && app.graphics().generation() == 5 && notifications == 4 &&
+            app.graphics().adapters_changed_event() != nullptr &&
+            logged("info event=graphics_device_created generation=5 driver=unknown"),
+            "Unclassified adapter during recreate was falsely reported as confirmed hardware");
+        detail::failurePoint = detail::FailurePoint::adapterIdentity;
+        detail::failureCount = 1;
+        require(!app.graphics().try_recover_hardware() && app.graphics().generation() == 5 && notifications == 4 &&
+            app.graphics().software() && app.graphics().d3d_device().get() == unknownDevice.get() &&
+            app.graphics().adapters_changed_event() != nullptr,
+            "try_recover_hardware accepted an unclassified adapter");
+        require(app.graphics().try_recover_hardware() && !app.graphics().software() &&
+            app.graphics().generation() == 6 && notifications == 5 &&
+            app.graphics().adapters_changed_event() == nullptr,
+            "Hardware recovery after unclassified adapter did not succeed");
+    }
+    const auto beforeRecreate = app.graphics().generation();
     app.graphics().recreate();  // Each replacement tries hardware first again.
-    require(app.graphics().generation() == 2, "Replacing the fallback device failed");
+    require(app.graphics().generation() == beforeRecreate + 1, "Replacing the device failed");
+    connection.disconnect();
     app.close();
     return 0;
 }

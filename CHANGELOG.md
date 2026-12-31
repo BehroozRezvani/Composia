@@ -231,6 +231,10 @@ an intermediate checkout should assign the wheel fields by name.
 - `ElementLayout::crossAlign` and `mainAlign` align a stack's or flex container's children
   across and along its axis (`layout::Align`), and `Element::set_align` aligns one child.
   `ElementLayout` compares with `==`.
+- `GraphicsDevice::software()`, `GraphicsDevice::adapters_changed_event()`, and
+  `GraphicsDevice::try_recover_hardware()` report software rendering and let
+  `Application::run()` recover to hardware on DXGI adapter changes after an
+  automatic software fallback.
 
 ### Changed
 
@@ -304,6 +308,10 @@ an intermediate checkout should assign the wheel fields by name.
 - `ElementWindow` tooltips now move to the target monitor for its DPI and clamp
   their position in `TTN_SHOW` before the tooltip window becomes visible, so
   edge tooltips open inside the work area instead of flashing off-screen first.
+- `Application::run()` now watches DXGI adapter changes when hardware device
+  creation falls back to software rendering (unless `forceWarp` is set) and
+  switches back to hardware only when a real hardware adapter succeeds, leaving
+  existing surfaces untouched otherwise.
 - `ElementWindow::snapshot()` now uses `CompositionStretch::Fill`, sizes its
   sprite from the whole-pixel surface size divided by window scale (preserving
   1:1 surface pixels at fractional sizes), and absorbs float32 round-trip noise

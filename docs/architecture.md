@@ -30,8 +30,9 @@ dependency counts. Compare on the same toolchain since counts include system hea
 
 ## From input to pixels
 
-1. `Application` waits for Windows messages and graphics device removal. It calls
-   `commit()` after each dispatched message and rechecks the wait after at most 64.
+1. `Application` waits for Windows messages, graphics device removal, and (after
+   an automatic software fallback) DXGI adapter changes. It calls `commit()` after
+   each dispatched message and rechecks the wait after at most 64.
 2. `ElementWindow` converts input to DIPs. The tree resolves layout and the hit
    target. Pointer and key events bubble over a retained route. A handler can
    detach a node. Dispatch skips nodes that have left the tree.

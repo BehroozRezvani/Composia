@@ -33,8 +33,9 @@ operations called from another thread throw `std::logic_error`.
 `Application::run()` runs the message loop for every window. It returns when the last
 top-level window is destroyed, or with the exit code of a `WM_QUIT`. It routes keyboard
 messages through the dialog manager, so Tab and Shift+Tab move between child windows
-that are tab stops, as in a dialog. It also watches for graphics device removal while
-idle (see [Graphics device loss](#graphics-device-loss)), and rethrows the first
+that are tab stops, as in a dialog. It also watches for graphics device removal and,
+after an automatic software fallback, DXGI adapter changes while idle (see
+[Graphics device loss](#graphics-device-loss)), and rethrows the first
 exception that escaped a window's message handler or a posted callback.
 
 ### When to commit
@@ -1614,10 +1615,15 @@ tone-map HDR displays. `ScreenCapture::supported()` reports whether the system s
 ## Graphics device loss
 
 The application registers for Direct3D device removal and watches for it alongside the
-message queue, also while idle. `Application::render` runs a drawing operation and, if it
-fails with device loss, replaces the device and runs it once more; a second loss, or any
-other error, propagates. `CompositionWindowTarget::render` and `SwapChainSurface` draw
-through it; call `VirtualSurface::update` and your own drawing inside it.
+message queue, also while idle. If hardware initialization falls back to software rendering
+(when `forceWarp` is false), `GraphicsDevice::software()` reports true and `Application::run`
+also watches `GraphicsDevice::adapters_changed_event()` (`IDXGIFactory7::RegisterAdaptersChangedEvent`)
+and calls `GraphicsDevice::try_recover_hardware()`, switching back to hardware only when a
+hardware adapter succeeds without disturbing existing surfaces otherwise. `Application::render`
+runs a drawing operation and, if it fails with device loss, replaces the device and runs it
+once more; a second loss, or any other error, propagates. `CompositionWindowTarget::render`
+and `SwapChainSurface` draw through it; call `VirtualSurface::update` and your own drawing
+inside it.
 
 ### Resource lifetime
 

@@ -26,7 +26,8 @@ public:
     Application& operator=(const Application&) = delete;
 
     // Runs the message loop until the last top-level window is destroyed, or until WM_QUIT, whose
-    // exit code it returns. It recovers from graphics device removal, also while idle, and
+    // exit code it returns. It recovers from graphics device removal, retries hardware when
+    // adapters change after a software fallback (unless forceWarp), also while idle, and
     // rethrows the first exception that escaped a window's message handler or a posted callback.
     int run();
     // Runs a drawing operation; if it fails with device loss, replaces the graphics device and
