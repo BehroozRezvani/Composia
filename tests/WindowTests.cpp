@@ -25,6 +25,7 @@ public:
     std::function<void()> action;
     std::function<void()> timer;
     std::function<void()> paint;
+    std::function<void()> moved;
     std::function<void()> recreated;
     bool dispatchedAfterClose{};
 
@@ -35,6 +36,7 @@ private:
         if (!hwnd()) { dispatchedAfterClose = true; }
         if (message == actionMessage && action) { action(); return 0; }
         if (message == WM_TIMER && timer) { timer(); return 0; }
+        if (message == WM_WINDOWPOSCHANGED && moved) { moved(); }
         return std::nullopt;
     }
 };
@@ -253,7 +255,30 @@ int callback_rethrow(const testing::Options&) {
         require(rethrows() && rethrows(), "The window did not keep its handler's exception");
         window.paint = {};
         require(testing::throws<std::runtime_error>([&] { (void)app.run(); }), "The handler's exception did not reach run()");
+        // A later exception from the same window must reach run() as itself, not as the first error.
+        window.paint = [] { throw std::runtime_error("second failure"); };
+        window.invalidate();
+        UpdateWindow(window.hwnd());
+        window.paint = {};
+        std::string second;
+        try { (void)app.run(); } catch (const std::runtime_error& error) { second = error.what(); }
+        require(second == "second failure", "A window's second exception was reported as its first");
+        // A successful center_on must not rethrow a prior handled error, while a move error still throws.
+        TestWindow other{app};
+        THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(other.hwnd(), nullptr, 120, 120, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+        window.center_on(other.hwnd());
+        require(rethrows(), "center_on cleared the window's kept exception");
+        THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(other.hwnd(), nullptr, 240, 180, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+        window.moved = [] { throw std::runtime_error("move failure"); };
+        std::string movedError;
+        try { window.center_on(other.hwnd()); } catch (const std::runtime_error& error) { movedError = error.what(); }
+        window.moved = {};
+        require(movedError == "move failure" && rethrows(), "center_on misreported a move error or lost the kept error");
+        std::string appMovedError;
+        try { (void)app.run(); } catch (const std::runtime_error& error) { appMovedError = error.what(); }
+        require(appMovedError == "move failure", "center_on's move error did not reach run()");
         DestroyWindow(window.hwnd());
+        DestroyWindow(other.hwnd());
     }
     app.close();
     return 0;
@@ -498,10 +523,12 @@ int retire(const testing::Options&) {
         explicit Watched(Application& application, bool& destroyed) : Window(application, L"Retired", 100, 100), destroyed_(destroyed) {}
         ~Watched() override { destroyed_ = true; }
         std::function<void()> action;
+        std::function<void()> moved;
         bool& destroyed_;
         void on_paint() override { if (action) { action(); } }
         std::optional<LRESULT> on_message(UINT message, WPARAM, LPARAM) override {
             if (message == actionMessage && action) { action(); return 0; }
+            if (message == WM_WINDOWPOSCHANGED && moved) { moved(); }
             return std::nullopt;
         }
     };
@@ -546,6 +573,33 @@ int retire(const testing::Options&) {
     };
     SendMessageW(lateRaw->hwnd(), WM_PAINT, 0, 0);
     require(refused && lateDestroyed, "Shutdown freed the window inside its paint handler or leaked it");
+
+    // Retiring a window during center_on (including when the handler also throws) must not read
+    // freed window state after SetWindowPos returns, and the thrown error must still reach run().
+    for (const bool alsoThrow : {false, true}) {
+        bool centeredDestroyed{};
+        TestWindow anchor{app};
+        THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(anchor.hwnd(), nullptr, 240, 180, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+        auto centered = std::make_unique<Watched>(app, centeredDestroyed);
+        auto* centeredRaw = centered.get();
+        THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(centeredRaw->hwnd(), nullptr, 40, 40, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+        centeredRaw->moved = [&] {
+            if (centered) {
+                app.retire(std::move(centered));
+                if (alsoThrow) { throw std::runtime_error("retired move"); }
+            }
+        };
+        centeredRaw->center_on(anchor.hwnd());
+        require(centeredDestroyed, "A window retired during center_on was not destroyed");
+        if (alsoThrow) {
+            PostQuitMessage(0);
+            std::string caught;
+            try { (void)app.run(); } catch (const std::runtime_error& error) { caught = error.what(); }
+            require(caught == "retired move", "An exception from a retired window during center_on did not reach run()");
+            MSG quit{};
+            (void)PeekMessageW(&quit, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE);
+        }
+    }
     app.close();
     return 0;
 }

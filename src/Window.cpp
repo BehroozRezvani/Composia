@@ -250,8 +250,17 @@ void Window::center_on(HWND other) {
     const auto& work = monitor.rcWork;
     const auto x = std::clamp(around.left + (around.right - around.left - w) / 2, work.left, std::max(work.left, work.right - w));
     const auto y = std::clamp(around.top + (around.bottom - around.top - h) / 2, work.top, std::max(work.top, work.bottom - h));
+    const auto alive = alive_;
+    auto prior = std::exchange(callbackError_, nullptr);
+    const auto restore = wil::scope_exit([&] noexcept {
+        if (*alive && prior) { callbackError_ = std::move(prior); }
+    });
     THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(handle, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
-    rethrow_callback_error();
+    if (!*alive) { return; }
+    if (callbackError_) {
+        auto error = callbackError_;
+        std::rethrow_exception(error);
+    }
 }
 
 void Window::set_bounds(layout::Rect bounds) { detail::place(require_hwnd(), bounds); }
@@ -438,10 +447,11 @@ LRESULT CALLBACK Window::window_proc(HWND handle, UINT message, WPARAM wparam, L
         }
     } catch (...) {
         if (*alive) {
+            auto error = std::current_exception();
             if (!self->callbackError_) {
-                self->callbackError_ = std::current_exception();
+                self->callbackError_ = error;
             }
-            self->application_.report_error(self->callbackError_);
+            self->application_.report_error(std::move(error));
         }
         // The result stays 0, or the frame's answer if only preparing the new size failed.
     }
