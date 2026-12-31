@@ -52,11 +52,15 @@ public:
     // edge rounded on its own. As of the last layout: after a change, call update_layout first.
     // Empty for an element that is not in this window's tree.
     [[nodiscard]] RECT screen_bounds(const Element&, bool clipped = false) const;
-    // A picture of an area of the tree (viewport DIPs) as it draws now: a sprite of the area's
-    // size with a surface of its own, painted once. It holds the tree's own drawing, not hosted
-    // windows or visuals, and does not follow later changes. Place it in a HostedVisual and
-    // animate it in the compositor while the tree changes underneath, as in a transition, then
-    // drop it. A graphics device loss can empty it.
+    // A picture of an area of the tree (viewport DIPs) as it draws now: a sprite with a surface of
+    // its own, painted once. The surface brush uses CompositionStretch::Fill and the sprite's size
+    // is its whole-pixel surface size divided by the window scale, so surface pixels map 1:1 to
+    // screen pixels when placed on a whole-pixel offset (at fractional areas this can exceed area
+    // by less than one device pixel; reuse sprite.Size() if sharing the brush, and clip to area if
+    // an exact DIP bound is needed). It holds the tree's own drawing, not hosted windows or
+    // visuals, and does not follow later changes. Place it in a HostedVisual and animate it in the
+    // compositor while the tree changes underneath, as in a transition, then drop it. A graphics
+    // device loss can empty it.
     [[nodiscard]] composition::SpriteVisual snapshot(layout::Rect area);
     [[nodiscard]] CompositionWindowTarget& composition_target() noexcept { return target_; }
     // Draws element tooltips in Windows' dark style, as set_dark_title_bar does the title bar. It

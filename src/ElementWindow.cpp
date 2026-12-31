@@ -299,21 +299,44 @@ composition::SpriteVisual ElementWindow::snapshot(layout::Rect area) {
         (void)require_hwnd();
         if (!tree_.changedSince_) { break; }
     }
-    const double scale = this->scale();
-    const winrt::Windows::Foundation::Size pixels{static_cast<float>(std::ceil(area.width * scale)),
-                                                  static_cast<float>(std::ceil(area.height * scale))};
     composition::CompositionDrawingSurface surface{nullptr};
+    winrt::Windows::Foundation::Size pixels{};
+    float scale{1.0f};
+    bool retried{};
     app.render([&] {
+        (void)require_hwnd();
+        // A graphics-recreation callback on retry can dirty layout or close/move the window.
+        if (std::exchange(retried, true)) {
+            for (int pass = 0; pass < 16; ++pass) {
+                tree_.update_layout();
+                (void)require_hwnd();
+                if (!tree_.changedSince_) { break; }
+            }
+        }
+        const UINT dotsPerInch = dpi();
+        scale = dotsPerInch ? static_cast<float>(dotsPerInch) / 96.0f : 1.0f;
+        // Absorb float32 DIP round-trip noise (for example, client_bounds() at 125%-225%) without
+        // truncating real fractional extents.
+        const auto surface_pixels = [scale](float dips) noexcept {
+            const double scaled = static_cast<double>(dips) * scale;
+            return static_cast<float>(std::max(1.0, std::ceil(scaled - std::max(1e-4, scaled * 1e-6))));
+        };
+        pixels = {surface_pixels(area.width), surface_pixels(area.height)};
+        if (!std::isfinite(pixels.Width) || !std::isfinite(pixels.Height)) {
+            throw std::invalid_argument("Expected an area with a size");
+        }
         surface = app.graphics().composition_device().CreateDrawingSurface(pixels,
             winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
             winrt::Windows::Graphics::DirectX::DirectXAlphaMode::Premultiplied);
-        ScopedSurfaceDraw draw{surface, app.graphics(), dpi()};
+        ScopedSurfaceDraw draw{surface, app.graphics(), dotsPerInch};
         tree_.draw_area(draw, area, true);
         draw.finish();
     });
+    auto brush = app.compositor().CreateSurfaceBrush(surface);
+    brush.Stretch(composition::CompositionStretch::Fill);
     auto sprite = app.compositor().CreateSpriteVisual();
-    sprite.Brush(app.compositor().CreateSurfaceBrush(surface));
-    sprite.Size({area.width, area.height});
+    sprite.Brush(brush);
+    sprite.Size({pixels.Width / scale, pixels.Height / scale});
     return sprite;
 }
 

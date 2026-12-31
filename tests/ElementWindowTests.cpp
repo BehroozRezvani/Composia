@@ -734,10 +734,21 @@ int snapshot(const testing::Options& options) {
         window.show(SW_SHOWNOACTIVATE);
         flush(window);
         // From 10 DIPs down: the top tile's last 10 DIPs, then the bottom tile.
+        const auto scale = window.scale();
+        const auto expected_pixels = [scale](float dips) {
+            const double scaled = static_cast<double>(dips) * scale;
+            return static_cast<float>(std::max(1.0, std::ceil(scaled - std::max(1e-4, scaled * 1e-6))));
+        };
         const auto sprite = window.snapshot({10, 10, 50, 30});
-        require(sprite.Size().x == 50 && sprite.Size().y == 30 && !sprite.Parent(), "Snapshot size");
-        const auto surface = sprite.Brush().as<composition::CompositionSurfaceBrush>().Surface();
-        const auto px = [&](float dips) { return static_cast<LONG>(std::lround(dips * window.scale())); };
+        const auto brush = sprite.Brush().as<composition::CompositionSurfaceBrush>();
+        const auto surface = brush.Surface().as<composition::CompositionDrawingSurface>();
+        const auto expectedW = expected_pixels(50);
+        const auto expectedH = expected_pixels(30);
+        require(!sprite.Parent() && brush.Stretch() == composition::CompositionStretch::Fill &&
+            surface.Size().Width == expectedW && surface.Size().Height == expectedH &&
+            sprite.Size().x == expectedW / scale && sprite.Size().y == expectedH / scale,
+            "Snapshot size or stretch");
+        const auto px = [&](float dips) { return static_cast<LONG>(std::lround(dips * scale)); };
         require(testing::matches(testing::surface_pixel(app, surface, px(2), px(2)), 0x203040) &&
             testing::matches(testing::surface_pixel(app, surface, px(2), px(20)), 0x406080),
             "The snapshot did not picture the area");
@@ -746,10 +757,87 @@ int snapshot(const testing::Options& options) {
         flush(window);
         require(testing::matches(testing::surface_pixel(app, surface, px(2), px(2)), 0x203040),
             "The snapshot followed a later change");
+
+        // Fractional areas keep 1:1 surface pixels (Fill + whole pixels / scale) instead of shrinking.
+        const auto fractional = window.snapshot({10, 10, 50.3f, 30.4f});
+        const auto fracBrush = fractional.Brush().as<composition::CompositionSurfaceBrush>();
+        const auto fracSurface = fracBrush.Surface().as<composition::CompositionDrawingSurface>();
+        const auto fracW = expected_pixels(50.3f);
+        const auto fracH = expected_pixels(30.4f);
+        require(fracBrush.Stretch() == composition::CompositionStretch::Fill &&
+            fracSurface.Size().Width == fracW && fracSurface.Size().Height == fracH &&
+            fractional.Size().x == fracW / scale && fractional.Size().y == fracH / scale,
+            "Fractional snapshot did not match its surface pixels 1:1");
+
+        // Whole-window client_bounds() and +1 ULP float noise must not grow by an extra pixel.
+        const auto clientPx = window.client_pixels();
+        const auto whole = window.snapshot(window.client_bounds());
+        const auto wholeSurface = whole.Brush().as<composition::CompositionSurfaceBrush>().Surface()
+            .as<composition::CompositionDrawingSurface>();
+        require(wholeSurface.Size().Width == static_cast<float>(clientPx.cx) &&
+            wholeSurface.Size().Height == static_cast<float>(clientPx.cy) &&
+            whole.Size().x == static_cast<float>(clientPx.cx) / scale &&
+            whole.Size().y == static_cast<float>(clientPx.cy) / scale,
+            "Whole-window snapshot did not match client_pixels()");
+        const float exactPxW = static_cast<float>(std::max<LONG>(1, std::lround(50.0f * scale)));
+        const float exactPxH = static_cast<float>(std::max<LONG>(1, std::lround(30.0f * scale)));
+        const float noisyW = std::nextafter(exactPxW / scale, exactPxW / scale + 1.0f);
+        const float noisyH = std::nextafter(exactPxH / scale, exactPxH / scale + 1.0f);
+        const auto noisy = window.snapshot({10, 10, noisyW, noisyH});
+        const auto noisySurface = noisy.Brush().as<composition::CompositionSurfaceBrush>().Surface()
+            .as<composition::CompositionDrawingSurface>();
+        require(noisySurface.Size().Width == exactPxW && noisySurface.Size().Height == exactPxH &&
+            noisy.Size().x == exactPxW / scale && noisy.Size().y == exactPxH / scale,
+            "Float32 round-trip noise added an extra snapshot pixel");
+
         bool rejected{};
         try { (void)window.snapshot({0, 0, 0, 10}); } catch (const std::invalid_argument&) { rejected = true; }
         require(rejected, "An empty area was accepted");
     }
+    // If graphics recreation during a snapshot retry closes the window, the retry stops before
+    // creating a surface or painting the closed tree.
+    {
+        struct LosingTile final : Element {
+            bool failOnce{};
+            unsigned paints{};
+            void paint(ScopedSurfaceDraw& draw) override {
+                ++paints;
+                if (std::exchange(failOnce, false)) {
+                    throw winrt::hresult_error{DXGI_ERROR_DEVICE_REMOVED};
+                }
+                const auto b = bounds();
+                draw.context()->FillRectangle({0, 0, b.width, b.height}, draw.solid_brush(0x203040));
+            }
+        };
+        struct ClosingWindow final : ElementWindow {
+            using ElementWindow::ElementWindow;
+            bool closeOnRecreate{};
+            unsigned recreated{};
+            void on_graphics_recreated() override {
+                ++recreated;
+                if (closeOnRecreate && hwnd()) { THROW_IF_WIN32_BOOL_FALSE(DestroyWindow(hwnd())); }
+            }
+        };
+        auto root = std::make_shared<Element>(ElementLayout{Kind::stack});
+        auto losing = std::make_shared<LosingTile>();
+        losing->set_preferred_size({80, 40});
+        root->add(losing);
+        ClosingWindow closing{app, L"Snapshot device loss", 160, 80, root};
+        closing.show(SW_SHOWNOACTIVATE);
+        flush(closing);
+        const auto paintsBefore = losing->paints;
+        losing->failOnce = true;
+        closing.closeOnRecreate = true;
+        bool closedRejected{};
+        try {
+            (void)closing.snapshot({0, 0, 80, 40});
+        } catch (const wil::ResultException& e) {
+            closedRejected = e.GetErrorCode() == HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
+        }
+        require(closedRejected && closing.recreated == 1 && !closing.hwnd() && losing->paints == paintsBefore + 1,
+            "Snapshot retry did not stop after graphics recreation closed the window");
+    }
+    app.close();
     return 0;
 }
 
@@ -798,7 +886,10 @@ int layout_draws(const testing::Options& options) {
         const auto painted = drawn->draws;
         drawn->set_preferred_size({70, 14});
         const auto sprite = window.snapshot({0, 0, 100, 40});
-        require(drawn->draws > painted && sprite.Size().x == 100, "The layout hook did not run for the snapshot");
+        const auto surface = sprite.Brush().as<composition::CompositionSurfaceBrush>().Surface()
+            .as<composition::CompositionDrawingSurface>();
+        require(drawn->draws > painted && sprite.Size().x == surface.Size().Width / window.scale() &&
+            sprite.Size().x >= 100.0f - 1e-3f, "The layout hook did not run for the snapshot");
         flush(window);
     }
     app.close();

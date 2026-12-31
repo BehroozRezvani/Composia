@@ -1433,9 +1433,13 @@ progress->set_preferred_size({0, 3});
 `ElementWindow::snapshot(area)` pictures an area of the tree as it draws now, in a sprite with
 a surface of its own, for a transition: put it in a `HostedVisual` over the area, change the
 tree underneath, and animate the picture away in the compositor (sliding rows apart, fading
-out a page), then drop it. It holds the tree's own drawing only and keeps what it showed.
-Hosted visuals and child windows are excluded. Rebuild the snapshot if device
-loss clears it. Custom hosts paint an area with `ElementTree::paint(draw, area)`.
+out a page), then drop it. Its surface brush uses `CompositionStretch::Fill` and its `Size()`
+is the whole-pixel surface size divided by the window scale, keeping surface pixels 1:1 on
+screen when placed on a whole-pixel offset (at fractional areas this can exceed `area` by less
+than one pixel; reuse `sprite.Size()` when sharing the brush, and clip to `area` if an exact
+DIP bound is needed). It holds the tree's own drawing only and keeps what it showed. Hosted
+visuals and child windows are excluded. Rebuild the snapshot if device loss clears it. Custom
+hosts paint an area with `ElementTree::paint(draw, area)`.
 
 ## System appearance
 

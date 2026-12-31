@@ -290,6 +290,11 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Fixed
 
+- `ElementWindow::snapshot()` now uses `CompositionStretch::Fill`, sizes its
+  sprite from the whole-pixel surface size divided by window scale (preserving
+  1:1 surface pixels at fractional sizes), and absorbs float32 round-trip noise
+  so whole-window `client_bounds()` snapshots do not add an extra pixel. Callers
+  reusing the snapshot brush should size their visual to `sprite.Size()`.
 - `TextBox::paint()` now fills its background with `D2D1_ANTIALIAS_MODE_ALIASED`
   (restoring the previous antialias mode afterwards), avoiding blended hairline
   seams on fractional-DPI boundaries.
