@@ -202,6 +202,7 @@ Window::~Window() {
     try { notify_destroy(); } catch (...) { LOG_CAUGHT_EXCEPTION(); }
     application_.detach(*this);
     if (hwnd_) {
+        update_non_rude(hwnd_.get(), false);
         // Lets UI Automation release what it holds for this window.
         if (served) { (void)UiaReturnRawElementProvider(hwnd_.get(), 0, 0, nullptr); }
         SetWindowLongPtrW(hwnd_.get(), GWLP_USERDATA, 0);
@@ -454,6 +455,12 @@ LRESULT CALLBACK Window::window_proc(HWND handle, UINT message, WPARAM wparam, L
         return DefWindowProcW(handle, message, wparam, lparam);
     }
     if (message == WM_NCDESTROY) {
+        if (self->frame_ && self->frame_->nonRude) {
+            if (GetPropW(handle, L"NonRudeHWND") == reinterpret_cast<HANDLE>(TRUE)) {
+                RemovePropW(handle, L"NonRudeHWND");
+            }
+            self->frame_->nonRude = false;
+        }
         SetWindowLongPtrW(handle, GWLP_USERDATA, 0);
         // An external DestroyWindow must not leave an owning wrapper with a stale handle.
         if (self->hwnd_.get() == handle) {
@@ -707,6 +714,26 @@ void Window::track(UINT message, WPARAM wparam, LPARAM lparam) {
     }
 }
 
+bool Window::maximized_custom_frame(HWND handle) const noexcept {
+    return frame_ && IsZoomed(handle) && (!frame_->resizable ||
+        (GetWindowLongPtrW(handle, GWL_STYLE) & (WS_THICKFRAME | WS_CAPTION)) != 0);
+}
+
+void Window::update_non_rude(HWND handle, bool want) noexcept {
+    if (!frame_ || want == frame_->nonRude) { return; }
+    if (want) {
+        // Leave an application-managed NonRudeHWND property untouched.
+        if (GetPropW(handle, L"NonRudeHWND")) { return; }
+        if (SetPropW(handle, L"NonRudeHWND", reinterpret_cast<HANDLE>(TRUE))) { frame_->nonRude = true; }
+    } else {
+        // Only remove the value Composia installed; leave an application replacement untouched.
+        if (GetPropW(handle, L"NonRudeHWND") == reinterpret_cast<HANDLE>(TRUE)) {
+            RemovePropW(handle, L"NonRudeHWND");
+        }
+        frame_->nonRude = false;
+    }
+}
+
 LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam) {
     // During CreateWindowEx the handle is not attached yet. Once attached, losing it
     // in a callback ends dispatch even when the C++ window is still alive.
@@ -749,6 +776,9 @@ LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam
             if (closed()) { return 0; }
         }
     }
+    if (frame_ && (message == WM_STYLECHANGED || message == WM_SIZE)) {
+        update_non_rude(handle, maximized_custom_frame(handle));
+    }
     switch (message) {
     case WM_NCCALCSIZE:
         if (frame_) {
@@ -756,8 +786,11 @@ LRESULT Window::dispatch(HWND handle, UINT message, WPARAM wparam, LPARAM lparam
             // margins outside the client, on the monitor of the proposed rectangle.
             // Full screen can keep WS_MAXIMIZE even though the sizing and
             // caption styles are gone. In that case the whole monitor is client.
-            if (IsZoomed(handle) && (!frame_->resizable ||
-                (GetWindowLongPtrW(handle, GWL_STYLE) & (WS_THICKFRAME | WS_CAPTION)))) {
+            const bool maximizedFrame = maximized_custom_frame(handle);
+            // Tell the Windows Shell not to treat a maximized custom frame as full screen so
+            // an auto-hide taskbar can still appear; real full screen clears the property.
+            update_non_rude(handle, maximizedFrame);
+            if (maximizedFrame) {
                 auto& bounds = wparam ? reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam)->rgrc[0] : *reinterpret_cast<RECT*>(lparam);
                 MONITORINFO monitor{};
                 monitor.cbSize = sizeof(monitor);

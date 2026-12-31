@@ -273,15 +273,17 @@ private:
     struct TextRendering;
     std::unique_ptr<TextRendering> textRendering_;
     struct CustomFrame {
-        bool resizable{}, extended{}, overMaximize{}, shapeMaximized{};
+        bool resizable{}, extended{}, overMaximize{}, shapeMaximized{}, nonRude{};
         bool shapePending{};   // Set while a size was prepared, whose frame it depends on.
         std::optional<TitleBarMetrics> metrics;
         std::shared_ptr<FrameHitTest> hit;
         std::vector<layout::Rect> shape;
     };
     std::unique_ptr<CustomFrame> frame_;
+    [[nodiscard]] bool maximized_custom_frame(HWND) const noexcept;
     LRESULT frame_hit(HWND, LPARAM) const;
     void extend_frame(HWND) const;
+    void update_non_rude(HWND, bool want) noexcept;
     void translate_caption_input(HWND, UINT&, WPARAM&, LPARAM&);
     void apply_shape();
     void prepare_resize(const RECT& client);

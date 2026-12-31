@@ -73,6 +73,7 @@ int frame(const testing::Options& options) {
             shape.left == origin.x - box.left && shape.top == origin.y - box.top;
     };
     window.set_shape(std::array{layout::Rect{0, 0, 180, 90}});
+    require(!GetPropW(handle, L"NonRudeHWND"), "Non-maximized custom frame set NonRudeHWND");
     window.show(SW_MAXIMIZE);
     MONITORINFO monitor{};
     monitor.cbSize = sizeof(monitor);
@@ -80,11 +81,13 @@ int frame(const testing::Options& options) {
     RECT client{};
     THROW_IF_WIN32_BOOL_FALSE(GetClientRect(handle, &client));
     MapWindowPoints(handle, nullptr, reinterpret_cast<POINT*>(&client), 2);
-    require(IsZoomed(handle) && EqualRect(&client, &monitor.rcWork) && hit(0, 0) == HTCLIENT,
-        "Maximizing left a sizing border or covered the taskbar");
+    require(IsZoomed(handle) && EqualRect(&client, &monitor.rcWork) && hit(0, 0) == HTCLIENT &&
+        GetPropW(handle, L"NonRudeHWND") != nullptr,
+        "Maximizing left a sizing border, covered the taskbar, or omitted NonRudeHWND");
     require(shape_follows_client(), "The maximized window clipped the wrong part of its client area");
     window.show(SW_RESTORE);
-    require(!IsZoomed(handle) && hit(0, 0) == HTTOPLEFT && shape_follows_client(), "Restoring lost the resize border or shape");
+    require(!IsZoomed(handle) && hit(0, 0) == HTTOPLEFT && shape_follows_client() &&
+        !GetPropW(handle, L"NonRudeHWND"), "Restoring lost the resize border, shape, or kept NonRudeHWND");
 
     // Full screen removes the sizing style. The outer pixels belong to the content until it returns.
     const auto resizable = GetWindowLongPtrW(handle, GWL_STYLE);
@@ -199,6 +202,7 @@ int extended(const testing::Options& options) {
     check();
     window.show(SW_MAXIMIZE);
     check();
+    require(GetPropW(handle, L"NonRudeHWND") != nullptr, "Maximized extended frame did not set NonRudeHWND");
     // Removing WS_OVERLAPPEDWINDOW leaves WS_MAXIMIZE set. Full screen must
     // still reach past the work area to the bounds of the whole monitor.
     MONITORINFO monitor{};
@@ -215,11 +219,14 @@ int extended(const testing::Options& options) {
     place(zoom & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW), monitor.rcMonitor);
     THROW_IF_WIN32_BOOL_FALSE(GetClientRect(handle, &client));
     MapWindowPoints(handle, nullptr, reinterpret_cast<POINT*>(&client), 2);
-    require(EqualRect(&client, &monitor.rcMonitor) && !window.title_bar_metrics().height,
-        "Full screen from maximized stopped at the work area");
+    require(EqualRect(&client, &monitor.rcMonitor) && !window.title_bar_metrics().height &&
+        !GetPropW(handle, L"NonRudeHWND"),
+        "Full screen from maximized stopped at the work area or kept NonRudeHWND");
     place(zoom, previous);
     check();
+    require(GetPropW(handle, L"NonRudeHWND") != nullptr, "Returning from full screen to maximized lost NonRudeHWND");
     window.show(SW_RESTORE);
+    require(!GetPropW(handle, L"NonRudeHWND"), "Restoring an extended frame kept NonRudeHWND");
     app.graphics().recreate();
     check();
     const auto style = GetWindowLongPtrW(handle, GWL_STYLE);
@@ -277,6 +284,60 @@ int backdrop(const testing::Options& options) {
     check(Window::Backdrop::mica, DWMSBT_MAINWINDOW);
     check(Window::Backdrop::acrylic, DWMSBT_TRANSIENTWINDOW);
     check(Window::Backdrop::none, DWMSBT_NONE);
+    // Plain Frame::borderless also toggles NonRudeHWND on maximize/restore, without overwriting an app-owned property.
+    require(!GetPropW(window.hwnd(), L"NonRudeHWND"), "Restored borderless window set NonRudeHWND");
+    window.show(SW_MAXIMIZE);
+    require(GetPropW(window.hwnd(), L"NonRudeHWND") != nullptr, "Maximized borderless window did not set NonRudeHWND");
+    window.show(SW_RESTORE);
+    require(!GetPropW(window.hwnd(), L"NonRudeHWND"), "Restoring borderless window kept NonRudeHWND");
+    const auto appMarker = reinterpret_cast<HANDLE>(2);
+    THROW_IF_WIN32_BOOL_FALSE(SetPropW(window.hwnd(), L"NonRudeHWND", appMarker));
+    window.show(SW_MAXIMIZE);
+    window.show(SW_RESTORE);
+    require(GetPropW(window.hwnd(), L"NonRudeHWND") == appMarker, "Window cleared an application-managed NonRudeHWND property");
+    (void)RemovePropW(window.hwnd(), L"NonRudeHWND");
+    // Replacing NonRudeHWND while maximized must also be preserved on restore.
+    window.show(SW_MAXIMIZE);
+    require(GetPropW(window.hwnd(), L"NonRudeHWND") == reinterpret_cast<HANDLE>(TRUE), "Maximized borderless window did not install NonRudeHWND");
+    THROW_IF_WIN32_BOOL_FALSE(SetPropW(window.hwnd(), L"NonRudeHWND", appMarker));
+    window.show(SW_RESTORE);
+    require(GetPropW(window.hwnd(), L"NonRudeHWND") == appMarker, "Restore removed an application replacement of NonRudeHWND");
+    (void)RemovePropW(window.hwnd(), L"NonRudeHWND");
+    // Destructor-driven teardown while maximized must clear Composia's NonRudeHWND yet preserve an app replacement.
+    for (const bool replace : {false, true}) {
+        HANDLE propOnDestroy = reinterpret_cast<HANDLE>(-1);
+        bool sawDestroy{};
+        auto maxWin = std::make_unique<ElementWindow>(app, L"Maximized teardown", 240, 120, std::make_shared<Element>(), settings);
+        const HWND maxHwnd = maxWin->hwnd();
+        maxWin->show(SW_MAXIMIZE);
+        require(GetPropW(maxHwnd, L"NonRudeHWND") == reinterpret_cast<HANDLE>(TRUE), "Maximized window did not set NonRudeHWND");
+        if (replace) { THROW_IF_WIN32_BOOL_FALSE(SetPropW(maxHwnd, L"NonRudeHWND", appMarker)); }
+        struct DestroyObserver {
+            HWND target{};
+            HANDLE* propOut{};
+            bool* saw{};
+            static DestroyObserver*& active() noexcept { static DestroyObserver* current{}; return current; }
+            static LRESULT CALLBACK proc(int code, WPARAM wparam, LPARAM lparam) {
+                auto* self = active();
+                if (code == HC_ACTION && self) {
+                    const auto& msg = *reinterpret_cast<const CWPSTRUCT*>(lparam);
+                    if (msg.hwnd == self->target && msg.message == WM_NCDESTROY) {
+                        *self->saw = true;
+                        *self->propOut = GetPropW(msg.hwnd, L"NonRudeHWND");
+                        if (*self->propOut) { RemovePropW(msg.hwnd, L"NonRudeHWND"); }
+                    }
+                }
+                return CallNextHookEx(nullptr, code, wparam, lparam);
+            }
+        } observer{maxHwnd, &propOnDestroy, &sawDestroy};
+        DestroyObserver::active() = &observer;
+        const auto hook = SetWindowsHookExW(WH_CALLWNDPROC, &DestroyObserver::proc, nullptr, GetCurrentThreadId());
+        THROW_LAST_ERROR_IF_NULL(hook);
+        const auto unhook = wil::scope_exit([&] { UnhookWindowsHookEx(hook); DestroyObserver::active() = nullptr; });
+        maxWin.reset();
+        require(sawDestroy && propOnDestroy == (replace ? appMarker : nullptr),
+            "Destructor teardown of a maximized custom frame left Composia's NonRudeHWND or removed an app replacement");
+    }
     Window child{app, L"Pane", 40, 20, window.hwnd()};
     settings.frame = Window::Frame::standard;
     require(testing::rejects(E_INVALIDARG, [&] { Window pane{app, L"Pane", 40, 20, settings, window.hwnd()}; }),

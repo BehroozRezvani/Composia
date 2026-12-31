@@ -293,6 +293,11 @@ an intermediate checkout should assign the wheel fields by name.
 - `Window::center_on()` now centers on the owner's monitor work area when the
   owner is minimized and recenters once if moving across monitors triggers a
   DPI change.
+- Maximized custom-frame windows (`extended`, `resizable_borderless`, and
+  `borderless`) now set the `NonRudeHWND` window property while maximized (and
+  clear it on restore, full screen, or destroy without removing application-managed
+  values) so Windows does not classify them as full-screen windows over an
+  auto-hide taskbar.
 - `PopupWindow::show_below()` and `show_aligned()` now pick the anchor's
   monitor with `MonitorFromRect` (updating work area, DPI, and `owner_area`
   together), avoiding the wrong monitor on anchors flush with a monitor edge.
