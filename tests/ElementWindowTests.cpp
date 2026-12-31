@@ -1479,6 +1479,183 @@ int layout_closes(const testing::Options& options) {
             require(dispatchingDuring && aliveDuring && destroyed,
                 "Direct update_layout after HWND closure destroyed a retired window early or leaked it");
         }
+        {
+            // Direct scroll_into_view() when update_layout() or scroll_item_start() closes and retires
+            // the window must keep the window and sole-owned element alive until returning false.
+            struct RetiringScrollItem final : Element {
+                mutable std::function<void()> onReveal;
+                std::optional<double> scroll_item_start() const noexcept override {
+                    if (const auto once = std::exchange(onReveal, {})) { once(); }
+                    return {};
+                }
+            };
+            bool destroyed{};
+            auto root = std::make_shared<Element>(ElementLayout{Kind::scroll});
+            auto inner = std::make_shared<Element>(ElementLayout{Kind::stack});
+            std::shared_ptr<RetiringScrollItem> item{new RetiringScrollItem()};
+            item->set_preferred_size({80, 40});
+            auto* rawItem = item.get();
+            std::weak_ptr<RetiringScrollItem> weakItem = item;
+            inner->add(std::move(item));
+            root->add(inner);
+            auto win = std::make_unique<DirectPaintWindow>(app, root, destroyed);
+            auto* rawWin = win.get();
+            const auto cleanup = rawWin->on_destroy([&] {
+                if (rawItem->parent()) { inner->remove(*rawItem); }
+            });
+            rawWin->show(SW_SHOWNOACTIVATE);
+            flush(*rawWin);
+            rawItem->onReveal = [&] {
+                (void)DestroyWindow(rawWin->hwnd());
+                app.retire(std::move(win));
+            };
+            require(!rawItem->scroll_into_view() && destroyed && weakItem.expired(),
+                "scroll_into_view mishandled window retirement or sole-owner detachment");
+        }
+        {
+            // WM_CHAR reassembles UTF-16 surrogate pairs, drops 0x7F and unpaired surrogates,
+            // drops pairs across focus changes, and WM_UNICHAR delivers complete characters.
+            struct TextSink final : Element {
+                TextSink() { set_focusable(true); set_preferred_size({80, 30}); }
+                std::vector<std::wstring> calls;
+                bool on_text_input(std::wstring_view text) override {
+                    calls.emplace_back(text);
+                    return true;
+                }
+            };
+            auto root = std::make_shared<Element>(ElementLayout{Kind::stack});
+            auto first = std::make_shared<TextSink>();
+            auto second = std::make_shared<TextSink>();
+            root->add(first);
+            root->add(second);
+            ElementWindow win{app, L"Text input surrogates", 200, 120, root};
+            win.show(SW_SHOWNOACTIVATE);
+            flush(win);
+            require(win.focus_element(*first), "Focus first text sink");
+
+            SendMessageW(win.hwnd(), WM_CHAR, 0xD83D, 0);
+            require(first->calls.empty(), "High surrogate was dispatched alone");
+            SendMessageW(win.hwnd(), WM_CHAR, 0xDE00, 0);
+            require(first->calls == std::vector<std::wstring>{L"\xD83D\xDE00"},
+                "UTF-16 surrogate pair was not reassembled into one on_text_input call");
+
+            first->calls.clear();
+            SendMessageW(win.hwnd(), WM_CHAR, 0x7F, 0);   // Ctrl+Backspace DEL
+            SendMessageW(win.hwnd(), WM_CHAR, 0xDE00, 0); // Orphaned low surrogate
+            require(first->calls.empty(), "DEL or orphaned low surrogate reached on_text_input");
+
+            SendMessageW(win.hwnd(), WM_CHAR, 0xD83D, 0); // Orphaned high surrogate
+            SendMessageW(win.hwnd(), WM_CHAR, L'a', 0);
+            require(first->calls == std::vector<std::wstring>{L"a"},
+                "Orphaned high surrogate corrupted subsequent BMP input");
+
+            // A focus transition between high and low surrogate (even A -> B -> A) drops the stale half.
+            first->calls.clear();
+            SendMessageW(win.hwnd(), WM_CHAR, 0xD83D, 0);
+            require(win.focus_element(*second) && win.focus_element(*first), "Switch focus between surrogates");
+            SendMessageW(win.hwnd(), WM_CHAR, 0xDE00, 0);
+            require(first->calls.empty() && second->calls.empty(),
+                "Stale high surrogate survived a focus transition");
+
+            // Window focus loss and window disable both clear any pending high surrogate.
+            first->calls.clear();
+            SendMessageW(win.hwnd(), WM_CHAR, 0xD83D, 0);
+            SetFocus(nullptr);
+            SetFocus(win.hwnd());
+            SendMessageW(win.hwnd(), WM_CHAR, 0xDE00, 0);
+            require(first->calls.empty(), "Pending high surrogate survived window focus loss");
+
+            require(win.focus_element(*first), "Refocus first before disable surrogate check");
+            SendMessageW(win.hwnd(), WM_CHAR, 0xD83D, 0);
+            EnableWindow(win.hwnd(), FALSE);
+            EnableWindow(win.hwnd(), TRUE);
+            require(win.focus_element(*first), "Refocus first after re-enable");
+            SendMessageW(win.hwnd(), WM_CHAR, 0xDE00, 0);
+            require(first->calls.empty(), "Pending high surrogate survived window disable");
+
+            // WM_UNICHAR advertises support and delivers supplementary code points cleanly.
+            require(SendMessageW(win.hwnd(), WM_UNICHAR, UNICODE_NOCHAR, 0) == TRUE,
+                "WM_UNICHAR UNICODE_NOCHAR did not return TRUE");
+            SendMessageW(win.hwnd(), WM_UNICHAR, 0x1F600, 0);
+            SendMessageW(win.hwnd(), WM_UNICHAR, 0x7F, 0);
+            SendMessageW(win.hwnd(), WM_UNICHAR, 0xD83D, 0);
+            require(first->calls == std::vector<std::wstring>{L"\xD83D\xDE00"},
+                "WM_UNICHAR did not deliver valid code points or let invalid ones through");
+
+            // Shift + WM_MOUSEWHEEL scrolls a horizontal scroll container using SPI_GETWHEELSCROLLCHARS.
+            auto hScroll = std::make_shared<Element>(ElementLayout{Kind::scroll, layout::Axis::horizontal});
+            auto wide = std::make_shared<Tile>(0x334455);
+            wide->set_preferred_size({600, 60});
+            hScroll->add(wide);
+            ElementWindow wheelWin{app, L"Shift wheel", 160, 80, hScroll};
+            wheelWin.show(SW_SHOWNOACTIVATE);
+            flush(wheelWin);
+            UINT scrollChars = 3;
+            (void)SystemParametersInfoW(SPI_GETWHEELSCROLLCHARS, 0, &scrollChars, 0);
+            const double expectedStep = scrollChars == WHEEL_PAGESCROLL
+                ? double(std::max(16.0f, hScroll->bounds().width))
+                : double(scrollChars) * 16.0;
+            const double expectedOffset = std::min(expectedStep, hScroll->scroll_limit());
+            POINT pt{40, 30};
+            THROW_IF_WIN32_BOOL_FALSE(ClientToScreen(wheelWin.hwnd(), &pt));
+            SendMessageW(wheelWin.hwnd(), WM_MOUSEWHEEL, MAKEWPARAM(MK_SHIFT, -WHEEL_DELTA), MAKELPARAM(pt.x, pt.y));
+            require(std::abs(hScroll->scroll_offset() - expectedOffset) < 1e-3,
+                "Shift+WM_MOUSEWHEEL did not scroll by SPI_GETWHEELSCROLLCHARS");
+
+            // Restoring previous focus when an inactive scrolled window regains focus must not jump
+            // the scroll view before a click lands on the element under the pointer.
+            struct Clickable final : Element {
+                explicit Clickable(int id, int& hit) : id(id), hit(hit) {
+                    set_focusable(true);
+                    set_preferred_size({160, 30});
+                }
+                int id;
+                int& hit;
+                bool pressed{};
+                bool on_pointer(const PointerEvent& e) override {
+                    if (e.kind == PointerEvent::Kind::down && e.button == PointerEvent::Button::left) {
+                        pressed = capture_pointer();
+                        return pressed;
+                    }
+                    if (e.kind == PointerEvent::Kind::up && e.button == PointerEvent::Button::left && pressed) {
+                        pressed = false;
+                        release_pointer();
+                        if (bounds().width > 0 && e.position.x >= 0 && e.position.y >= 0 &&
+                            e.position.x < bounds().width && e.position.y < bounds().height) {
+                            hit = id;
+                        }
+                        return true;
+                    }
+                    return false;
+                }
+                void on_capture_lost() noexcept override { pressed = false; }
+            };
+            int clickedId = -1;
+            auto sc = std::make_shared<Element>(ElementLayout{Kind::scroll});
+            auto col = std::make_shared<Element>(ElementLayout{Kind::stack});
+            std::vector<std::shared_ptr<Clickable>> rows;
+            for (int i = 0; i < 40; ++i) {
+                auto r = std::make_shared<Clickable>(i, clickedId);
+                rows.push_back(r);
+                col->add(r);
+            }
+            sc->add(col);
+            ElementWindow clickWin{app, L"Inactive click", 160, 150, sc};
+            clickWin.show(SW_SHOWNOACTIVATE);
+            flush(clickWin);
+            require(clickWin.focus_element(*rows[1]), "Focus row 1");
+            sc->set_scroll_offset(600);
+            flush(clickWin);
+            SetFocus(nullptr);
+            SetFocus(clickWin.hwnd());
+            require(sc->scroll_offset() == 600, "Restoring previous focus on window activation jumped the scroll view");
+            const auto clickPt = MAKELPARAM(static_cast<int>(std::lround(40 * clickWin.scale())),
+                static_cast<int>(std::lround(75 * clickWin.scale())));
+            SendMessageW(clickWin.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, clickPt);
+            SendMessageW(clickWin.hwnd(), WM_LBUTTONUP, 0, clickPt);
+            require(sc->scroll_offset() == 600 && clickedId == 22,
+                "Clicking into a reactivated scrolled window jumped or missed the clicked row");
+        }
     }
     app.close();
     return 0;

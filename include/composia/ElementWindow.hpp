@@ -122,6 +122,8 @@ private:
     std::optional<TipPlacement> tipPlacement_;
     layout::Point lastPointer_{};
     bool tipShown_{}, tipKeyboard_{}, darkTooltips_{};
+    wchar_t pendingSurrogate_{};
+    std::uint64_t surrogateFocus_{};
     Connection destroying_;
 };
 

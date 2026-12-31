@@ -246,6 +246,9 @@ an intermediate checkout should assign the wheel fields by name.
 
 - Shift with the vertical mouse wheel (`MK_SHIFT` without `MK_CONTROL`) now
   scrolls horizontal scroll containers instead of vertical ones.
+- Restoring the previously focused element when an `ElementWindow` regains
+  activation no longer scrolls ancestor views, so clicking into an inactive
+  scrolled window does not jump before the press lands.
 - `composia/List.hpp` no longer includes `<composia/ElementAccessibility.hpp>`
   or `<windows.h>`, and `composia/Controls.hpp` no longer includes
   `<composia/ElementAccessibility.hpp>` transitively. Code inspecting
@@ -307,6 +310,9 @@ an intermediate checkout should assign the wheel fields by name.
   the scroll offset unchanged when the viewport already lies inside an element
   longer than it, so clicks inside a tall `RadioGroup` or `List` inside a
   `ScrollView` no longer jump away before release.
+- `ElementWindow` now reassembles UTF-16 surrogate pairs on `WM_CHAR`, supports
+  `WM_UNICHAR`, and drops `0x7F` (Ctrl+Backspace) and unpaired surrogates before
+  calling `Element::on_text_input()`.
 - `Window::center_on()` now centers on the owner's monitor work area when the
   owner is minimized and recenters once if moving across monitors triggers a
   DPI change.

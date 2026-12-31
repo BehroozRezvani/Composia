@@ -453,6 +453,7 @@ void ElementWindow::on_focus(bool value) {
     const bool handedBack = std::exchange(handedBack_, false);
     if (tree_.releasing_) { return; }
     if (!value) {
+        pendingSurrogate_ = 0;
         if (tipKeyboard_) { follow_tooltip(nullptr, false); }
         tree_.release_capture();
         if (!std::exchange(focusSaved_, false)) { save_focus(); }
@@ -471,7 +472,7 @@ void ElementWindow::on_focus(bool value) {
             GetAncestor(source, GA_ROOT) == GetAncestor(hwnd(), GA_ROOT);
         if (!entered) {
             auto previous = previousFocus_.lock();
-            if (previous && tree_.focus(previous.get())) { return; }
+            if (previous && tree_.focus_impl(previous.get(), false)) { return; }
             // Nothing had the focus, or what had it cannot take it back. The next key must not
             // press another button. Shown again since, as a popup or a dialog that is kept, the window
             // starts over.
@@ -571,8 +572,40 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
     }
     case WM_CHAR: {
         const wchar_t unit = static_cast<wchar_t>(wparam);
-        if (enabled() && unit >= L' ' && tree_.text_input({&unit, 1})) { return 0; }
-        return std::nullopt;
+        if (!enabled() || !tree_.focused()) {
+            pendingSurrogate_ = 0;
+            return std::nullopt;
+        }
+        if (unit >= 0xD800 && unit <= 0xDBFF) {
+            pendingSurrogate_ = unit;
+            surrogateFocus_ = tree_.focusRevision_;
+            return 0;
+        }
+        if (unit >= 0xDC00 && unit <= 0xDFFF) {
+            const wchar_t high = std::exchange(pendingSurrogate_, 0);
+            if (!high || surrogateFocus_ != tree_.focusRevision_) { return std::nullopt; }
+            const wchar_t pair[2]{high, unit};
+            return tree_.text_input({pair, 2}) ? std::optional<LRESULT>{0} : std::nullopt;
+        }
+        pendingSurrogate_ = 0;
+        if (unit < L' ' || unit == 0x7F) { return std::nullopt; }
+        return tree_.text_input({&unit, 1}) ? std::optional<LRESULT>{0} : std::nullopt;
+    }
+    case WM_UNICHAR: {
+        if (wparam == UNICODE_NOCHAR) { return TRUE; }
+        pendingSurrogate_ = 0;
+        if (!enabled() || !tree_.focused()) { return 0; }
+        if (wparam < 0x20 || wparam == 0x7F || (wparam >= 0xD800 && wparam <= 0xDFFF) || wparam > 0x10FFFF) { return 0; }
+        if (wparam < 0x10000) {
+            const wchar_t unit = static_cast<wchar_t>(wparam);
+            (void)tree_.text_input({&unit, 1});
+        } else {
+            const auto offset = static_cast<std::uint32_t>(wparam) - 0x10000;
+            const wchar_t pair[2]{static_cast<wchar_t>(0xD800 + (offset >> 10)),
+                                  static_cast<wchar_t>(0xDC00 + (offset & 0x3FF))};
+            (void)tree_.text_input({pair, 2});
+        }
+        return 0;
     }
     case WM_GETDLGCODE: {
         if (wparam == VK_TAB) {
@@ -594,7 +627,7 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
         if (handled) { return 0; }
         return std::nullopt;
     }
-    case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL:
+    case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL: {
         hide_tooltip();
         if (!enabled()) { return std::nullopt; }
         event.timeMs = static_cast<std::uint32_t>(GetMessageTime());
@@ -606,11 +639,14 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
             event.wheelDelta = -event.wheelDelta;
         }
         // Read each time, so a change in Settings applies at once.
-        if (UINT lines = 3; SystemParametersInfoW(message == WM_MOUSEHWHEEL ? SPI_GETWHEELSCROLLCHARS : SPI_GETWHEELSCROLLLINES, 0, &lines, 0)) {
+        const bool horizontal = message == WM_MOUSEHWHEEL ||
+            ((event.modifiers & MK_SHIFT) && !(event.modifiers & MK_CONTROL));
+        if (UINT lines = 3; SystemParametersInfoW(horizontal ? SPI_GETWHEELSCROLLCHARS : SPI_GETWHEELSCROLLLINES, 0, &lines, 0)) {
             event.wheelPages = lines == WHEEL_PAGESCROLL;
             event.wheelLines = event.wheelPages ? 0.0f : static_cast<float>(lines);
         }
         return tree_.pointer(event) ? std::optional<LRESULT>{0} : std::nullopt;
+    }
     case WM_MOUSEMOVE: event.kind = Kind::move; break;
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: event.kind = Kind::down; event.button = Button::left; break;
     case WM_LBUTTONUP: event.kind = Kind::up; event.button = Button::left; break;
@@ -658,6 +694,7 @@ void ElementWindow::on_focus_visible(bool) {
 void ElementWindow::on_enabled(bool enabled) {
     focusSaved_ = false;
     if (!enabled) {
+        pendingSurrogate_ = 0;
         tree_.release_capture();
         // A window inside the one that is disabled hears of it before it loses the focus.
         if (tree_.focused()) { focusSaved_ = true; save_focus(); }
