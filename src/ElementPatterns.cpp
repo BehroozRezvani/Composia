@@ -32,8 +32,10 @@ bool Element::accessibility_key(const KeyEvent& key) {
     if (!key.down || key.alt || !focused() || !enabled()) {
         return false;
     }
+    const bool repeat = (key.keyData & (1LL << 30)) != 0;
     auto& a = *accessibility_;
-    if (a.selected && key.key == VK_SPACE) {
+    if (a.selected && key.key == VK_SPACE && ElementAutomation::selection_owner(*this)) {
+        if (repeat) { return true; }
         return select_item(key.control ? (*a.selected ? SelectionAction::remove : SelectionAction::add)
                                        : SelectionAction::select);
     }
@@ -41,6 +43,7 @@ bool Element::accessibility_key(const KeyEvent& key) {
         return false;
     }
     if (a.invoke && (key.key == VK_RETURN || key.key == VK_SPACE)) {
+        if (repeat) { return true; }
         auto invoke = a.invoke;
         if (host_window() && UiaClientsAreListening()) {
             if (auto p = ElementAutomation::simple(*this)) {

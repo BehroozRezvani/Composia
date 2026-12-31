@@ -836,6 +836,10 @@ void range_input() {
                             Step{VK_UP, 2}, Step{VK_END, 100}, Step{VK_RIGHT, 100}, Step{VK_DOWN, 98}}) {
         require(tree.key({step.key, true}) && value() == step.expected, "Custom slider did not clamp or step correctly");
     }
+    // Held arrow keys must keep stepping range controls.
+    require(tree.key({VK_LEFT, true, false, false, false, 1LL << 30}) && value() == 96 &&
+            tree.key({VK_RIGHT, true, false, false, false, 1LL << 30}) && value() == 98,
+            "Held arrow key repeats stopped stepping a range control");
     require(!tree.key({VK_F2, true}) && !tree.key({VK_HOME, true, true}) && value() == 98,
             "A slider consumed an unrelated key");
     for (auto invalid : {-1.0, 101.0, std::numeric_limits<double>::quiet_NaN()}) {
@@ -879,11 +883,39 @@ int selection_model(const testing::Options&) {
     tree.set_viewport({100, 40});
     require(tree.focus(b.get()) && tree.key({VK_SPACE, true, false, true}) &&
             *a->accessibility()->selected && *b->accessibility()->selected, "Ctrl+Space did not extend selection");
+    // Held Ctrl+Space repeats are consumed without toggling selection again.
+    require(tree.key({VK_SPACE, true, false, true, false, 1LL << 30}) && *b->accessibility()->selected,
+            "Held Ctrl+Space repeated selection toggle");
     require(tree.key({VK_SPACE, true, false, true}) && !*b->accessibility()->selected &&
             tree.key({VK_SPACE, true}) && !*a->accessibility()->selected, "Keyboard selection ignored its modifiers");
     a->select_item(SelectionAction::select);
     group->remove(*a);
     require(*b->accessibility()->selected, "Removing the selected item left a required group empty");
+
+    // Held Enter and Space repeats are consumed without re-invoking an element's invoke action.
+    unsigned invokes{};
+    auto button = std::make_shared<Element>();
+    button->set_focusable(true);
+    button->set_accessibility({.invoke = [&] { ++invokes; }});
+    group->add(button);
+    require(tree.focus(button.get()), "Could not focus invokable element");
+    require(tree.key({VK_RETURN, true}) && invokes == 1 &&
+            tree.key({VK_RETURN, true, false, false, false, 1LL << 30}) && invokes == 1 &&
+            tree.key({VK_SPACE, true}) && invokes == 2 &&
+            tree.key({VK_SPACE, true, false, false, false, 1LL << 30}) && invokes == 2,
+            "Held Enter or Space repeated an element's invoke action");
+
+    // Outside any selection container, Space falls through to invoke (still ignoring repeats).
+    unsigned unownedInvokes{};
+    auto standalone = std::make_shared<Element>();
+    standalone->set_focusable(true);
+    standalone->set_accessibility({.invoke = [&] { ++unownedInvokes; }, .selected = false});
+    ElementTree standaloneTree(standalone);
+    standaloneTree.set_viewport({100, 40});
+    require(standaloneTree.focus(standalone.get()) &&
+            standaloneTree.key({VK_SPACE, true}) && unownedInvokes == 1 &&
+            standaloneTree.key({VK_SPACE, true, false, false, false, 1LL << 30}) && unownedInvokes == 1,
+            "Space did not fall through to invoke outside a selection container");
     return 0;
 }
 }
