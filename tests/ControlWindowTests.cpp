@@ -147,6 +147,35 @@ int row_drag(const testing::Options& options) {
     auto reset = list->on_selection([&](ui::List::Index row) { if (row == 2) { list->set_items({}); } });
     down(10); move(beyond, 10); up(10);
     require(drags == 2 && !list->items().count, "The drag used a row invalidated by its selection callback");
+
+    // Navigating a list in an unfocused window from row content transfers tree focus to the list
+    // without stealing native focus from another window.
+    {
+        auto otherRoot = std::make_shared<Element>();
+        otherRoot->set_focusable(true);
+        ElementWindow otherWin(app, L"Active owner", 160, 100, otherRoot);
+        otherWin.show(SW_SHOWNOACTIVATE);
+        flush(otherWin);
+        std::shared_ptr<ui::Button> row0Btn;
+        ui::Items navItems{20, [](std::size_t i) { return L"Row " + std::to_wstring(i); }};
+        navItems.content = [&](std::size_t i) -> std::shared_ptr<Element> {
+            if (i != 0) { return nullptr; }
+            row0Btn = std::make_shared<ui::Button>(L"Act", [] {});
+            return row0Btn;
+        };
+        auto navList = std::make_shared<ui::List>(L"Nav", std::move(navItems), 24, 120);
+        ElementWindow listWin(app, L"Unfocused list", 200, 140, navList);
+        listWin.show(SW_SHOWNOACTIVATE);
+        flush(listWin);
+        navList->select(0);
+        listWin.elements().update_layout();
+        require(otherWin.focus_element(*otherRoot) && otherWin.focused(), "Focus active window");
+        require(listWin.elements().focus(row0Btn.get()) && row0Btn->focused() && !listWin.focused(),
+            "Seed tree focus on row 0 button while listWin is unfocused");
+        require(listWin.elements().key({VK_DOWN, true}) && navList->current() == 1 &&
+            navList->focused() && otherWin.focused() && !listWin.focused(),
+            "take_focus_from_row stole native focus from another window or failed to transfer tree focus");
+    }
     return 0;
 }
 

@@ -392,7 +392,15 @@ bool RadioGroup::on_key(const KeyEvent& e) {
     auto i = e.key == VK_HOME ? count - 1 : e.key == VK_END ? 0 : selected();
     for (std::size_t n = 0; n < count; ++n) {
         i = back ? (i ? i - 1 : count - 1) : (i + 1) % count;
-        if (option(i).enabled() && select(i)) { break; }   // Code can choose a collapsed option, keys pass it.
+        const auto chosen = children()[i];
+        const auto focusRev = focus_revision();
+        if (chosen->enabled() && option(i).select_item(SelectionAction::select)) { // Code can choose a collapsed option, keys pass it.
+            if (focus_revision() == focusRev && chosen->parent() == this &&
+                chosen->accessibility() && chosen->accessibility()->selected == true) {
+                chosen->scroll_into_view();
+            }
+            break;
+        }
     }
     return true;
 }

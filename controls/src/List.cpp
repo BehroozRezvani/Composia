@@ -109,6 +109,7 @@ public:
         if (owner) { return owner->top(index); }
         return {};
     }
+    void watch_focus_exit(bool value) noexcept { relayout_on_focus_exit(value); }
     bool automation_focusable() const noexcept override {
         return owner && !separator && owner->focusable() && !(owner->animation_ && owner->animation_->hiding(index));
     }
@@ -140,6 +141,7 @@ public:
     bool on_pointer(const PointerEvent& e) override {
         // Presses on a separator do nothing; the wheel goes on to the list.
         if (separator) { return false; }
+        if (e.kind == PointerEvent::Kind::down && owner) { owner->clear_prefix(); }
         if (e.kind == PointerEvent::Kind::down && e.button == PointerEvent::Button::left) {
             doubleClick = e.doubleClick;
             modifiers = e.modifiers;
@@ -316,7 +318,7 @@ void List::assign(Items items, std::vector<std::size_t> selected, Index current,
     selection_.clear();
     anchor_ = anchor;
     current_.reset();
-    prefix_.clear();
+    clear_prefix();
     items_ = std::move(items);
     static std::atomic<std::uint64_t> nextGeneration{};
     generation_ = ++nextGeneration;
@@ -691,9 +693,14 @@ void List::on_layout_updated() {
     }
     for (auto n = realized_count(); n > 0; --n) {
         auto& row = static_cast<Row&>(*rows_->children()[n - 1]);
-        if ((multiple_ || selected() != row.index) && current_ != row.index && (row.index < range.first || row.index >= range.end || top(row.index) == top(row.index + 1))) {
+        const bool offscreen = row.index < range.first || row.index >= range.end;
+        if ((multiple_ || selected() != row.index) && current_ != row.index &&
+            ((!row.contains_focus() && offscreen) || top(row.index) == top(row.index + 1))) {
             if (!discard_row(rows_->children()[n - 1])) { return; }
-        } else { position_row(row); }
+        } else {
+            row.watch_focus_exit(offscreen && row.contains_focus());
+            position_row(row);
+        }
     }
     for (auto i = range.first; i < range.end;) {
         if (animation_ && i < animation_->range.end && top(i) == top(i + 1)) { i = animation_->range.end; }
@@ -712,6 +719,7 @@ void List::on_layout_updated() {
 bool List::on_context_menu(const ContextMenuEvent& e) {
     auto event = e;
     if (!e.keyboard) {
+        clear_prefix();
         if (const auto row = index_at(e.position)) {
             if (multiple_ && selected_row(*row)) { set_current(*row); }
             else { move_to(*row); }
@@ -736,8 +744,12 @@ bool List::go_to(std::size_t index) {
     if (index >= items_.count) { throw std::out_of_range("Invalid list index"); }
     const auto alive = alive_;
     const auto generation = generation_;
+    const auto focusRev = focus_revision();
     if (!move_to(index)) { return false; }
-    if (*alive && generation_ == generation && current_ == index) { reveal(index); }
+    if (*alive && generation_ == generation && current_ == index &&
+        !(focus_revision() != focusRev && contains_focus() && !focused())) {
+        reveal(index);
+    }
     return true;
 }
 bool List::select(std::size_t index, SelectionAction action) {
@@ -869,34 +881,87 @@ bool List::activate_selected() {
     if (*alive && generation == generation_ && items_.checked) { refresh(index); }
     return true;
 }
+namespace {
+constexpr std::uint64_t typeAheadWindowMs = 1000;
+}
+void List::clear_prefix() noexcept {
+    prefix_.clear();
+    if (!openingPopup_) { ++prefixRevision_; }
+}
+bool List::typing_ahead() const noexcept {
+    return !prefix_.empty() && prefixFocus_ == focus_revision() &&
+        GetTickCount64() - lastText_ <= typeAheadWindowMs;
+}
+void List::take_focus_from_row() {
+    if (focused() || !focusable() || !contains_focus()) { return; }
+    if (auto* w = host_window()) {
+        if (w->focused()) { (void)w->focus_element(*this); }
+        else { (void)w->elements().focus(this); }
+    } else {
+        (void)request_focus();
+    }
+}
 bool List::type_ahead(std::wstring_view text) {
-    if (!interactive() || text.empty() || !items_.count || text.front() < L' ') { return false; }
+    if (!interactive() || text.empty() || !items_.count || text.front() < L' ' || text.front() == 0x7F) { return false; }
     const auto now = GetTickCount64();
-    if (now - lastText_ > 1000) { prefix_.clear(); }
+    const auto initialFocusRev = focus_revision();
+    if (now - lastText_ > typeAheadWindowMs || prefixFocus_ != initialFocusRev) { clear_prefix(); }
     if (prefix_.empty() && text == L" ") { return false; }
     const bool cycle = text.size() == 1 && prefix_ == text;
     const bool fresh = prefix_.empty() || cycle;
     if (!cycle) { prefix_.append(text); }
     lastText_ = now;
+    prefixFocus_ = initialFocusRev;
+    const std::wstring query = prefix_;
+    const auto prefixVersion = ++prefixRevision_;
     const auto start = current_ ? (*current_ + (fresh ? 1 : 0)) % items_.count : 0;
+    const bool startedWithFocus = contains_focus();
+    const bool fromRow = !focused() && focusable() && startedWithFocus;
     const auto current = selection_guard();
+    bool matched{};
+    const auto finish = [&](std::size_t match) -> bool {
+        const auto alive = alive_;
+        const auto generation = generation_;
+        if (!go_to(match)) { return false; }
+        matched = true;
+        if (*alive && generation_ == generation) {
+            if (fromRow && focus_revision() == initialFocusRev) { take_focus_from_row(); }
+            if (*alive && generation_ == generation && prefixRevision_ == prefixVersion && contains_focus()) {
+                prefixFocus_ = focus_revision();
+            }
+        }
+        return true;
+    };
+    const auto searchValid = [&] {
+        return current() && prefixRevision_ == prefixVersion &&
+            (!startedWithFocus || (focus_revision() == initialFocusRev && contains_focus()));
+    };
     if (const auto find = items_.findPrefix) {
-        const auto match = find(prefix_, start);
-        if (current() && match && *match < items_.count) { go_to(*match); }
+        const auto match = find(query, start);
+        if (searchValid() && match && *match < items_.count) { (void)finish(*match); }
     } else {
         const auto labelAt = items_.label;
         auto i = start;
         do {
             auto label = labelAt(i);
-            if (!current()) { return true; }
-            if (label.size() >= prefix_.size() && prefix_.size() <= INT_MAX &&
-                CompareStringOrdinal(label.data(), static_cast<int>(prefix_.size()), prefix_.data(),
-                                     static_cast<int>(prefix_.size()), TRUE) == CSTR_EQUAL && go_to(i)) {
+            if (!searchValid()) { return true; }
+            if (label.size() >= query.size() && query.size() <= INT_MAX &&
+                CompareStringOrdinal(label.data(), static_cast<int>(query.size()), query.data(),
+                                     static_cast<int>(query.size()), TRUE) == CSTR_EQUAL && finish(i)) {
                 break;
             }
-            if (!current()) { return true; }
+            if (!searchValid()) { return true; }
             i = (i + 1) % items_.count;
         } while (i != start);
+    }
+    if (!matched && current() && fromRow && prefixRevision_ == prefixVersion &&
+        focus_revision() == initialFocusRev && contains_focus()) {
+        const auto alive = alive_;
+        const auto generation = generation_;
+        take_focus_from_row();
+        if (*alive && generation_ == generation && prefixRevision_ == prefixVersion && contains_focus()) {
+            prefixFocus_ = focus_revision();
+        }
     }
     return true;
 }
@@ -906,10 +971,16 @@ bool List::tree_key(bool right) {
     const auto index = *current_;
     const auto valid = selection_guard();
     const auto current = [&] { return valid() && current_ == index; };
+    const bool fromRow = !focused() && focusable() && contains_focus();
+    const auto focusRev = focus_revision();
     const auto expanded = items_.expanded;
     const auto open = expanded ? expanded(index) : std::nullopt;
     if (!current()) { return true; }
     if (open && *open != right) {
+        if (fromRow && focus_revision() == focusRev) {
+            take_focus_from_row();
+            if (!current() || !enabled()) { return true; }
+        }
         expand_.emit(index, right);
         return true;
     }
@@ -918,7 +989,10 @@ bool List::tree_key(bool right) {
         if (const auto* run = peers_->find(index)) {
             if (!run->parent) { return true; }
             if (!separator(run->parent - 1)) {
+                const auto alive = alive_;
+                const auto generation = generation_;
                 go_to(run->parent - 1);
+                if (*alive && generation_ == generation && fromRow && focus_revision() == focusRev) { take_focus_from_row(); }
                 return true;
             }
             scanFrom = run->parent - 1;
@@ -936,7 +1010,13 @@ bool List::tree_key(bool right) {
             if (!current() || !enabled() || level <= depth) { break; }
             if (separator(child) || level > nearest) { continue; }
             nearest = level;
-            if (go_to(child) || !current() || !enabled()) { break; }
+            const auto alive = alive_;
+            const auto generation = generation_;
+            if (go_to(child)) {
+                if (*alive && generation_ == generation && fromRow && focus_revision() == focusRev) { take_focus_from_row(); }
+                break;
+            }
+            if (!current() || !enabled()) { break; }
         }
         return true;
     }
@@ -945,7 +1025,10 @@ bool List::tree_key(bool right) {
         const auto parentDepth = readLevel(row);
         if (!current()) { return true; }
         if (parentDepth < depth && !separator(row)) {
+            const auto alive = alive_;
+            const auto generation = generation_;
             go_to(row);
+            if (*alive && generation_ == generation && fromRow && focus_revision() == focusRev) { take_focus_from_row(); }
             break;
         }
     }
@@ -953,7 +1036,11 @@ bool List::tree_key(bool right) {
 }
 void List::on_focus_changed(bool gained) {
     ScrollView::on_focus_changed(gained);
-    if (!gained || !multiple_ || current_ || !focus_visible()) { return; }
+    if (!gained) {
+        if (!contains_focus()) { clear_prefix(); }
+        return;
+    }
+    if (!multiple_ || current_ || !focus_visible()) { return; }
     // Entering with the keyboard gives it a row to act on without selecting anything.
     if (const auto row = selected()) { set_current(row); return; }
     const auto current = selection_guard();
@@ -963,6 +1050,10 @@ void List::on_focus_changed(bool gained) {
         if (enabledRow) { set_current(i); return; }
     }
 }
+bool List::on_pointer(const PointerEvent& e) {
+    if (e.kind == PointerEvent::Kind::down) { clear_prefix(); }
+    return ScrollView::on_pointer(e);
+}
 bool List::on_key(const KeyEvent& e) {
     // Enter and Space choose in a list, also while no row is current.
     const bool chooses = focused() && e.down && !e.alt && !e.control && !e.shift && (e.key == VK_RETURN || e.key == VK_SPACE);
@@ -970,18 +1061,31 @@ bool List::on_key(const KeyEvent& e) {
 }
 bool List::navigate(const KeyEvent& e) {
     if (!interactive() || !e.down || e.alt || (!multiple_ && (e.control || e.shift)) || !items_.count) { return false; }
+    if (e.key == VK_SPACE && !e.control && !e.shift && typing_ahead()) { return true; }
+    const bool fromRow = !focused() && focusable() && contains_focus();
+    const auto focusRev = focus_revision();
     if (multiple_ && e.control && !e.shift && e.key == 'A') {
-        if (!(e.keyData & (1L << 30))) { select_range(0, items_.count - 1, false, {}); }
+        clear_prefix();
+        if (!(e.keyData & (1L << 30))) {
+            const auto alive = alive_;
+            const auto generation = generation_;
+            select_range(0, items_.count - 1, false, {});
+            if (*alive && generation_ == generation && fromRow && focus_revision() == focusRev) { take_focus_from_row(); }
+        }
         return true;
     }
     if (multiple_ && e.key == VK_SPACE) {
+        clear_prefix();
         if (e.keyData & (1L << 30)) { return true; }
         return current_ && move_to(*current_, e.shift, e.control);
     }
     if ((e.control || e.shift) && (e.key == VK_RETURN || e.key == VK_LEFT || e.key == VK_RIGHT)) { return false; }
     // A key held down repeats: only its first press chooses, so the key that opened a menu, or
     // chose once, does not go on choosing.
-    if (e.key == VK_RETURN || e.key == VK_SPACE) { return (e.keyData & (1L << 30)) ? true : activate_selected(); }
+    if (e.key == VK_RETURN || e.key == VK_SPACE) {
+        clear_prefix();
+        return (e.keyData & (1L << 30)) ? true : activate_selected();
+    }
     const auto last = items_.count - 1;
     bool backwards = e.key == VK_UP || e.key == VK_PRIOR || e.key == VK_END;
     std::size_t candidate{};
@@ -1000,9 +1104,15 @@ bool List::navigate(const KeyEvent& e) {
         candidate = !current_ ? last : std::min(*current_ - std::min<std::size_t>(*current_, 1),
             rows_before(top(*current_) - content_viewport().height));
         break;
-    case VK_RIGHT: case VK_LEFT: return tree_key(e.key == VK_RIGHT);
+    case VK_RIGHT: case VK_LEFT: {
+        const auto alive = alive_;
+        const bool handled = tree_key(e.key == VK_RIGHT);
+        if (*alive && handled) { clear_prefix(); }
+        return handled;
+    }
     default: return false;
     }
+    clear_prefix();
     const auto target = candidate;
     const auto pageFrom = e.key == VK_NEXT || e.key == VK_PRIOR ? current_ : std::nullopt;
     for (;;) {
@@ -1016,13 +1126,16 @@ bool List::navigate(const KeyEvent& e) {
                 set_current(candidate);
             } else { move_to(candidate, e.shift, e.control); }
             if (*alive && generation_ == generation && current_ == candidate) {
-                reveal(candidate);
-                if (e.key == VK_HOME || e.key == VK_UP || e.key == VK_PRIOR) {
-                    // Keep the separator above a group with its first item when both fit.
-                    auto first = candidate;
-                    while (first && separator(first - 1) && top(candidate + 1) - top(first - 1) <= content_viewport().height) { --first; }
-                    if (top(first) < scroll_offset()) { set_scroll_offset(top(first)); }
+                if (!(focus_revision() != focusRev && contains_focus() && !focused())) {
+                    reveal(candidate);
+                    if (e.key == VK_HOME || e.key == VK_UP || e.key == VK_PRIOR) {
+                        // Keep the separator above a group with its first item when both fit.
+                        auto first = candidate;
+                        while (first && separator(first - 1) && top(candidate + 1) - top(first - 1) <= content_viewport().height) { --first; }
+                        if (top(first) < scroll_offset()) { set_scroll_offset(top(first)); }
+                    }
                 }
+                if (fromRow && focus_revision() == focusRev) { take_focus_from_row(); }
             }
             return true;
         }

@@ -803,6 +803,15 @@ int scrollbar(const testing::Options&) {
         ElementTree keys(panel);
         keys.set_viewport(vertical ? layout::Size{80, 100} : layout::Size{100, 80});
         keys.update_layout();
+        require(panel->scrollbar_gutter() == 12.f, "Overflowing ScrollView did not report its scrollbar gutter");
+        panel->set_scrollbar(false);
+        require(panel->scrollbar_gutter() == 0.f, "Hidden scrollbar still reported a gutter");
+        panel->set_scrollbar(true);
+        keys.set_viewport({500, 500});
+        keys.update_layout();
+        require(panel->scrollbar_gutter() == 0.f, "Non-overflowing ScrollView reported a scrollbar gutter");
+        keys.set_viewport(vertical ? layout::Size{80, 100} : layout::Size{100, 80});
+        keys.update_layout();
         require(keys.focus(panel.get()), "The scroll view did not accept focus");
         const unsigned forward = vertical ? VK_DOWN : VK_RIGHT, back = vertical ? VK_UP : VK_LEFT;
         const unsigned across = vertical ? VK_RIGHT : VK_DOWN;
@@ -1951,6 +1960,780 @@ void reveal_row_content() {
     tree.set_viewport({40, 120});
     tree.update_layout();
     require(list->request_focus() && button->request_focus(), "Leading padding blocked focus inside a narrow virtual row");
+
+    // Clicking inside a tall RadioGroup or List in a ScrollView must not jump the scroll view,
+    // and arrow keys in a RadioGroup must scroll the chosen option into view.
+    {
+        std::vector<std::wstring> labels;
+        for (int i = 0; i < 20; ++i) { labels.push_back(L"Option " + std::to_wstring(i)); }
+        auto group = std::make_shared<ui::RadioGroup>(L"Options", labels, 0);
+        auto view = std::make_shared<ui::ScrollView>(L"View", layout::Axis::vertical, 100.f);
+        view->set_content(group);
+        ElementTree radioTree(view);
+        radioTree.set_viewport({200, 100});
+        radioTree.update_layout();
+        const float optHeight = group->option(0).bounds().height;
+        view->set_scroll_offset(300);
+        radioTree.update_layout();
+        const auto expected = static_cast<std::size_t>((300.f + 50.f) / optHeight);
+        radioTree.pointer({PointerEvent::Kind::move, {40, 50}});
+        radioTree.pointer({PointerEvent::Kind::down, {40, 50}, PointerEvent::Button::left});
+        radioTree.update_layout();
+        radioTree.pointer({PointerEvent::Kind::up, {40, 50}, PointerEvent::Button::left});
+        radioTree.update_layout();
+        require(group->selected() == expected && view->scroll_offset() == 300,
+            "Clicking an option inside a tall RadioGroup jumped the ScrollView or lost the click");
+
+        view->set_scroll_offset(0);
+        group->select(0);
+        radioTree.update_layout();
+        require(radioTree.focus(group.get()), "Focus tall RadioGroup");
+        for (int i = 0; i < 10; ++i) {
+            require(radioTree.key({VK_DOWN, true}), "RadioGroup Down key");
+            radioTree.update_layout();
+        }
+        const auto chosenBox = group->option(10).viewport_bounds(true);
+        require(group->selected() == 10 && view->scroll_offset() > 0 && chosenBox.height == optHeight,
+            "RadioGroup arrow keys moved selection out of sight");
+
+        // If on_selection moves focus to another control farther down the same ScrollView,
+        // RadioGroup must not scroll back to the radio option.
+        auto page = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        auto group2 = std::make_shared<ui::RadioGroup>(L"Options2", labels, 0);
+        auto tailBtn = std::make_shared<ui::Button>(L"Tail", [] {});
+        tailBtn->set_preferred_size({80, 32});
+        page->add(group2);
+        page->add(tailBtn);
+        auto view2 = std::make_shared<ui::ScrollView>(L"View2", layout::Axis::vertical, 100.f);
+        view2->set_content(page);
+        ElementTree radioRedirectTree(view2);
+        radioRedirectTree.set_viewport({200, 100});
+        radioRedirectTree.update_layout();
+        auto moveFocus = group2->on_selection([&](std::size_t) { (void)tailBtn->request_focus(); });
+        require(radioRedirectTree.focus(group2.get()), "Focus group2");
+        require(radioRedirectTree.key({VK_DOWN, true}), "Down on group2");
+        radioRedirectTree.update_layout();
+        require(tailBtn->focused() && tailBtn->viewport_bounds(true).height == 32 && view2->scroll_offset() > 400,
+            "RadioGroup::on_key scrolled back over a control focused by on_selection");
+    }
+    {
+        auto tallList = std::make_shared<ui::List>(L"Rows", ui::Items{12, [](std::size_t i) { return std::to_wstring(i); }}, 32.f, 384.f);
+        auto view = std::make_shared<ui::ScrollView>(L"Page", layout::Axis::vertical, 150.f);
+        auto page = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        auto heading = std::make_shared<Element>();
+        heading->set_preferred_size({96, 40});
+        page->add(heading);
+        page->add(tallList);
+        view->set_content(page);
+        ElementTree pageTree(view);
+        pageTree.set_viewport({200, 150});
+        pageTree.update_layout();
+        view->set_scroll_offset(200);
+        pageTree.update_layout();
+        pageTree.pointer({PointerEvent::Kind::move, {40, 75}});
+        pageTree.pointer({PointerEvent::Kind::down, {40, 75}, PointerEvent::Button::left});
+        pageTree.update_layout();
+        pageTree.pointer({PointerEvent::Kind::up, {40, 75}, PointerEvent::Button::left});
+        pageTree.update_layout();
+        require(tallList->selected() == 7 && view->scroll_offset() == 200,
+            "Clicking a row in a tall List inside a ScrollView jumped or lost the click");
+        view->set_scroll_offset(0);
+        pageTree.update_layout();
+        pageTree.pointer({PointerEvent::Kind::move, {40, 75}});
+        pageTree.pointer({PointerEvent::Kind::down, {40, 75}, PointerEvent::Button::left});
+        pageTree.update_layout();
+        pageTree.pointer({PointerEvent::Kind::up, {40, 75}, PointerEvent::Button::left});
+        pageTree.update_layout();
+        require(tallList->selected() == 1 && view->scroll_offset() == 0,
+            "Clicking a row in a tall List at offset 0 jumped or lost the click");
+    }
+
+    // Focus inside Items::content survives wheel scrolling (even on an unselected, non-current row)
+    // and transfers cleanly on List arrow navigation, tree keys, Ctrl+A, and type-ahead.
+    for (const bool listFocusable : {true, false}) {
+        std::vector<std::shared_ptr<ui::Button>> rowButtons(200);
+        int buttonClicks{};
+        ui::Items rowItems{200, [](std::size_t i) { return i == 150 ? std::wstring{L"New York"} : L"Row " + std::to_wstring(i); }};
+        rowItems.content = [&](std::size_t i) -> std::shared_ptr<Element> {
+            auto b = std::make_shared<ui::Button>(L"B" + std::to_wstring(i), [&] { ++buttonClicks; });
+            b->set_preferred_size({40, 20});
+            b->set_align(layout::Align::start);
+            rowButtons[i] = b;
+            return b;
+        };
+        auto rowList = std::make_shared<ui::List>(L"List", rowItems, 32.f, 160.f);
+        rowList->set_focusable(listFocusable);
+        ElementTree rowTree(rowList);
+        rowTree.set_viewport({200, 160});
+        rowTree.update_layout();
+        // Select row 1 so row 0 is neither selected nor current before scrolling row 0 offscreen.
+        rowList->select(1);
+        rowTree.update_layout();
+        require(rowTree.focus(rowButtons[0].get()) && rowButtons[0]->focused(), "Focus unselected row 0 button");
+
+        // Wheel row 0 well offscreen: focus must survive in the button.
+        rowList->set_scroll_offset(640);
+        rowTree.update_layout();
+        require(rowButtons[0]->focused() && rowList->contains_focus(),
+            "Scrolling an unselected row with focused content offscreen discarded its focus");
+
+        // Arrow navigation continues without dropping keys; focusable list claims focus for itself.
+        rowList->set_scroll_offset(0);
+        rowList->select(0);
+        rowTree.update_layout();
+        require(rowTree.focus(rowButtons[0].get()) && rowButtons[0]->focused(), "Re-focus row 0 button");
+        int handled{};
+        for (int i = 0; i < 12; ++i) {
+            handled += rowTree.key({VK_DOWN, true});
+            rowTree.update_layout();
+        }
+        require(handled == 12 && rowList->current() == 12 && rowTree.focused() != nullptr &&
+            rowList->focused() == listFocusable,
+            "Arrow navigation from focused row content dropped keys or focus");
+
+        // Type-ahead from a row's button also transfers focus to a focusable list so Space and Enter
+        // do not click the now-offscreen button in row 0.
+        if (listFocusable) {
+            for (const bool withFinder : {false, true}) {
+                auto taItems = rowItems;
+                if (withFinder) {
+                    taItems.findPrefix = [](std::wstring_view q, std::size_t) -> ui::List::Index {
+                        if (q.starts_with(L"new")) { return 150; }
+                        return {};
+                    };
+                }
+                rowList->set_items(taItems);
+                rowList->select(0);
+                rowTree.update_layout();
+                buttonClicks = 0;
+                int activatedRow = -1;
+                auto actWatch = rowList->on_activate([&](std::size_t i) { activatedRow = static_cast<int>(i); });
+                require(rowTree.focus(rowButtons[0].get()) && rowButtons[0]->focused(), "Focus row 0 button for type-ahead");
+                for (wchar_t c : std::wstring{L"new"}) {
+                    rowTree.key({static_cast<unsigned>(towupper(c)), true});
+                    rowTree.text_input({&c, 1});
+                }
+                rowTree.update_layout();
+                require(rowList->current() == 150 && rowList->focused() && !rowButtons[0]->focused(),
+                    "Type-ahead from row content left focus on the hidden row button");
+                const wchar_t sp = L' ', y = L'y';
+                require(rowTree.key({VK_SPACE, true}) && rowTree.text_input({&sp, 1}), "Space after row-content type-ahead");
+                rowTree.key({'Y', true});
+                rowTree.text_input({&y, 1});
+                require(buttonClicks == 0 && activatedRow == -1,
+                    "Space after type-ahead clicked the hidden button or activated early");
+                require(rowTree.key({VK_RETURN, true}) && activatedRow == 150 && buttonClicks == 0,
+                    "Enter after type-ahead clicked the hidden button instead of activating the matched row");
+            }
+
+            // Unmatched type-ahead from a row button (even scrolled offscreen) transfers focus to
+            // a focusable list so an immediate Space press does not activate the row button.
+            rowList->set_items(rowItems);
+            rowList->select(0);
+            rowTree.update_layout();
+            buttonClicks = 0;
+            int unmatchedAct{};
+            auto uActWatch = rowList->on_activate([&](std::size_t) { ++unmatchedAct; });
+            require(rowTree.focus(rowButtons[0].get()) && rowButtons[0]->focused(), "Focus row 0 button for unmatched search");
+            rowList->set_scroll_offset(640);
+            rowTree.update_layout();
+            const wchar_t q = L'q', sp = L' ';
+            rowTree.key({'Q', true});
+            require(rowTree.text_input({&q, 1}) && rowList->focused() && !rowButtons[0]->focused(),
+                "Unmatched type-ahead from row content did not transfer focus to the list");
+            rowTree.key({VK_SPACE, true});
+            rowTree.text_input({&sp, 1});
+            rowTree.key({VK_SPACE, false});
+            require(buttonClicks == 0 && unmatchedAct == 0,
+                "Space after unmatched type-ahead from row content activated the button or row");
+        }
+    }
+
+    // After jumping away from a focused row button with End, layout discards the old offscreen
+    // row so realized_count() stays bounded and Tab does not jump back to row 0.
+    for (const auto mode : {ui::ListSelection::single, ui::ListSelection::multiple}) {
+        std::vector<std::shared_ptr<ui::Button>> jumpBtns(200);
+        ui::Items jumpItems{200, [](std::size_t i) { return L"Row " + std::to_wstring(i); }};
+        jumpItems.content = [&](std::size_t i) -> std::shared_ptr<Element> {
+            auto b = std::make_shared<ui::Button>(L"J" + std::to_wstring(i), [] {});
+            b->set_preferred_size({40, 20});
+            jumpBtns[i] = b;
+            return b;
+        };
+        auto jumpList = std::make_shared<ui::List>(L"Jump", std::move(jumpItems), 32.f, 160.f, ui::ListRole::list, mode);
+        ElementTree jumpTree(jumpList);
+        jumpTree.set_viewport({200, 160});
+        jumpTree.update_layout();
+        jumpList->select(0);
+        jumpTree.update_layout();
+        require(jumpTree.focus(jumpBtns[0].get()) && jumpBtns[0]->focused(), "Focus row 0 button before End");
+        require(jumpTree.key({VK_END, true}), "End from row 0 button");
+        jumpTree.update_layout();
+        const double endOffset = jumpList->scroll_offset();
+        require(jumpList->current() == 199 && jumpList->focused() && jumpList->realized_count() == 5,
+            "Offscreen previously focused row stayed realized after focus transferred to the list");
+        require(jumpTree.move_focus() && jumpBtns[195] && jumpBtns[195]->focused() &&
+            jumpList->scroll_offset() == endOffset,
+            "Tab after End jumped back to the old offscreen row 0 button");
+
+        // Ordinary focus exit (Shift+Tab to the list, code focusing the list, or focus leaving to
+        // an external control) also schedules disposal of an offscreen row kept only for focus.
+        auto outer = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        auto afterBtn = std::make_shared<ui::Button>(L"After", [] {});
+        afterBtn->set_preferred_size({60, 24});
+        std::vector<std::shared_ptr<ui::Button>> exitBtns(40);
+        ui::Items exitItems{40, [](std::size_t i) { return L"Row " + std::to_wstring(i); }};
+        exitItems.content = [&](std::size_t i) -> std::shared_ptr<Element> {
+            auto b = std::make_shared<ui::Button>(L"X" + std::to_wstring(i), [] {});
+            b->set_preferred_size({40, 20});
+            exitBtns[i] = b;
+            return b;
+        };
+        auto exitList = std::make_shared<ui::List>(L"Exit", std::move(exitItems), 32.f, 160.f, ui::ListRole::list, mode);
+        outer->add(exitList);
+        outer->add(afterBtn);
+        ElementTree exitTree(outer);
+        exitTree.set_viewport({200, 200});
+        exitTree.update_layout();
+        exitList->select(22);
+        exitTree.update_layout();
+        require(exitTree.focus(exitBtns[0].get()) && exitBtns[0]->focused(), "Focus unselected row 0 button");
+        exitList->set_scroll_offset(640);
+        exitTree.update_layout();
+        require(exitBtns[0]->focused(), "Offscreen row 0 button lost focus before Shift+Tab");
+        // (a) Shift+Tab to List, then Tab -> must discard row 0 and focus row 20's button at offset 640.
+        require(exitTree.move_focus(true) && exitList->focused(), "Shift+Tab from offscreen row 0 to List");
+        require(exitTree.move_focus(false) && exitBtns[20] && exitBtns[20]->focused() &&
+            exitList->scroll_offset() == 640 && exitList->realized_count() == 5u,
+            "Tab after Shift+Tab returned to the discarded offscreen row 0 button");
+        // (b) Code focusing List after scrolling offscreen, then Tab -> must discard row 0.
+        exitList->set_scroll_offset(0);
+        exitTree.update_layout();
+        require(exitTree.focus(exitBtns[0].get()), "Re-focus row 0 button for programmatic focus exit");
+        exitList->set_scroll_offset(640);
+        exitTree.update_layout();
+        require(exitTree.focus(exitList.get()) && exitTree.move_focus(false) &&
+            exitBtns[20] && exitBtns[20]->focused() && exitList->scroll_offset() == 640 &&
+            exitList->realized_count() == 5u,
+            "Tab after programmatic focus to List returned to the offscreen row 0 button");
+        // (c) Clicking/focusing external button after List, then Shift+Tab -> must discard row 0.
+        exitList->set_scroll_offset(0);
+        exitTree.update_layout();
+        require(exitTree.focus(exitBtns[0].get()), "Re-focus row 0 button for external focus exit");
+        exitList->set_scroll_offset(640);
+        exitTree.update_layout();
+        require(exitTree.focus(afterBtn.get()) && afterBtn->focused(), "Focus external button after List");
+        exitTree.update_layout();
+        require(exitList->realized_count() == 5u &&
+            exitTree.move_focus(true) && exitBtns[24] && exitBtns[24]->focused() &&
+            exitList->scroll_offset() == 640,
+            "Offscreen row 0 remained realized after focus moved to an external button");
+    }
+
+    // When on_selection redirects focus to another row's button during End or go_to, automatic
+    // reveal must not scroll that newly focused control offscreen; however, when on_selection
+    // changes or loses focus outside the list (e.g., disabling a focused toolbar button),
+    // go_to/End/type_ahead must still reveal the selected row.
+    {
+        auto wrap = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        auto toolbarBtn = std::make_shared<ui::Button>(L"Toolbar", [] {});
+        toolbarBtn->set_preferred_size({80, 24});
+        auto otherOutside = std::make_shared<ui::Button>(L"OtherOut", [] {});
+        otherOutside->set_preferred_size({80, 24});
+        std::vector<std::shared_ptr<ui::Button>> endBtns(200);
+        ui::Items endItems{200, [](std::size_t i) { return L"Row " + std::to_wstring(i); }};
+        endItems.content = [&](std::size_t i) -> std::shared_ptr<Element> {
+            auto b = std::make_shared<ui::Button>(L"E" + std::to_wstring(i), [] {});
+            b->set_preferred_size({40, 20});
+            endBtns[i] = b;
+            return b;
+        };
+        auto endList = std::make_shared<ui::List>(L"EndRedirect", std::move(endItems), 32.f, 160.f);
+        wrap->add(toolbarBtn);
+        wrap->add(otherOutside);
+        wrap->add(endList);
+        ElementTree endTree(wrap);
+        endTree.set_viewport({200, 220});
+        endTree.update_layout();
+        enum class RedirectMode { row1, disableOutside, focusOutside } mode = RedirectMode::row1;
+        auto sel = endList->on_selection([&](ui::List::Index idx) {
+            if (idx != 199) { return; }
+            if (mode == RedirectMode::row1 && endBtns[1]) { (void)endBtns[1]->request_focus(); }
+            else if (mode == RedirectMode::disableOutside) { toolbarBtn->set_enabled(false); }
+            else if (mode == RedirectMode::focusOutside) { (void)otherOutside->request_focus(); }
+        });
+        require(endTree.focus(endList.get()), "Focus list before End redirect");
+        require(endTree.key({VK_END, true}), "End key with redirecting on_selection");
+        endTree.update_layout();
+        require(endBtns[1]->focused() && endList->scroll_offset() == 0 &&
+            endBtns[1]->viewport_bounds(true).height == endBtns[1]->bounds().height &&
+            endBtns[1]->viewport_bounds(true).height > 0,
+            "List::navigate scrolled the button focused by on_selection offscreen");
+        endList->select(0);
+        endTree.update_layout();
+        require(endTree.focus(endList.get()) && endList->go_to(199), "go_to with redirecting on_selection");
+        endTree.update_layout();
+        require(endBtns[1]->focused() && endList->scroll_offset() == 0 &&
+            endBtns[1]->viewport_bounds(true).height == endBtns[1]->bounds().height &&
+            endBtns[1]->viewport_bounds(true).height > 0,
+            "List::go_to scrolled the button focused by on_selection offscreen");
+
+        // Disabling a focused outside button during on_selection must still reveal row 199.
+        mode = RedirectMode::disableOutside;
+        endList->select(0);
+        endList->set_scroll_offset(0);
+        endTree.update_layout();
+        require(endTree.focus(toolbarBtn.get()) && toolbarBtn->focused(), "Focus outside toolbar button");
+        require(endList->go_to(199), "go_to(199) disabling outside focused button");
+        endTree.update_layout();
+        require(!toolbarBtn->enabled() && endList->scroll_offset() == 6240,
+            "go_to skipped reveal when on_selection disabled a focused button outside the list");
+        toolbarBtn->set_enabled(true);
+
+        // Focusing another outside button during on_selection must still reveal row 199 on both go_to and End.
+        mode = RedirectMode::focusOutside;
+        endList->select(0);
+        endList->set_scroll_offset(0);
+        endTree.update_layout();
+        require(endTree.focus(toolbarBtn.get()) && endList->go_to(199), "go_to(199) focusing another outside button");
+        endTree.update_layout();
+        require(otherOutside->focused() && endList->scroll_offset() == 6240,
+            "go_to skipped reveal when on_selection focused a control outside the list");
+        endList->select(0);
+        endList->set_scroll_offset(0);
+        endTree.update_layout();
+        require(endTree.focus(endList.get()) && endTree.key({VK_END, true}), "End focusing an outside button");
+        endTree.update_layout();
+        require(otherOutside->focused() && endList->scroll_offset() == 6240,
+            "End skipped reveal when on_selection focused a control outside the list");
+    }
+
+    // If findPrefix moves focus into a row's button during lookup and returns a distant row,
+    // type_ahead must reject the stale match instead of scrolling that button offscreen.
+    {
+        std::vector<std::shared_ptr<ui::Button>> fpBtns(200);
+        ui::Items fpItems{200, [](std::size_t i) { return L"Row " + std::to_wstring(i); }};
+        fpItems.content = [&](std::size_t i) -> std::shared_ptr<Element> {
+            auto b = std::make_shared<ui::Button>(L"F" + std::to_wstring(i), [] {});
+            b->set_preferred_size({40, 20});
+            fpBtns[i] = b;
+            return b;
+        };
+        fpItems.findPrefix = [&](std::wstring_view, std::size_t) -> ui::List::Index {
+            if (fpBtns[1]) { (void)fpBtns[1]->request_focus(); }
+            return 199u;
+        };
+        auto fpList = std::make_shared<ui::List>(L"FPFocus", std::move(fpItems), 32.f, 160.f);
+        ElementTree fpTree(fpList);
+        fpTree.set_viewport({200, 160});
+        fpTree.update_layout();
+        fpList->select(0);
+        fpTree.update_layout();
+        require(fpTree.focus(fpList.get()), "Focus list before findPrefix redirect");
+        const wchar_t r = L'r';
+        require(fpList->type_ahead({&r, 1}) && fpBtns[1]->focused() &&
+            fpList->selected() == 0 && fpList->scroll_offset() == 0,
+            "findPrefix focusing a row button still applied its stale distant match");
+    }
+
+    // Type-ahead keeps accumulating across keystrokes even when on_selection moves focus into
+    // each matched row's content (both label scan and findPrefix), and invalidates the prefix
+    // once focus leaves that row descendant for a control outside the list.
+    for (const bool withFinder : {false, true}) {
+        const std::vector<std::wstring> words{L"Alpha", L"Nab", L"Nebraska", L"New York", L"Echo"};
+        std::vector<std::shared_ptr<ui::Button>> rowBtns(words.size());
+        ui::Items items{words.size(), [&](std::size_t i) { return words[i]; }};
+        items.content = [&](std::size_t i) -> std::shared_ptr<Element> {
+            auto b = std::make_shared<ui::Button>(L"R" + std::to_wstring(i), [] {});
+            b->set_preferred_size({40, 20});
+            rowBtns[i] = b;
+            return b;
+        };
+        if (withFinder) {
+            items.findPrefix = [&](std::wstring_view q, std::size_t start) -> ui::List::Index {
+                for (std::size_t k = 0; k < words.size(); ++k) {
+                    const auto idx = (start + k) % words.size();
+                    if (words[idx].size() >= q.size() &&
+                        CompareStringOrdinal(words[idx].data(), static_cast<int>(q.size()),
+                                             q.data(), static_cast<int>(q.size()), TRUE) == CSTR_EQUAL) {
+                        return idx;
+                    }
+                }
+                return {};
+            };
+        }
+        auto wrap = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        auto outside = std::make_shared<ui::Button>(L"Out", [] {});
+        outside->set_preferred_size({60, 24});
+        auto list = std::make_shared<ui::List>(L"RedirectTA", std::move(items), 32.f, 160.f);
+        int acts{};
+        auto onAct = list->on_activate([&](std::size_t) { ++acts; });
+        bool redirect = true;
+        auto onSel = list->on_selection([&](ui::List::Index idx) {
+            if (redirect && idx && rowBtns[*idx]) { (void)rowBtns[*idx]->request_focus(); }
+        });
+        wrap->add(list);
+        wrap->add(outside);
+        ElementTree t(wrap);
+        t.set_viewport({200, 200});
+        t.update_layout();
+        require(t.focus(list.get()), "Focus redirect type-ahead list");
+        for (wchar_t c : std::wstring{L"new"}) {
+            t.key({static_cast<unsigned>(towupper(c)), true});
+            t.text_input({&c, 1});
+            t.update_layout();
+        }
+        require(list->current() == 3 && rowBtns[3] && rowBtns[3]->focused(),
+            "Type-ahead reset prefix when on_selection moved focus into the selected row");
+
+        // Leaving focus from rowBtns[3] to outside and returning to list invalidates the prefix
+        // for both Space activation and subsequent typing.
+        redirect = false;
+        require(t.focus(outside.get()) && t.focus(list.get()), "Leave row descendant to outside and return");
+        require(t.key({VK_SPACE, true}) && acts == 1,
+            "Prefix started while row descendant held focus survived focus leaving the list");
+        const wchar_t e = L'e';
+        require(t.text_input({&e, 1}) && list->current() == 4,
+            "Typing after focus left and returned did not start a fresh prefix");
+    }
+
+    // List navigation, tree keys, and Ctrl+A must preserve focus changes made by on_selection,
+    // and transfer focus from row content when on_selection does not redirect focus.
+    {
+        std::vector<std::shared_ptr<ui::Button>> btns(4);
+        ui::Items treeItems{4, [](std::size_t i) { return L"Node " + std::to_wstring(i); }};
+        treeItems.level = [](std::size_t i) -> std::size_t { return i == 0 ? 0 : 1; };
+        treeItems.expanded = [](std::size_t i) -> std::optional<bool> { return i == 0 ? std::optional{true} : std::nullopt; };
+        treeItems.content = [&](std::size_t i) -> std::shared_ptr<Element> {
+            auto b = std::make_shared<ui::Button>(L"Act " + std::to_wstring(i), [] {});
+            b->set_preferred_size({40, 20});
+            btns[i] = b;
+            return b;
+        };
+        auto tList = std::make_shared<ui::List>(L"Tree", treeItems, 32.f, 160.f, ui::ListRole::list, ui::ListSelection::multiple);
+        ElementTree tTree(tList);
+        tTree.set_viewport({200, 160});
+        tTree.update_layout();
+        tList->select(0);
+        tTree.update_layout();
+
+        // List focused -> on_selection focuses row 1's button -> Down must keep focus on row 1's button.
+        bool focusChildOnSelect = true;
+        auto selConn = tList->on_selection([&](ui::List::Index idx) {
+            if (focusChildOnSelect && idx && btns[*idx]) { (void)btns[*idx]->request_focus(); }
+        });
+        require(tTree.focus(tList.get()) && tList->focused(), "Focus tree list");
+        require(tTree.key({VK_DOWN, true}) && btns[1]->focused(),
+            "List::navigate overrode focus set by on_selection");
+
+        // Same for tree_key (Right/Left) and Ctrl+A.
+        focusChildOnSelect = false;
+        require(tTree.focus(btns[1].get()) && btns[1]->focused(), "Focus child button before Left");
+        require(tTree.key({VK_LEFT, true}) && tList->current() == 0 && tList->focused(),
+            "tree_key(Left) did not transfer focus from row content");
+        require(tTree.focus(btns[0].get()) && btns[0]->focused(), "Focus parent button before Right");
+        require(tTree.key({VK_RIGHT, true}) && tList->current() == 1 && tList->focused(),
+            "tree_key(Right) did not transfer focus from row content");
+        require(tTree.focus(btns[1].get()) && btns[1]->focused(), "Focus child button before Ctrl+A");
+        require(tTree.key({'A', true, false, true}) && tList->selected_rows().size() == 4 && tList->focused(),
+            "Ctrl+A did not transfer focus from row content");
+
+        // When on_selection redirects focus on tree_key(Right), preserve the callback's focus.
+        tList->select(0);
+        tTree.update_layout();
+        focusChildOnSelect = true;
+        require(tTree.focus(btns[0].get()) && btns[0]->focused(), "Focus row 0 button before redirecting Right");
+        require(tTree.key({VK_RIGHT, true}) && btns[1]->focused(),
+            "tree_key(Right) overrode focus set by on_selection");
+
+        // Expanding or collapsing a tree row from a focused button inside its content transfers
+        // focus to the list before on_expand runs replace_items(), keeping keyboard navigation alive.
+        {
+            bool isOpen = false;
+            std::vector<std::shared_ptr<ui::Button>> expBtns(3);
+            const auto makeItems = [&](bool open) {
+                ui::Items it{open ? 3u : 1u, [](std::size_t i) { return L"Node " + std::to_wstring(i); }};
+                it.level = [](std::size_t i) -> std::size_t { return i == 0 ? 0 : 1; };
+                it.expanded = [open](std::size_t i) -> std::optional<bool> {
+                    return i == 0 ? std::optional{open} : std::nullopt;
+                };
+                it.content = [&](std::size_t i) -> std::shared_ptr<Element> {
+                    auto b = std::make_shared<ui::Button>(L"Exp " + std::to_wstring(i), [] {});
+                    b->set_preferred_size({40, 20});
+                    expBtns[i] = b;
+                    return b;
+                };
+                return it;
+            };
+            auto expList = std::make_shared<ui::List>(L"ExpTree", makeItems(false), 32.f, 160.f);
+            auto onExp = expList->on_expand([&](std::size_t idx, bool open) {
+                isOpen = open;
+                expList->replace_items(makeItems(open), idx, idx);
+            });
+            ElementTree expTree(expList);
+            expTree.set_viewport({200, 160});
+            expTree.update_layout();
+            expList->select(0);
+            expTree.update_layout();
+            // Expand (Right) from row 0's button.
+            require(expTree.focus(expBtns[0].get()) && expBtns[0]->focused(), "Focus folded row 0 button");
+            require(expTree.key({VK_RIGHT, true}) && isOpen && expList->focused(),
+                "Expanding a tree row from row content dropped focus during replace_items");
+            expTree.update_layout();
+            require(expTree.key({VK_DOWN, true}) && expList->current() == 1,
+                "Keyboard navigation stopped after expanding from row content");
+            // Collapse (Left) from row 0's button.
+            expList->select(0);
+            expTree.update_layout();
+            require(expTree.focus(expBtns[0].get()) && expBtns[0]->focused(), "Focus expanded row 0 button");
+            require(expTree.key({VK_LEFT, true}) && !isOpen && expList->focused(),
+                "Collapsing a tree row from row content dropped focus during replace_items");
+            expTree.update_layout();
+            require(expTree.key({VK_HOME, true}) && expList->current() == 0,
+                "Keyboard navigation stopped after collapsing from row content");
+        }
+    }
+
+    // Space extends a live type-ahead prefix instead of activating/toggling the row, while navigation
+    // keys, clicks, and focus changes clear the prefix so subsequent Space activates normally.
+    {
+        int activated{};
+        auto searchRoot = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        auto other = std::make_shared<ui::Button>(L"Other", [] {});
+        other->set_preferred_size({80, 24});
+        std::shared_ptr<ui::Button> row0Btn;
+        auto searchItems = ui::Items::strings({L"Alpha", L"New Jersey", L"New York", L"Omega"});
+        searchItems.content = [&](std::size_t i) -> std::shared_ptr<Element> {
+            if (i != 0) { return nullptr; }
+            row0Btn = std::make_shared<ui::Button>(L"Inside", [] {});
+            row0Btn->set_preferred_size({40, 20});
+            row0Btn->set_align(layout::Align::start);
+            return row0Btn;
+        };
+        auto searchList = std::make_shared<ui::List>(L"Cities", searchItems, 32.f, 160.f);
+        auto watchAct = searchList->on_activate([&](std::size_t) { ++activated; });
+        searchRoot->add(searchList);
+        searchRoot->add(other);
+        ElementTree searchTree(searchRoot);
+        searchTree.set_viewport({200, 200});
+        searchTree.update_layout();
+        require(!searchList->type_ahead(L"\x7F"), "type_ahead accepted DEL (0x7F)");
+        require(searchTree.focus(searchList.get()), "Focus search list");
+        for (wchar_t c : std::wstring{L"new"}) {
+            searchTree.key({static_cast<unsigned>(towupper(c)), true});
+            searchTree.text_input({&c, 1});
+        }
+        const wchar_t sp = L' ', y = L'y';
+        require(searchTree.key({VK_SPACE, true}) && searchTree.text_input({&sp, 1}), "Space during type-ahead");
+        searchTree.key({'Y', true});
+        searchTree.text_input({&y, 1});
+        require(searchList->current() == 2 && activated == 0,
+            "Space during type-ahead activated the row instead of extending the search");
+        require(searchTree.key({VK_DOWN, true}) && searchList->current() == 3, "Down after type-ahead");
+        require(searchTree.key({VK_SPACE, true}) && activated == 1,
+            "Space after Down navigation did not activate the row");
+
+        // Focus loss on the list clears the prefix so returning within 1s lets Space activate.
+        const wchar_t n = L'n';
+        require(searchList->type_ahead({&n, 1}), "Type n before list focus loss");
+        require(searchTree.focus(other.get()) && searchTree.focus(searchList.get()), "Leave and return focus to list");
+        require(searchTree.key({VK_SPACE, true}) && activated == 2,
+            "Space after list focus loss was swallowed by a stale prefix");
+
+        // Focus leaving a row descendant (when the list did not take focus) also invalidates the prefix.
+        searchList->select(0);
+        searchTree.update_layout();
+        searchList->set_focusable(false);
+        require(searchTree.focus(row0Btn.get()) && row0Btn->focused(), "Focus row 0 descendant");
+        const wchar_t q = L'q';
+        require(searchTree.text_input({&q, 1}) && row0Btn->focused(), "Unmatched type-ahead from row descendant");
+        searchList->set_focusable(true);
+        require(searchTree.focus(other.get()) && searchTree.focus(searchList.get()), "Leave row descendant and return to list");
+        require(searchTree.key({VK_SPACE, true}) && activated == 3,
+            "Prefix started from a row descendant survived focus leaving the list");
+
+        // Clicking a row clears the prefix so immediate Space activates that row.
+        require(searchList->type_ahead({&n, 1}), "Type n before click");
+        searchTree.pointer({PointerEvent::Kind::down, {100, 3 * 32 + 10}, PointerEvent::Button::left});
+        searchTree.pointer({PointerEvent::Kind::up, {100, 3 * 32 + 10}, PointerEvent::Button::left});
+        require(searchList->current() == 3 && searchTree.key({VK_SPACE, true}) && activated == 4,
+            "Pointer click in list did not clear the type-ahead prefix");
+
+        // Pressing the scrollbar track on an overflowing list also clears the type-ahead prefix.
+        {
+            int barAct{};
+            auto barList = std::make_shared<ui::List>(L"Overflow",
+                ui::Items{20, [](std::size_t i) { return i == 2 ? std::wstring{L"New York"} : L"Row " + std::to_wstring(i); }},
+                32.f, 128.f);
+            auto watchBar = barList->on_activate([&](std::size_t) { ++barAct; });
+            ElementTree barTree(barList);
+            barTree.set_viewport({200, 128});
+            barTree.update_layout();
+            require(barTree.focus(barList.get()), "Focus overflowing list");
+            require(barList->type_ahead({&n, 1}) && barList->current() == 2, "Seed prefix before scrollbar press");
+            // Press the scrollbar track at x=196 (inside 12 DIP barReach) below the thumb.
+            require(barTree.pointer({PointerEvent::Kind::down, {196, 110}, PointerEvent::Button::left}) &&
+                barList->scroll_offset() > 0, "Scrollbar track press did not page");
+            barTree.pointer({PointerEvent::Kind::up, {196, 110}, PointerEvent::Button::left});
+            require(barTree.key({VK_SPACE, true}) && barAct == 1,
+                "Scrollbar press retained the type-ahead prefix");
+        }
+
+        // Reentrant focus loss during label scan or findPrefix must not apply stale results.
+        for (const bool withFinder : {false, true}) {
+            auto rRoot = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+            auto rOther = std::make_shared<ui::Button>(L"Away", [] {});
+            rOther->set_preferred_size({60, 24});
+            const std::vector<std::wstring> words{L"Alpha", L"Beta", L"Gamma", L"Zulu"};
+            std::shared_ptr<ui::List> rList;
+            ElementTree* rTreePtr{};
+            bool deflect{};
+            ui::Items rItems{words.size(), [&](std::size_t i) {
+                if (!withFinder && deflect && i == 1) {
+                    deflect = false;
+                    (void)rTreePtr->focus(rOther.get());
+                }
+                return words[i];
+            }};
+            if (withFinder) {
+                rItems.findPrefix = [&](std::wstring_view, std::size_t) -> ui::List::Index {
+                    if (deflect) {
+                        deflect = false;
+                        (void)rTreePtr->focus(rOther.get());
+                    }
+                    return 3u;
+                };
+            }
+            rList = std::make_shared<ui::List>(L"Reentrant", std::move(rItems), 32.f, 160.f);
+            rRoot->add(rList);
+            rRoot->add(rOther);
+            ElementTree rTree(rRoot);
+            rTreePtr = &rTree;
+            rTree.set_viewport({200, 200});
+            rTree.update_layout();
+            rList->select(0);
+            require(rTree.focus(rList.get()), "Focus reentrant list");
+            deflect = true;
+            const wchar_t z = L'z';
+            require(rList->type_ahead({&z, 1}) && rOther->focused() && rList->selected() == 0,
+                "Clearing prefix during label scan or findPrefix selected the wrong row");
+        }
+
+        // Multi-selection list: Space during live type-ahead must not collapse multi-selection.
+        auto multi = std::make_shared<ui::List>(L"Multi",
+            ui::Items::strings({L"Alpha", L"New Jersey", L"New York", L"Omega"}),
+            32.f, 160.f, ui::ListRole::list, ui::ListSelection::multiple);
+        ElementTree multiTree(multi);
+        multiTree.set_viewport({200, 160});
+        multiTree.update_layout();
+        require(multiTree.focus(multi.get()), "Focus multi list");
+        multi->select(0);
+        multi->select(1, SelectionAction::add);
+        require(multi->selected_rows().size() == 2, "Multi selection setup");
+        const wchar_t qm = L'q';
+        multiTree.key({'Q', true});
+        multiTree.text_input({&qm, 1});
+        require(multiTree.key({VK_SPACE, true}) && multi->selected_rows().size() == 2,
+            "Multi-list Space during live type-ahead collapsed the selection");
+
+        // Calling close() from a label callback while already closed must not drop the search.
+        // Start from row 0 so the scan visits row 1 before reaching "Zulu" at row 3.
+        bool closeFired{};
+        auto host = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        auto awayBtn = std::make_shared<ui::Button>(L"Away", [] {});
+        awayBtn->set_preferred_size({60, 24});
+        const std::vector<std::wstring> dropLabels{L"Alpha", L"New Jersey", L"New York", L"Zulu"};
+        std::shared_ptr<ui::Dropdown> dropdown;
+        bool closeOnLabel{};
+        ui::Items dropItems{dropLabels.size(), [&](std::size_t i) {
+            if (closeOnLabel && i == 1 && dropdown) {
+                closeFired = true;
+                dropdown->close();
+            }
+            return dropLabels[i];
+        }};
+        dropdown = std::make_shared<ui::Dropdown>(L"City", std::move(dropItems));
+        host->add(dropdown);
+        host->add(awayBtn);
+        auto popupHost = std::make_shared<ui::PopupHost>(host);
+        ElementTree dropTree(popupHost);
+        dropTree.set_viewport({200, 200});
+        dropTree.update_layout();
+        require(dropTree.focus(dropdown.get()), "Focus closed dropdown");
+        for (wchar_t c : std::wstring{L"new"}) {
+            dropTree.key({static_cast<unsigned>(towupper(c)), true});
+            dropTree.text_input({&c, 1});
+        }
+        require(dropTree.key({VK_SPACE, true}) && dropTree.key({VK_SPACE, false}) && !dropdown->expanded() &&
+            dropTree.text_input({&sp, 1}), "Space during closed dropdown type-ahead opened the popup");
+        dropTree.key({'Y', true});
+        dropTree.text_input({&y, 1});
+        require(dropdown->selected() == 2 && !dropdown->expanded(), "Closed dropdown type-ahead with Space failed");
+
+        // Focus loss clears closed dropdown prefix so Space reopens normally.
+        require(dropTree.focus(awayBtn.get()) && dropTree.focus(dropdown.get()), "Refocus dropdown after focus loss");
+        require(dropTree.key({VK_SPACE, true}) && dropTree.key({VK_SPACE, false}) && dropdown->expanded(),
+            "Closed dropdown prefix survived focus loss");
+        dropdown->close();
+
+        // Starting Space key press before any type-ahead must release cleanly even if text arrives mid-press.
+        require(dropTree.key({VK_SPACE, true}) && dropdown->state().pressed, "Start Space press on closed dropdown");
+        dropTree.text_input({&n, 1});
+        require(dropTree.key({VK_SPACE, false}) && !dropdown->state().pressed && dropdown->expanded(),
+            "Closed dropdown Space press stayed stuck after mid-press text input");
+        dropdown->close();
+
+        // Calling close() from a label callback while already closed must not drop the search.
+        dropdown->set_selected(0);
+        closeFired = false;
+        closeOnLabel = true;
+        const wchar_t z = L'z';
+        require(dropTree.text_input({&z, 1}) && closeFired && dropdown->selected() == 3,
+            "close() on an already-closed Dropdown dropped its live type-ahead search");
+        closeOnLabel = false;
+
+        // Open dropdown: Space during type-ahead keeps popup open and extends search.
+        dropdown->set_selected(0);
+        require(dropdown->open() && dropdown->expanded(), "Open dropdown");
+        for (wchar_t c : std::wstring{L"new"}) {
+            dropTree.key({static_cast<unsigned>(towupper(c)), true});
+            dropTree.text_input({&c, 1});
+        }
+        require(dropTree.key({VK_SPACE, true}) && dropdown->expanded() && dropTree.text_input({&sp, 1}),
+            "Space during open dropdown type-ahead committed early");
+        dropTree.key({'Y', true});
+        dropTree.text_input({&y, 1});
+        require(dropdown->expanded(), "Open dropdown closed during type-ahead");
+        dropTree.key({VK_RETURN, true});
+        require(!dropdown->expanded() && dropdown->selected() == 2, "Open dropdown did not commit Space type-ahead match");
+
+        // Detached closed-dropdown findPrefix dispatching nested text input must supersede the outer search.
+        {
+            const std::vector<std::wstring> nestedLabels{L"New York", L"Nab"};
+            auto nestedDrop = std::make_shared<ui::Dropdown>(L"Nested", ui::Items::strings(nestedLabels));
+            auto nestedHost = std::make_shared<ui::PopupHost>(nestedDrop);
+            ElementTree nestedTree(nestedHost);
+            nestedTree.set_viewport({200, 120});
+            nestedTree.update_layout();
+            ui::Items nestedItems{nestedLabels.size(), [&](std::size_t i) { return nestedLabels[i]; }};
+            bool reentered{};
+            nestedItems.findPrefix = [&](std::wstring_view q, std::size_t) -> ui::List::Index {
+                if (q == L"n" && !std::exchange(reentered, true)) {
+                    const wchar_t e = L'e';
+                    (void)nestedTree.text_input({&e, 1});
+                    return 1u;
+                }
+                if (q == L"ne") { return 0u; }
+                return {};
+            };
+            nestedDrop->set_items(std::move(nestedItems));
+            nestedDrop->set_selected(0);
+            require(nestedTree.focus(nestedDrop.get()), "Focus nested dropdown");
+            const wchar_t n2 = L'n';
+            require(nestedTree.text_input({&n2, 1}) && reentered && nestedDrop->selected() == 0,
+                "Outer detached dropdown search overwrote newer nested text input");
+        }
+    }
 }
 
 int virtualization(const testing::Options&) {

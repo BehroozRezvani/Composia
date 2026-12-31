@@ -409,7 +409,7 @@ void Picker::set_expanded(bool value) {
     a.controllerFor.clear();
     if (value) { a.controllerFor.push_back(list_); set_pressed(false); }
     list_->popupFocus_ = value;
-    if (!value) { list_->prefix_.clear(); }
+    if (!value) { list_->clear_prefix(); }
     set_accessibility(std::move(a));
 }
 bool Picker::open() {
@@ -426,10 +426,17 @@ bool Picker::open() {
     };
     if ((!target && !window) || !list->items().count || !interactive() || !request_focus() || !ready()) { return false; }
     list->set_default_row_height(presentation_ ? std::max(rowHeight_, presentation_->minimumRowHeight) : rowHeight_);
-    list->prefix_.clear();
-    list->select(menu_ ? List::Index{} : selected_);
-    if (!ready()) { return false; }
-    if (!list->selected()) { list->navigate({VK_HOME, true}); }
+    {
+        const auto listAlive = list->alive_;
+        const bool prevOpening = std::exchange(list->openingPopup_, true);
+        const auto restore = wil::scope_exit([list, listAlive, prevOpening] noexcept {
+            if (*listAlive) { list->openingPopup_ = prevOpening; }
+        });
+        list->clear_prefix();
+        list->select(menu_ ? List::Index{} : selected_);
+        if (!ready()) { return false; }
+        if (!list->selected()) { list->navigate({VK_HOME, true}); }
+    }
     if (!ready()) { return false; }
     if (!target) { return open_window(*window); }
     target->present(*this);
@@ -497,6 +504,7 @@ bool Picker::open_window(ElementWindow& owner) {
 }
 void Picker::window_closed() noexcept {
     try {
+        list_->clear_prefix();
         list_->cueWindow_ = nullptr;
         list_->popupFocus_ = false;
         set_expanded(false);
@@ -513,6 +521,7 @@ void Picker::on_layout_updated() {
 }
 void Picker::close() {
     if (!expanded()) { return; }
+    list_->clear_prefix();
     if (window_ && window_->is_open()) {
         window_->close();
         return;
@@ -522,7 +531,10 @@ void Picker::close() {
 }
 void Picker::on_focus_changed(bool gained) {
     Pressable::on_focus_changed(gained);
-    if (!gained) { close(); }
+    if (!gained) {
+        list_->clear_prefix();
+        close();
+    }
 }
 void Picker::on_detaching() noexcept {
     // The host may be walking its children during teardown. Its next layout removes the layer. A
@@ -599,7 +611,11 @@ bool Picker::on_key(const KeyEvent& e) {
         if (e.down && (e.key == VK_ESCAPE || e.key == VK_TAB)) { close(); return e.key == VK_ESCAPE; }
         if (e.key == VK_RETURN || e.key == VK_SPACE) {
             if (e.control || e.alt) { return false; }
-            if (e.down && !(e.keyData & (1L << 30))) { list_->activate_selected(); }
+            if (e.key == VK_SPACE && !e.shift && list_->typing_ahead()) { return true; }
+            if (e.down && !(e.keyData & (1L << 30))) {
+                list_->clear_prefix();
+                list_->activate_selected();
+            }
             return true;
         }
         const auto reset = preview_selection(preview_);
@@ -608,6 +624,7 @@ bool Picker::on_key(const KeyEvent& e) {
         const bool others = (e.key >= VK_F1 && e.key <= VK_F24) || (e.key >= VK_BROWSER_BACK && e.key <= VK_LAUNCH_APP2);
         return list_->navigate(e) || (e.down && !e.control && !e.alt && !others);
     }
+    if (!menu_ && !state().pressed && e.key == VK_SPACE && !e.alt && !e.control && !e.shift && list_->typing_ahead()) { return true; }
     if (e.down && !e.alt && (e.key == VK_DOWN || e.key == VK_UP)) { return open(); }
     return Pressable::on_key(e);
 }

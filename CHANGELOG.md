@@ -310,6 +310,16 @@ an intermediate checkout should assign the wheel fields by name.
   the scroll offset unchanged when the viewport already lies inside an element
   longer than it, so clicks inside a tall `RadioGroup` or `List` inside a
   `ScrollView` no longer jump away before release.
+- Arrow keys in `RadioGroup` now scroll the newly selected option into view
+  (unless an `on_selection` handler moves focus elsewhere).
+- `List` now keeps rows whose `Items::content` contains focus realized across
+  offscreen scrolls and transfers focus back to the list on keyboard navigation
+  and type-ahead so arrow keys, typing, and scrolling no longer drop keyboard
+  focus or leave keys targeting an offscreen row control.
+- Unmodified Space during an active `List` or `Picker` type-ahead search now
+  extends the prefix instead of activating, toggling, or opening the popup;
+  navigation keys, pointer presses, focus changes, and popup dismissal clear
+  the prefix, and reentrant label/prefix callbacks cannot corrupt an active scan.
 - `ElementWindow` now reassembles UTF-16 surrogate pairs on `WM_CHAR`, supports
   `WM_UNICHAR`, and drops `0x7F` (Ctrl+Backspace) and unpaired surrogates before
   calling `Element::on_text_input()`.

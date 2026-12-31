@@ -808,9 +808,9 @@ auto follow = app.on_appearance_changed([&](const composia::Appearance& appearan
 | Splitter | Drag to size the pane before the divider, keeping the keyboard where it was. Tab reaches the divider for arrows, Home, End and Page Up/Down. The axis is the direction of travel. Right, Down and Page Down increase the size. |
 | TextBox | The retained editor handles text selection, clipboard, undo, IME and UIA Text. |
 | AutoSuggest | Connect a single-line editor to a query. Up, Down and Page Up/Down preview results. Enter, Tab or a click accepts a choice. Escape dismisses the suggestions. |
-| ScrollView | Set its content, axis and preferred viewport length. Wheel, arrows, paging and UIA Scroll share its offset. While the content overflows, a scrollbar over the far edge widens under the pointer; drag its thumb, or press its track to page. `set_scrollbar_renderer` draws it from its track, thumb and state, instead of the thin bar in the foreground color. `set_scrollbar(false)` hides it. |
-| List | One tab stop supports arrows, paging, Home/End, prefix search and single or multiple selection. Double-click or Enter activates the current row. The list keeps Space and Enter also without one. Headings can be current without being selected. In multiple selection, Ctrl+Up and Ctrl+Down move the current row independently. Shift+Up and Shift+Down extend the range. A right click moves to the row under it before `on_context_requested` runs. A keyboard request appears below the current row. |
-| Dropdown | Without a `PopupHost` above it, the list shows in a `PopupWindow` below the trigger and as wide as it, which can reach past the window's edges; the trigger keeps the keyboard either way. Open with a press, Enter, Space, F4 or an arrow. Preview with arrows or typing. Click or Enter commits. Escape discards the preview. A row that cannot be selected, such as a heading, is never committed: choosing it leaves the popup open. |
+| ScrollView | Set its content, axis and preferred viewport length. Wheel, Shift+wheel (horizontal), arrows, paging and UIA Scroll share its offset. While the content overflows, a scrollbar over the far edge widens under the pointer; drag its thumb, or press its track to page. Call `scrollbar_gutter()` for the breadth claimed by the scrollbar while present. `set_scrollbar_renderer` draws it from its track, thumb and state, instead of the thin bar in the foreground color. `set_scrollbar(false)` hides it. |
+| List | One tab stop supports arrows, paging, Home/End, prefix search and single or multiple selection. Unmodified Space extends an active prefix search instead of activating or selecting. Double-click or Enter activates the current row. The list keeps Space and Enter also without one. Headings can be current without being selected. In multiple selection, Ctrl+Up and Ctrl+Down move the current row independently. Shift+Up and Shift+Down extend the range. A right click moves to the row under it before `on_context_requested` runs. A keyboard request appears below the current row. |
+| Dropdown | Without a `PopupHost` above it, the list shows in a `PopupWindow` below the trigger and as wide as it, which can reach past the window's edges; the trigger keeps the keyboard either way. Open with a press, Enter, Space, F4 or an arrow. Preview with arrows or typing (unmodified Space extends an active prefix search instead of opening or committing). Click or Enter commits. Escape discards the preview. A row that cannot be selected, such as a heading, is never committed: choosing it leaves the popup open. |
 | ContextMenu | A keyboard request makes the first enabled command current. A choice closes the menu, raises `on_activate`, then runs the row's command. |
 | Menu | The popup uses menu-item roles, skips disabled commands during navigation and dismisses before executing a choice. Every choice raises `on_selection`, the same row again included. A row whose `Items::staysOpen` is true, such as a checked option, toggles in place and leaves the popup open. |
 
@@ -1057,7 +1057,7 @@ Requesting focus on a row reveals it and makes it current without changing the s
 or its anchor. The list remains a single Tab stop.
 An automation selection query includes offscreen items. Its virtualized item pattern can
 bring an item into view. Selection and enumeration leave the number of row elements bounded
-by the viewport and the current row.
+by the viewport, the current row, and any row whose content holds focus.
 When row indices change, the four-argument `replace_items` restores the selected indices,
 current row and `selection_anchor()` together, without a selection notification.
 
@@ -1070,7 +1070,9 @@ the whole selection. Releasing within the threshold performs the usual click.
 
 `Items::content` puts elements over a row each time it is realized, such as a button inside
 it. They draw above the row renderer and take the pointer first; a press they leave selects
-the row. `index_at` finds the row at a point in the list, for a drop target, and `refresh`
+the row. A row whose content holds keyboard focus stays realized while scrolled offscreen,
+and list keyboard navigation or type-ahead transfers focus back to the list. `index_at` finds
+the row at a point in the list, for a drop target, and `refresh`
 reads a row's label again and repaints it after a change that keeps its height.
 
 Opaque content hides what the row renderer draws. Draw what must stay in sight, such as the
@@ -1121,7 +1123,8 @@ alignment far down a long list, put a visual in the row's `Items::content`.
 
 For large lists, supply an `Items` count and indexed label callback. The list realizes
 the rows covering the viewport, including partially visible rows. A single-selection list also
-retains its selected row when it scrolls offscreen. Rows take the list's row height, or each its own
+retains its selected row when it scrolls offscreen, and any list retains a row whose content
+holds keyboard focus until focus leaves it. Rows take the list's row height, or each its own
 from an `Items::height` callback, which the list reads for every row when the items are set;
 paging moves by the viewport's height either way. Existing rows keep their UIA identity while
 realized, and each reports its place among the rows, or among its siblings in a tree, with

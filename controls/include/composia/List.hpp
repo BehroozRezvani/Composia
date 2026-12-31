@@ -198,6 +198,9 @@ private:
     }
     // Right and Left in a tree: open or fold the current row, or move to its child or parent.
     bool tree_key(bool right);
+    [[nodiscard]] bool typing_ahead() const noexcept;
+    void clear_prefix() noexcept;
+    void take_focus_from_row();
     // Selects a row, or makes a row that cannot be selected current, without scrolling.
     bool move_to(std::size_t, bool extend = false, bool toggle = false);
     bool selected_row(std::size_t i) const { return std::ranges::binary_search(selection_, i); }
@@ -221,6 +224,7 @@ private:
     void on_detaching() noexcept override;
     // Selects the row under a right click first; the keyboard's position is the selected row's.
     bool on_context_menu(const ContextMenuEvent&) override;
+    bool on_pointer(const PointerEvent&) override;
     bool on_key(const KeyEvent& e) override;
     bool on_text_input(std::wstring_view text) override { return type_ahead(text); }
     std::shared_ptr<Element> content_, rows_;   // The rows, under the overlay.
@@ -247,10 +251,13 @@ private:
     bool multiple_;
     bool reserveGutter_{};
     bool popupFocus_{};
+    bool openingPopup_{};
     Index choosing_;   // This row's activation will commit the popup selection.
     const Window* cueWindow_{};   // Whose focus cue the rows show, while in a picker's popup window.
     std::wstring prefix_;
     std::uint64_t lastText_{};
+    std::uint64_t prefixFocus_{};
+    std::uint64_t prefixRevision_{};
     RowRenderer renderer_, rowOverlay_;
     SeparatorRenderer separatorRenderer_;
     Signal<Index> changed_;
