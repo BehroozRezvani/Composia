@@ -1000,6 +1000,56 @@ int tooltips(const testing::Options& options) {
         archive->set_tooltip(L"");
         require(pump_until(hidden, delay), "Clearing edge tooltip left it showing");
 
+        // Removing and destroying a tooltip's element hides the shown tooltip without starting another
+        // under an unmoved pointer.
+        THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(window.hwnd(), nullptr, work.left + 40, work.top + 40, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+        archive->set_tooltip(L"Underlying tip");
+        auto transient = std::make_shared<Tile>(0x608040);
+        transient->set_preferred_size({100, 30});
+        transient->set_tooltip(L"Transient tip");
+        root->insert(1, transient);
+        flush(window);
+        std::weak_ptr<Tile> transientRef = transient;
+        SendMessageW(window.hwnd(), WM_MOUSEMOVE, 0, at(10, 40));
+        require(pump_until(shown_tip, delay * 4) && tip_text(shown_tip()) == L"Transient tip",
+            "Transient element did not show its tooltip");
+        auto* rawTransient = transient.get();
+        transient.reset();
+        root->remove(*rawTransient);
+        require(transientRef.expired(), "Transient tooltip element was kept alive");
+        flush(window);
+        require(pump_until(hidden, delay), "Destroying a tooltip's element left its tooltip showing");
+        require(!pump_until(shown_tip, delay * 2),
+            "Removing a destroyed tooltip's element started another tooltip under an unmoved pointer");
+        archive->set_tooltip(L"");
+
+        // Moving directly to a plain element before layout refresh also hides an expired tooltip via follow_tooltip.
+        auto transient2 = std::make_shared<Tile>(0x608040);
+        transient2->set_preferred_size({100, 30});
+        transient2->set_tooltip(L"Transient tip 2");
+        root->insert(1, transient2);
+        flush(window);
+        std::weak_ptr<Tile> transient2Ref = transient2;
+        SendMessageW(window.hwnd(), WM_MOUSEMOVE, 0, at(10, 40));
+        require(pump_until(shown_tip, delay * 4) && tip_text(shown_tip()) == L"Transient tip 2",
+            "Second transient element did not show its tooltip");
+        const HWND tip2 = shown_tip();
+        auto* rawTransient2 = transient2.get();
+        transient2.reset();
+        root->remove(*rawTransient2);
+        require(transient2Ref.expired(), "Second transient tooltip element was kept alive");
+        SendMessageW(window.hwnd(), WM_MOUSEMOVE, 0, at(10, 10));
+        // Pump only the tooltip HWND's own fade messages so window's queued update_message (refresh_tooltip) cannot run.
+        const auto fadeEnd = std::chrono::steady_clock::now() + delay;
+        while (IsWindowVisible(tip2) && std::chrono::steady_clock::now() < fadeEnd) {
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 20, QS_ALLINPUT);
+            MSG tipMsg{};
+            while (PeekMessageW(&tipMsg, tip2, 0, 0, PM_REMOVE)) { DispatchMessageW(&tipMsg); }
+        }
+        require(!IsWindowVisible(tip2), "Moving to a plain element after destroying a tooltip's element left the tooltip showing");
+        flush(window);
+
         // WM_CONTEXTMENU reaches the tree: a click by screen position, the keyboard by (-1, -1).
         std::vector<ContextMenuEvent> menus;
         archive->menu = [&](const ContextMenuEvent& e) { menus.push_back(e); return true; };

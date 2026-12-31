@@ -101,7 +101,11 @@ ElementWindow::~ElementWindow() { ElementAutomation::disconnect(*this); tree_.re
 
 void ElementWindow::follow_tooltip(Element* source, bool keyboard) {
     const auto current = tipSource_.lock();
-    if (current.get() == source) { return; }
+    if (source && current.get() == source) { return; }
+    if (!source && !tipShown_ && !tipDelay_.running()) {
+        tipSource_.reset();
+        return;
+    }
     hide_tooltip();
     tipSource_ = tree_.reference(source);
     tipKeyboard_ = keyboard;
@@ -182,7 +186,11 @@ void ElementWindow::hide_tooltip() noexcept {
 
 void ElementWindow::refresh_tooltip() {
     const auto source = tipSource_.lock();
-    if (!source) { return; }
+    if (!source) {
+        if (tipShown_ || tipDelay_.running()) { hide_tooltip(); }
+        tipSource_.reset();
+        return;
+    }
     // The element was removed, lost the focus or the pointer, or its text changed.
     auto* expected = tooltip_owner(tipKeyboard_ ? tree_.focused() : tree_.hovered_);
     if (expected != source.get()) { follow_tooltip(expected, tipKeyboard_); return; }

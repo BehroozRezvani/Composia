@@ -290,6 +290,8 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Fixed
 
+- `ElementWindow` now hides active tooltips when their source element is
+  destroyed without starting another tooltip under an unmoved pointer.
 - Mouse wheel input over a disabled element now bubbles from its nearest enabled
   ancestor, and `Element` accessibility key handling consumes held Enter and
   Space repeats for `invoke` and selection toggling (falling through to `invoke`
