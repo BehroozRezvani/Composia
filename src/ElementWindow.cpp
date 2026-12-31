@@ -65,6 +65,14 @@ bool in_tree(const Element& element, const ElementTree& tree) noexcept {
     while (top->parent()) { top = top->parent(); }
     return top == &tree.root();
 }
+
+POINT clamp_tooltip(const RECT& work, POINT at, LONG aboveY, LONG width, LONG height) noexcept {
+    const LONG x = std::clamp(at.x, work.left, std::max(work.left, work.right - width));
+    LONG y = at.y;
+    if (y + height > work.bottom) { y = aboveY - height; }
+    y = std::clamp(y, work.top, std::max(work.top, work.bottom - height));
+    return {x, y};
+}
 }
 
 ElementWindow::ElementWindow(Application& app, std::wstring_view title, int widthDip, int heightDip,
@@ -122,6 +130,7 @@ void ElementWindow::set_dark_tooltips(bool dark) {
 }
 
 void ElementWindow::show_tooltip() {
+    const DispatchScope dispatch{this};
     tipDelay_.stop();
     const auto source = tipSource_.lock();
     if (!source || source->tooltip().empty() || !hwnd() || !IsWindowVisible(hwnd())) { return; }
@@ -140,43 +149,57 @@ void ElementWindow::show_tooltip() {
         if (darkTooltips_) { SetWindowTheme(tooltip_.get(), L"DarkMode_Explorer", nullptr); }
         THROW_LAST_ERROR_IF(!SendMessageW(tooltip_.get(), TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool)));
     }
-    SendMessageW(tooltip_.get(), TTM_SETMAXTIPWIDTH, 0, MulDiv(400, static_cast<int>(dpi()), 96));
-    SendMessageW(tooltip_.get(), TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&tool));
     // Below the element for keyboard focus, below the pointer's hot spot otherwise.
     const auto box = source->viewport_bounds(true);
     const auto factor = scale();
-    POINT origin{static_cast<LONG>((tipKeyboard_ ? box.x : lastPointer_.x) * factor),
-        static_cast<LONG>((tipKeyboard_ ? box.y : lastPointer_.y) * factor)};
+    POINT origin{static_cast<LONG>((tipKeyboard_ ? box.x + box.width / 2 : lastPointer_.x) * factor),
+        static_cast<LONG>((tipKeyboard_ ? box.y + box.height / 2 : lastPointer_.y) * factor)};
     ClientToScreen(hwnd(), &origin);
     const auto anchor = tipKeyboard_ ? layout::Point{box.x, box.y + box.height}
                                      : layout::Point{lastPointer_.x, lastPointer_.y + 20};
     POINT at{static_cast<LONG>(anchor.x * factor), static_cast<LONG>(anchor.y * factor)};
     ClientToScreen(hwnd(), &at);
-    SendMessageW(tooltip_.get(), TTM_TRACKPOSITION, 0, MAKELPARAM(at.x, at.y));
-    SendMessageW(tooltip_.get(), TTM_TRACKACTIVATE, TRUE, reinterpret_cast<LPARAM>(&tool));
-    RECT tip{};
     MONITORINFO monitor{};
     monitor.cbSize = sizeof(monitor);
-    if (GetWindowRect(tooltip_.get(), &tip) &&
-        GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTONEAREST), &monitor)) {
-        const auto& work = monitor.rcWork;
-        const LONG width = tip.right - tip.left, height = tip.bottom - tip.top;
-        const LONG x = std::clamp(at.x, work.left, std::max(work.left, work.right - width));
-        LONG y = at.y;
-        if (y + height > work.bottom) {
-            POINT above{0, static_cast<LONG>((tipKeyboard_ ? box.y : lastPointer_.y - 4) * factor)};
-            ClientToScreen(hwnd(), &above);
-            y = above.y - height;
-        }
-        y = std::clamp(y, work.top, std::max(work.top, work.bottom - height));
-        if (x != tip.left || y != tip.top) {
-            SendMessageW(tooltip_.get(), TTM_TRACKPOSITION, 0, MAKELPARAM(x, y));
+    const bool hasMonitor = GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTONEAREST), &monitor) != FALSE;
+    // Move the hidden tooltip onto the target monitor first so it adopts that monitor's DPI
+    // before measuring its bubble size.
+    if (hasMonitor && !IsWindowVisible(tooltip_.get())) {
+        SetWindowPos(tooltip_.get(), nullptr, monitor.rcWork.left, monitor.rcWork.top, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
+    }
+    const UINT tipDpi = GetDpiForWindow(tooltip_.get());
+    SendMessageW(tooltip_.get(), TTM_SETMAXTIPWIDTH, 0, MulDiv(400, static_cast<int>(tipDpi ? tipDpi : dpi()), 96));
+    SendMessageW(tooltip_.get(), TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&tool));
+    std::optional<TipPlacement> placement;
+    if (hasMonitor) {
+        POINT above{0, static_cast<LONG>((tipKeyboard_ ? box.y : lastPointer_.y - 4) * factor)};
+        ClientToScreen(hwnd(), &above);
+        placement = TipPlacement{monitor.rcWork, at, above.y};
+    }
+    // Clamp in TTN_SHOW (handled in on_message) after comctl32 computes the tooltip size and
+    // before it shows the window, so edge tooltips never flash outside the work area.
+    tipPlacement_ = placement;
+    const auto clearPlacement = wil::scope_exit([this, alive = dispatch.alive] noexcept {
+        if (*alive) { tipPlacement_.reset(); }
+    });
+    SendMessageW(tooltip_.get(), TTM_TRACKPOSITION, 0, MAKELPARAM(at.x, at.y));
+    SendMessageW(tooltip_.get(), TTM_TRACKACTIVATE, TRUE, reinterpret_cast<LPARAM>(&tool));
+    if (!*dispatch.alive || !hwnd() || !tooltip_) { return; }
+    RECT tip{};
+    if (placement && GetWindowRect(tooltip_.get(), &tip)) {
+        const POINT placed = clamp_tooltip(placement->work, placement->at, placement->aboveY,
+            tip.right - tip.left, tip.bottom - tip.top);
+        if (placed.x != tip.left || placed.y != tip.top) {
+            SendMessageW(tooltip_.get(), TTM_TRACKPOSITION, 0, MAKELPARAM(placed.x, placed.y));
         }
     }
+    if (!*dispatch.alive || !hwnd() || !tooltip_) { return; }
     tipShown_ = true;
 }
 
 void ElementWindow::hide_tooltip() noexcept {
+    const DispatchScope dispatch{this};
     tipDelay_.stop();
     if (tooltip_ && tipShown_) {
         TOOLINFOW tool{};
@@ -185,7 +208,7 @@ void ElementWindow::hide_tooltip() noexcept {
         tool.uId = reinterpret_cast<UINT_PTR>(hwnd());
         SendMessageW(tooltip_.get(), TTM_TRACKACTIVATE, FALSE, reinterpret_cast<LPARAM>(&tool));
     }
-    tipShown_ = false;
+    if (*dispatch.alive) { tipShown_ = false; }
 }
 
 void ElementWindow::refresh_tooltip() {
@@ -473,6 +496,18 @@ std::optional<LRESULT> ElementWindow::on_message(UINT message, WPARAM wparam, LP
         tree_.schedule();
     }
     if (message == WM_GETOBJECT && static_cast<LONG>(lparam) == UiaRootObjectId) { ElementAutomation::attach(*this); }
+    if (message == WM_NOTIFY && tooltip_ && tipPlacement_) {
+        const auto* header = reinterpret_cast<const NMHDR*>(lparam);
+        if (header && header->hwndFrom == tooltip_.get() && header->code == TTN_SHOW) {
+            RECT tip{};
+            if (GetWindowRect(tooltip_.get(), &tip)) {
+                const auto& p = *tipPlacement_;
+                const POINT placed = clamp_tooltip(p.work, p.at, p.aboveY, tip.right - tip.left, tip.bottom - tip.top);
+                SetWindowPos(tooltip_.get(), nullptr, placed.x, placed.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                return TRUE;
+            }
+        }
+    }
     if (message == update_message()) {
         const bool frame = std::exchange(frameRequested_, false);
         if (frame && extended_frame()) { layout_title_bar(); }

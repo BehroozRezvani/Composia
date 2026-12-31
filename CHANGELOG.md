@@ -293,6 +293,9 @@ an intermediate checkout should assign the wheel fields by name.
 - `PopupWindow::show_below()` and `show_aligned()` now pick the anchor's
   monitor with `MonitorFromRect` (updating work area, DPI, and `owner_area`
   together), avoiding the wrong monitor on anchors flush with a monitor edge.
+- `ElementWindow` tooltips now move to the target monitor for its DPI and clamp
+  their position in `TTN_SHOW` before the tooltip window becomes visible, so
+  edge tooltips open inside the work area instead of flashing off-screen first.
 - `ElementWindow::snapshot()` now uses `CompositionStretch::Fill`, sizes its
   sprite from the whole-pixel surface size divided by window scale (preserving
   1:1 surface pixels at fractional sizes), and absorbs float32 round-trip noise

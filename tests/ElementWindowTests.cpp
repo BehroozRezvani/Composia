@@ -1804,7 +1804,8 @@ int tooltips(const testing::Options& options) {
         archive->set_tooltip(L"");
         require(pump_until(hidden, delay), "Clearing the text left the tooltip showing");
 
-        // Tooltips near the monitor's bottom-right edge stay within the monitor work area.
+        // Tooltips near the monitor's bottom-right edge stay within the monitor work area on their
+        // very first visible placement (without flashing off-screen before moving).
         MONITORINFO monitor{};
         monitor.cbSize = sizeof(monitor);
         THROW_IF_WIN32_BOOL_FALSE(GetMonitorInfoW(MonitorFromWindow(window.hwnd(), MONITOR_DEFAULTTONEAREST), &monitor));
@@ -1817,18 +1818,57 @@ int tooltips(const testing::Options& options) {
         const LONG dy = (work.bottom - 2) - archiveBottom.y;
         THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(window.hwnd(), nullptr,
             work.right - winW, winRect.top + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+        struct TipShowWatcher {
+            HWND owner{};
+            std::optional<RECT> firstShow{};
+            static TipShowWatcher*& active() noexcept {
+                static TipShowWatcher* current{};
+                return current;
+            }
+            static LRESULT CALLBACK proc(int code, WPARAM wparam, LPARAM lparam) {
+                auto* self = active();
+                if (code == HC_ACTION && self && !self->firstShow) {
+                    const auto& msg = *reinterpret_cast<const CWPSTRUCT*>(lparam);
+                    if (msg.message == WM_WINDOWPOSCHANGED && GetWindow(msg.hwnd, GW_OWNER) == self->owner) {
+                        wchar_t cls[64]{};
+                        GetClassNameW(msg.hwnd, cls, 64);
+                        const auto& wp = *reinterpret_cast<const WINDOWPOS*>(msg.lParam);
+                        if (std::wstring_view{cls} == TOOLTIPS_CLASSW && (wp.flags & SWP_SHOWWINDOW) && wp.cx > 0 && wp.cy > 0) {
+                            self->firstShow = RECT{wp.x, wp.y, wp.x + wp.cx, wp.y + wp.cy};
+                        }
+                    }
+                }
+                return CallNextHookEx(nullptr, code, wparam, lparam);
+            }
+        } watcher{window.hwnd(), std::nullopt};
+        TipShowWatcher::active() = &watcher;
+        const auto hook = SetWindowsHookExW(WH_CALLWNDPROC, &TipShowWatcher::proc, nullptr, GetCurrentThreadId());
+        THROW_LAST_ERROR_IF_NULL(hook);
+        const auto unhook = wil::scope_exit([&] {
+            UnhookWindowsHookEx(hook);
+            TipShowWatcher::active() = nullptr;
+        });
         archive->set_tooltip(L"Archive this long message near the monitor edge (Backspace)");
         SendMessageW(window.hwnd(), WM_MOUSEMOVE, 0, at(10, 10));
         SendMessageW(window.hwnd(), WM_MOUSEMOVE, 0, at(190, 55));
         require(pump_until(shown_tip, delay * 4), "Edge pointer tooltip did not show");
+        require(watcher.firstShow.has_value() && watcher.firstShow->left >= work.left &&
+            watcher.firstShow->top >= work.top && watcher.firstShow->right <= work.right &&
+            watcher.firstShow->bottom <= work.bottom,
+            "Edge pointer tooltip first opened outside the monitor work area");
         GetWindowRect(shown_tip(), &r);
         require(r.left >= work.left && r.top >= work.top && r.right <= work.right && r.bottom <= work.bottom,
             "Pointer tooltip extended outside the monitor work area");
         SendMessageW(window.hwnd(), WM_MOUSEMOVE, 0, at(10, 10));
         require(pump_until(hidden, delay), "Leaving edge element did not hide tooltip");
+        watcher.firstShow.reset();
         require(window.focus_element(*plain), "Focus plain before edge keyboard tooltip");
         SendMessageW(window.hwnd(), WM_KEYDOWN, VK_TAB, 0);
         require(archive->focused() && pump_until(shown_tip, delay * 4), "Edge keyboard tooltip did not show");
+        require(watcher.firstShow.has_value() && watcher.firstShow->left >= work.left &&
+            watcher.firstShow->top >= work.top && watcher.firstShow->right <= work.right &&
+            watcher.firstShow->bottom <= work.bottom,
+            "Edge keyboard tooltip first opened outside the monitor work area");
         GetWindowRect(shown_tip(), &r);
         POINT archiveTop{0, static_cast<LONG>(30 * window.scale())};
         ClientToScreen(window.hwnd(), &archiveTop);
@@ -1897,6 +1937,55 @@ int tooltips(const testing::Options& options) {
             std::abs(menus[0].position.y - 10) < 1, "A right click's WM_CONTEXTMENU missed the element");
         SendMessageW(window.hwnd(), WM_CONTEXTMENU, reinterpret_cast<WPARAM>(window.hwnd()), static_cast<LPARAM>(-1));
         require(menus.size() == 2 && menus[1].keyboard, "Shift+F10's WM_CONTEXTMENU missed the focused element");
+    }
+
+    // Retiring the owner ElementWindow inside TTN_SHOW (raised synchronously during timer-driven
+    // show_tooltip) must defer destruction until show_tooltip finishes without touching freed state.
+    {
+        struct RetiringTipWindow final : ElementWindow {
+            RetiringTipWindow(Application& a, std::shared_ptr<Element> r, bool& d)
+                : ElementWindow(a, L"Retiring tooltip", 200, 100, std::move(r)), destroyed(d) {}
+            ~RetiringTipWindow() override { destroyed = true; }
+            bool& destroyed;
+            std::function<void()> onShow;
+            std::optional<LRESULT> on_message(UINT message, WPARAM wparam, LPARAM lparam) override {
+                if (message == WM_NOTIFY && tooltip_hwnd()) {
+                    const auto* header = reinterpret_cast<const NMHDR*>(lparam);
+                    if (header && header->hwndFrom == tooltip_hwnd() && header->code == TTN_SHOW) {
+                        if (const auto once = std::exchange(onShow, {})) { once(); }
+                    }
+                }
+                return ElementWindow::on_message(message, wparam, lparam);
+            }
+        };
+        bool destroyed{}, sawShow{}, dispatchingDuringShow{}, aliveDuringShow{};
+        auto tipRoot = std::make_shared<Element>(ElementLayout{Kind::stack});
+        auto tipTile = std::make_shared<Tile>(0x406080);
+        tipTile->set_preferred_size({100, 40});
+        tipTile->set_tooltip(L"Retire during TTN_SHOW");
+        tipRoot->add(tipTile);
+        auto retiring = std::make_unique<RetiringTipWindow>(app, tipRoot, destroyed);
+        auto* raw = retiring.get();
+        raw->onShow = [&] {
+            sawShow = true;
+            dispatchingDuringShow = raw->dispatching();
+            app.retire(std::move(retiring));
+            aliveDuringShow = !destroyed;
+        };
+        raw->show(SW_SHOWNOACTIVATE);
+        flush(*raw);
+        SendMessageW(raw->hwnd(), WM_MOUSEMOVE, 0,
+            MAKELPARAM(static_cast<int>(10 * raw->scale()), static_cast<int>(10 * raw->scale())));
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::milliseconds{GetDoubleClickTime() * 4};
+        while (!destroyed && std::chrono::steady_clock::now() < limit) {
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 20, QS_ALLINPUT);
+            MSG message{};
+            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+                if (message.message != WM_MOUSELEAVE) { DispatchMessageW(&message); }
+            }
+        }
+        require(sawShow && dispatchingDuringShow && aliveDuringShow && destroyed,
+            "Window retired during timer-driven TTN_SHOW was destroyed early or leaked");
     }
     app.close();
     return 0;

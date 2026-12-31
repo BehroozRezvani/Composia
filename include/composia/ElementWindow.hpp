@@ -118,6 +118,8 @@ private:
     Timer tipDelay_{application(), [this] { show_tooltip(); }};
     std::weak_ptr<Element> tipSource_;
     std::wstring tipText_;
+    struct TipPlacement { RECT work{}; POINT at{}; LONG aboveY{}; };
+    std::optional<TipPlacement> tipPlacement_;
     layout::Point lastPointer_{};
     bool tipShown_{}, tipKeyboard_{}, darkTooltips_{};
     Connection destroying_;
