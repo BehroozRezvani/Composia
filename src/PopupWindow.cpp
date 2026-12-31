@@ -296,13 +296,24 @@ Window::Options popup_options(const Window& owner, const PopupWindow::Options& p
     return options;
 }
 
-RECT work_area(POINT point) noexcept {
+HMONITOR monitor_for_rect(const RECT& rect) noexcept {
+    if (!IsRectEmpty(&rect)) { return MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST); }
+    return MonitorFromPoint({rect.left, rect.top}, MONITOR_DEFAULTTONEAREST);
+}
+
+RECT work_area_for(HMONITOR monitor) noexcept {
     MONITORINFO info{};
     info.cbSize = sizeof(info);
-    if (!GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), &info)) {
+    if (!monitor || !GetMonitorInfoW(monitor, &info)) {
         return {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
     }
     return info.rcWork;
+}
+
+UINT dpi_for_monitor(HMONITOR monitor) noexcept {
+    UINT x = 96, y = 96;
+    if (!monitor || FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &x, &y))) { return GetDpiForSystem(); }
+    return x;
 }
 
 int rank(PopupWindow::CloseReason reason) noexcept {
@@ -344,17 +355,19 @@ PopupWindow::~PopupWindow() {
 }
 
 UINT PopupWindow::dpi_at(POINT screen) noexcept {
-    UINT x = 96, y = 96;
-    if (FAILED(GetDpiForMonitor(MonitorFromPoint(screen, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &x, &y))) { return GetDpiForSystem(); }
-    return x;
+    return dpi_for_monitor(MonitorFromPoint(screen, MONITOR_DEFAULTTONEAREST));
 }
 
-RECT PopupWindow::owner_area(POINT screen) const {
-    const auto work = work_area(screen);
+RECT PopupWindow::owner_area_for(HMONITOR monitor) const {
+    const auto work = work_area_for(monitor);
     RECT bounds{}, visible{};
     if (!owner_ || !GetClientRect(owner_, &bounds)) { return work; }
     MapWindowPoints(owner_, nullptr, reinterpret_cast<POINT*>(&bounds), 2);
     return IntersectRect(&visible, &bounds, &work) ? visible : work;
+}
+
+RECT PopupWindow::owner_area(POINT screen) const {
+    return owner_area_for(MonitorFromPoint(screen, MONITOR_DEFAULTTONEAREST));
 }
 
 void PopupWindow::set_content(std::shared_ptr<Element> content) {
@@ -378,12 +391,13 @@ void PopupWindow::set_dark(bool dark) {
 }
 
 void PopupWindow::show_at(POINT screen, layout::Size size) {
+    const auto monitor = MonitorFromPoint(screen, MONITOR_DEFAULTTONEAREST);
     detail::PopupRequest request;
     request.point = screen;
     request.size = size;
     request.gap = options_.gap;
-    request.work = work_area(screen);
-    request.dpi = dpi_at(screen);
+    request.work = work_area_for(monitor);
+    request.dpi = dpi_for_monitor(monitor);
     anchor_.reset();
     place(detail::place_popup(request));
 }
@@ -409,15 +423,15 @@ bool PopupWindow::show_below(const ElementWindow& window, const Element& anchor,
 }
 
 void PopupWindow::show_below(const RECT& anchor, const RECT& pressed, layout::Size size, Below below) {
-    const POINT at{anchor.left, anchor.bottom};
+    const auto monitor = monitor_for_rect(anchor);
     detail::PopupRequest request;
     request.anchor = anchor;
     request.below = below;
     request.size = size;
     request.gap = options_.gap;
-    request.work = work_area(at);
-    request.dpi = dpi_at(at);
-    if (below == Below::trailing_inside_owner) { request.ownerArea = owner_area(at); }
+    request.work = work_area_for(monitor);
+    request.dpi = dpi_for_monitor(monitor);
+    if (below == Below::trailing_inside_owner) { request.ownerArea = owner_area_for(monitor); }
     anchor_ = pressed;
     place(detail::place_popup(request));
 }
@@ -434,12 +448,12 @@ bool PopupWindow::show_aligned(const ElementWindow& window, const Element& ancho
 
 void PopupWindow::show_aligned(const RECT& anchor, const RECT& pressed, layout::Size size, float y) {
     THROW_HR_IF(E_INVALIDARG, !std::isfinite(y) || y < 0 || y > size.height);
-    const POINT center{anchor.left + (anchor.right - anchor.left) / 2, anchor.top + (anchor.bottom - anchor.top) / 2};
+    const auto monitor = monitor_for_rect(anchor);
     detail::PopupRequest request;
     request.anchor = anchor;
     request.size = size;
-    request.work = work_area(center);
-    request.dpi = dpi_at(center);
+    request.work = work_area_for(monitor);
+    request.dpi = dpi_for_monitor(monitor);
     request.alignY = y;
     anchor_ = pressed;
     place(detail::place_popup(request));

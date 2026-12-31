@@ -222,6 +222,26 @@ int showing(const testing::Options& options) {
         GetWindowRect(popup.hwnd(), &placed);
         require(placed.left == area.left && placed.right == area.right && placed.top >= area.top && placed.bottom <= area.bottom,
             "An oversized trailing popup escaped its owner");
+        // An anchor flush with the bottom of the monitor or overhanging its left edge still uses the
+        // anchor rectangle's monitor (MonitorFromRect) for work area, DPI and owner bounds.
+        const auto work = expected.work;
+        const RECT flushBottom{work.left + 20, work.bottom - 30, work.left + 120, work.bottom};
+        popup.show_below(flushBottom, {120, 80});
+        GetWindowRect(popup.hwnd(), &placed);
+        require(placed.left >= work.left && placed.top >= work.top && placed.right <= work.right &&
+            placed.bottom <= flushBottom.top && placed.bottom <= work.bottom,
+            "Popup for a bottom-edge anchor did not stay above it on the anchor's monitor");
+        const RECT overhangLeft{work.left - 10, work.top + 40, work.left + 100, work.top + 70};
+        popup.show_below(overhangLeft, {120, 80});
+        GetWindowRect(popup.hwnd(), &placed);
+        require(placed.left >= work.left && placed.top >= overhangLeft.bottom && placed.right <= work.right &&
+            placed.bottom <= work.bottom,
+            "Popup for an overhanging anchor did not stay on the anchor's monitor");
+        const RECT emptyAnchor{work.left + 50, work.top + 50, work.left + 50, work.top + 50};
+        popup.show_below(emptyAnchor, {100, 60});
+        GetWindowRect(popup.hwnd(), &placed);
+        require(placed.left >= work.left && placed.top >= work.top && placed.right <= work.right && placed.bottom <= work.bottom,
+            "Popup for an empty anchor rectangle escaped the work area");
         popup.close();
         require(!popup.is_open() && !IsWindowVisible(popup.hwnd()), "close did not hide the popup");
     }

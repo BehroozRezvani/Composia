@@ -106,6 +106,7 @@ private:
     friend class PopupTracker;
     using Window::show;   // Showing goes through show_at and show_below.
     PopupWindow(Window& owner, std::shared_ptr<Surface> root, std::wstring_view name, const Options&);
+    [[nodiscard]] RECT owner_area_for(HMONITOR) const;
     void show_below(const RECT& anchor, const RECT& pressed, layout::Size size, Below);
     void show_aligned(const RECT& anchor, const RECT& pressed, layout::Size size, float y);
     void place(RECT bounds);
