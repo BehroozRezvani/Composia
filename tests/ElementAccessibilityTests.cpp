@@ -212,9 +212,39 @@ void provider_contracts(Controls& f) {
     wil::com_ptr<IRawElementProviderSimple> owner;
     THROW_IF_FAILED(item->get_SelectionContainer(owner.put()));
     THROW_IF_FAILED(item->get_IsSelected(&selected));
-    THROW_IF_FAILED(list.query<ISelectionProvider>()->get_IsSelectionRequired(&required));
-    THROW_IF_FAILED(list.query<ISelectionProvider>()->get_CanSelectMultiple(&multiple));
+    const auto selection2 = list.query<ISelectionProvider2>();
+    THROW_IF_FAILED(selection2->get_IsSelectionRequired(&required));
+    THROW_IF_FAILED(selection2->get_CanSelectMultiple(&multiple));
     require(owner.get() == list.get() && selected && required && !multiple, "Selection provider disagreed with its item");
+    int count{};
+    wil::com_ptr<IRawElementProviderSimple> firstSel, lastSel, curSel;
+    THROW_IF_FAILED(selection2->get_ItemCount(&count));
+    THROW_IF_FAILED(selection2->get_FirstSelectedItem(firstSel.put()));
+    THROW_IF_FAILED(selection2->get_LastSelectedItem(lastSel.put()));
+    THROW_IF_FAILED(selection2->get_CurrentSelectedItem(curSel.put()));
+    const auto lastPeer = automation_peer(*f.last);
+    require(count == 1 && firstSel.get() == lastPeer.get() && lastSel.get() == lastPeer.get() &&
+            curSel.get() == lastPeer.get(), "Selection2 did not report the selected retained item");
+    wil::unique_variant countProp, firstProp;
+    THROW_IF_FAILED(list->GetPropertyValue(UIA_Selection2ItemCountPropertyId, countProp.addressof()));
+    THROW_IF_FAILED(list->GetPropertyValue(UIA_Selection2FirstSelectedItemPropertyId, firstProp.addressof()));
+    require(countProp.vt == VT_I4 && countProp.lVal == 1 &&
+            firstProp.vt == VT_UNKNOWN && firstProp.punkVal == lastPeer.get(),
+            "Selection2 properties disagreed with ISelectionProvider2");
+    require(selection2->get_ItemCount(nullptr) == E_POINTER &&
+            selection2->get_FirstSelectedItem(nullptr) == E_POINTER &&
+            selection2->get_LastSelectedItem(nullptr) == E_POINTER &&
+            selection2->get_CurrentSelectedItem(nullptr) == E_POINTER,
+            "Missing Selection2 output arguments");
+    wil::com_ptr<IUnknown> containerPat;
+    THROW_IF_FAILED(list->GetPatternProvider(UIA_ItemContainerPatternId, containerPat.put()));
+    wil::com_ptr<IRawElementProviderSimple> foundItem;
+    VARIANT empty{};
+    require(!containerPat &&
+            list.query<IItemContainerProvider>()->FindItemByProperty(nullptr, 0, empty, nullptr) == E_POINTER &&
+            list.query<IItemContainerProvider>()->FindItemByProperty(nullptr, 0, empty, foundItem.put()) ==
+                static_cast<HRESULT>(UIA_E_NOTSUPPORTED),
+            "A non-virtualized container advertised ItemContainer");
     const auto other = automation_peer(*f.rows->children().front()).query<ISelectionItemProvider>();
     require(other->AddToSelection() == static_cast<HRESULT>(UIA_E_INVALIDOPERATION),
         "A single-selection provider added a second item");
@@ -274,6 +304,120 @@ void provider_contracts(Controls& f) {
     require(!automation_peer(*field) && value->get_Value(text.put()) == static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE),
         "Clearing accessibility left a live pattern");
     f.wrapper->remove(*field);
+
+    // Selection2 providers-only fallback (no count/item callbacks) and detachment/unsupported checks
+    // regardless of what an external current provider's get_IsSelected returns.
+    struct MockItem : winrt::implements<MockItem, IRawElementProviderSimple, ISelectionItemProvider, winrt::non_agile> {
+        std::function<HRESULT(BOOL*)> onSelected;
+        HRESULT STDMETHODCALLTYPE get_ProviderOptions(ProviderOptions* out) noexcept override {
+            if (!out) { return E_POINTER; }
+            *out = ProviderOptions_ServerSideProvider;
+            return S_OK;
+        }
+        HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID, IUnknown** out) noexcept override {
+            if (!out) { return E_POINTER; }
+            *out = nullptr;
+            return S_OK;
+        }
+        HRESULT STDMETHODCALLTYPE GetPropertyValue(PROPERTYID, VARIANT* out) noexcept override {
+            if (!out) { return E_POINTER; }
+            VariantInit(out);
+            return S_OK;
+        }
+        HRESULT STDMETHODCALLTYPE get_HostRawElementProvider(IRawElementProviderSimple** out) noexcept override {
+            if (!out) { return E_POINTER; }
+            *out = nullptr;
+            return S_OK;
+        }
+        HRESULT STDMETHODCALLTYPE Select() noexcept override { return S_OK; }
+        HRESULT STDMETHODCALLTYPE AddToSelection() noexcept override { return S_OK; }
+        HRESULT STDMETHODCALLTYPE RemoveFromSelection() noexcept override { return S_OK; }
+        HRESULT STDMETHODCALLTYPE get_IsSelected(BOOL* out) noexcept override {
+            if (!out) { return E_POINTER; }
+            *out = FALSE;
+            return onSelected ? onSelected(out) : S_OK;
+        }
+        HRESULT STDMETHODCALLTYPE get_SelectionContainer(IRawElementProviderSimple** out) noexcept override {
+            if (!out) { return E_POINTER; }
+            *out = nullptr;
+            return S_OK;
+        }
+    };
+    auto make_mock = [](std::function<HRESULT(BOOL*)> fn) {
+        auto m = winrt::make_self<MockItem>();
+        m->onSelected = std::move(fn);
+        wil::com_ptr<IRawElementProviderSimple> p;
+        THROW_IF_FAILED(m->QueryInterface(IID_PPV_ARGS(p.put())));
+        return p;
+    };
+    auto firstMock = make_mock([](BOOL* out) { *out = TRUE; return S_OK; });
+    auto lastMock = make_mock([](BOOL* out) { *out = TRUE; return S_OK; });
+    auto unselectedMock = make_mock([](BOOL* out) { *out = FALSE; return S_OK; });
+    wil::com_ptr<IRawElementProviderSimple> currentMock = lastMock;
+    auto customSel = std::make_shared<Element>();
+    ElementAccessibility::Selection selCfg{true, false};
+    selCfg.providers = [&] { return std::vector{firstMock, lastMock}; };
+    selCfg.current = [&] { return currentMock; };
+    customSel->set_accessibility({.name = L"VirtualGroup", .selection = selCfg});
+    f.wrapper->add(customSel);
+    const auto detachCustom = wil::scope_exit([&] { if (customSel->parent()) { f.wrapper->remove(*customSel); } });
+    const auto customSel2 = automation_peer(*customSel).query<ISelectionProvider2>();
+    int customCount{};
+    wil::com_ptr<IRawElementProviderSimple> cFirst, cLast, cCur;
+    THROW_IF_FAILED(customSel2->get_ItemCount(&customCount));
+    THROW_IF_FAILED(customSel2->get_FirstSelectedItem(cFirst.put()));
+    THROW_IF_FAILED(customSel2->get_LastSelectedItem(cLast.put()));
+    THROW_IF_FAILED(customSel2->get_CurrentSelectedItem(cCur.put()));
+    require(customCount == 2 && cFirst.get() == firstMock.get() &&
+            cLast.get() == lastMock.get() && cCur.get() == lastMock.get(),
+            "Selection2 providers-only fallback disagreed on count or selected items");
+    currentMock = unselectedMock;
+    THROW_IF_FAILED(customSel2->get_CurrentSelectedItem(cCur.put()));
+    require(!cCur, "Selection2 providers-only fallback returned an unselected current item");
+    // If providers() replaces the Selection descriptor with a new current callback, the obsolete
+    // callback must not run and the replacement callback must supply CurrentSelectedItem.
+    {
+        bool obsoleteCalled{};
+        auto replacementMock = make_mock([](BOOL* out) { *out = TRUE; return S_OK; });
+        ElementAccessibility::Selection swappedCfg{true, false};
+        swappedCfg.providers = [&] {
+            ElementAccessibility::Selection nextCfg{true, false};
+            nextCfg.providers = [&] { return std::vector{replacementMock}; };
+            nextCfg.current = [&] { return replacementMock; };
+            customSel->set_accessibility({.name = L"VirtualGroup", .selection = nextCfg});
+            return std::vector{firstMock, lastMock};
+        };
+        swappedCfg.current = [&] {
+            obsoleteCalled = true;
+            return firstMock;
+        };
+        customSel->set_accessibility({.name = L"VirtualGroup", .selection = swappedCfg});
+        THROW_IF_FAILED(customSel2->get_CurrentSelectedItem(cCur.put()));
+        require(!obsoleteCalled && cCur.get() == replacementMock.get(),
+            "Selection2 providers-only fallback ran an obsolete current callback after descriptor replacement");
+        customSel->set_accessibility({.name = L"VirtualGroup", .selection = selCfg});
+    }
+    // Clearing selection inside get_IsSelected while returning FALSE must surface UIA_E_NOTSUPPORTED.
+    currentMock = make_mock([&](BOOL* out) {
+        customSel->set_accessibility({.name = L"VirtualGroup"});
+        *out = FALSE;
+        return S_OK;
+    });
+    require(customSel2->get_CurrentSelectedItem(cCur.put()) == static_cast<HRESULT>(UIA_E_NOTSUPPORTED) && !cCur,
+            "Selection2 fallback masked removal of Selection inside get_IsSelected");
+    // Detaching inside get_IsSelected while returning FALSE or failing must surface UIA_E_ELEMENTNOTAVAILABLE.
+    for (const HRESULT hr : {S_OK, E_FAIL}) {
+        customSel->set_accessibility({.name = L"VirtualGroup", .selection = selCfg});
+        if (!customSel->parent()) { f.wrapper->add(customSel); }
+        const auto peer2 = automation_peer(*customSel).query<ISelectionProvider2>();
+        currentMock = make_mock([&, hr](BOOL* out) {
+            f.wrapper->remove(*customSel);
+            *out = FALSE;
+            return hr;
+        });
+        require(peer2->get_CurrentSelectedItem(cCur.put()) == static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE) && !cCur,
+                "Selection2 fallback masked container detachment inside get_IsSelected");
+    }
 }
 
 // Clients can retain pattern interfaces while a recycled control changes role.
@@ -494,11 +638,18 @@ void retained_list(Controls& f) {
 
     f.list->set_accessibility({.name = L"Placeholder"});
     wil::unique_any<SAFEARRAY*, decltype(&SafeArrayDestroy), SafeArrayDestroy> selected;
-    require(selection->GetSelection(selected.put()) == static_cast<HRESULT>(UIA_E_NOTSUPPORTED) && !selected,
+    const auto selection2 = peer.query<ISelectionProvider2>();
+    int selCount{};
+    wil::com_ptr<IRawElementProviderSimple> selItem;
+    require(selection->GetSelection(selected.put()) == static_cast<HRESULT>(UIA_E_NOTSUPPORTED) && !selected &&
+            selection2->get_ItemCount(&selCount) == static_cast<HRESULT>(UIA_E_NOTSUPPORTED) &&
+            selection2->get_FirstSelectedItem(selItem.put()) == static_cast<HRESULT>(UIA_E_NOTSUPPORTED),
             "A placeholder advertised the original selection");
     f.root->remove(*f.list);
     double size{};
-    require(scroll->get_VerticalViewSize(&size) == gone && selection->GetSelection(selected.put()) == gone && !selected,
+    require(scroll->get_VerticalViewSize(&size) == gone && selection->GetSelection(selected.put()) == gone && !selected &&
+            selection2->get_ItemCount(&selCount) == gone && selection2->get_LastSelectedItem(selItem.put()) == gone &&
+            peer.query<IItemContainerProvider>()->FindItemByProperty(nullptr, 0, VARIANT{}, selItem.put()) == gone,
             "A detached list still exposed scroll or selection state");
 }
 
@@ -717,6 +868,17 @@ int inspect(const testing::Options& options) {
             Node choice;
             THROW_IF_FAILED(selected->GetElement(0, choice.put()));
             same(client.get(), choice.get(), item.get(), "Selected option mismatch");
+            auto container2 = pattern<IUIAutomationSelectionPattern2>(list.get(), UIA_SelectionPattern2Id);
+            int selCount{};
+            Node firstSel, lastSel, curSel;
+            THROW_IF_FAILED(container2->get_CurrentItemCount(&selCount));
+            THROW_IF_FAILED(container2->get_CurrentFirstSelectedItem(firstSel.put()));
+            THROW_IF_FAILED(container2->get_CurrentLastSelectedItem(lastSel.put()));
+            THROW_IF_FAILED(container2->get_CurrentCurrentSelectedItem(curSel.put()));
+            require(selCount == 1 && firstSel && lastSel && curSel, "SelectionPattern2 missed retained selection");
+            same(client.get(), firstSel.get(), item.get(), "SelectionPattern2 first mismatch");
+            same(client.get(), lastSel.get(), item.get(), "SelectionPattern2 last mismatch");
+            same(client.get(), curSel.get(), item.get(), "SelectionPattern2 current mismatch");
             THROW_IF_FAILED(item->SetFocus());
             BOOL focused{};
             THROW_IF_FAILED(item->get_CurrentHasKeyboardFocus(&focused));

@@ -26,12 +26,16 @@ struct ElementAccessibility {
         std::function<void(double)> set{};
     };
     struct Selection {
+        enum class Item { first, last, current };
         bool multiple{}, required{};
         std::function<void()> changed{}; // After a successful select_item operation.
         // A virtualized container can supply peers for selected items outside its element tree.
         std::function<std::vector<wil::com_ptr<IRawElementProviderSimple>>()> providers{};
         // While the container owns the keyboard, expose its current item as the UIA focus.
         std::function<wil::com_ptr<IRawElementProviderSimple>()> current{};
+        // Optional Selection2 queries for virtualized containers without building every selected peer.
+        std::function<int()> count{};
+        std::function<wil::com_ptr<IRawElementProviderSimple>(Item)> item{};
     };
 
     std::wstring name{}, automationId{}, helpText{}, localizedControlType{}, itemStatus{};
@@ -60,5 +64,8 @@ struct ElementAccessibility {
     std::function<bool(SelectionAction)> select{};
     // A virtual item and its realized element share a fragment runtime ID.
     std::function<HRESULT(SAFEARRAY**)> runtimeId{};
+    // Optional ItemContainer pattern for virtualized containers to locate items without realizing them.
+    std::function<HRESULT(IRawElementProviderSimple* startAfter, PROPERTYID propertyId, const VARIANT& value,
+                          IRawElementProviderSimple** found)> findItem{};
 };
 }

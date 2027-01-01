@@ -2,10 +2,15 @@
 #include <composia/ElementWindow.hpp>
 #include <composia/ElementAccessibility.hpp>
 
+template<> inline bool winrt::is_guid_of<ISelectionProvider2>(guid const& id) noexcept {
+    return is_guid_of<ISelectionProvider2, ISelectionProvider>(id);
+}
+
 namespace composia {
 struct ElementProvider : winrt::implements<ElementProvider, IRawElementProviderSimple, IRawElementProviderFragment,
-                                           IInvokeProvider, IValueProvider, IRangeValueProvider, ISelectionProvider,
-                                           ISelectionItemProvider, IScrollProvider, IToggleProvider, IExpandCollapseProvider, winrt::non_agile> {
+                                           IInvokeProvider, IValueProvider, IRangeValueProvider, ISelectionProvider2,
+                                           ISelectionItemProvider, IScrollProvider, IToggleProvider,
+                                           IExpandCollapseProvider, IItemContainerProvider, winrt::non_agile> {
     explicit ElementProvider(Element&, ElementWindow&);
     static auto retain(ElementWindow& owner, Element& control) { return owner.elements().reference(&control); }
     Element* element;
@@ -43,6 +48,12 @@ struct ElementProvider : winrt::implements<ElementProvider, IRawElementProviderS
     HRESULT STDMETHODCALLTYPE GetSelection(SAFEARRAY**) noexcept override;
     HRESULT STDMETHODCALLTYPE get_CanSelectMultiple(BOOL*) noexcept override;
     HRESULT STDMETHODCALLTYPE get_IsSelectionRequired(BOOL*) noexcept override;
+    HRESULT STDMETHODCALLTYPE get_FirstSelectedItem(IRawElementProviderSimple**) noexcept override;
+    HRESULT STDMETHODCALLTYPE get_LastSelectedItem(IRawElementProviderSimple**) noexcept override;
+    HRESULT STDMETHODCALLTYPE get_CurrentSelectedItem(IRawElementProviderSimple**) noexcept override;
+    HRESULT STDMETHODCALLTYPE get_ItemCount(int*) noexcept override;
+    HRESULT STDMETHODCALLTYPE FindItemByProperty(IRawElementProviderSimple*, PROPERTYID, VARIANT,
+                                                 IRawElementProviderSimple**) noexcept override;
     HRESULT STDMETHODCALLTYPE Select() noexcept override;
     HRESULT STDMETHODCALLTYPE AddToSelection() noexcept override;
     HRESULT STDMETHODCALLTYPE RemoveFromSelection() noexcept override;
@@ -80,6 +91,7 @@ private:
     HRESULT set_switch(const std::optional<ElementAccessibility::Switch>&, bool) noexcept;
     HRESULT range_property(double*, double ElementAccessibility::RangeValue::*) noexcept;
     HRESULT selection_action(SelectionAction) noexcept;
+    HRESULT selection_item(ElementAccessibility::Selection::Item, IRawElementProviderSimple**) noexcept;
     HRESULT scroll_value(bool vertical, bool viewSize, double*) noexcept;
 };
 }

@@ -241,6 +241,12 @@ an intermediate checkout should assign the wheel fields by name.
   `Element::focus_revision()` and `Element::relayout_on_focus_exit()`.
 - `ScrollView::scrollbar_gutter()` is now public so callers outside `List` can
   query the pointer strip claimed by an active scrollbar.
+- `ElementProvider` now implements UI Automation `ISelectionProvider2`
+  (`SelectionPattern2`) and `IItemContainerProvider` (`ItemContainerPattern`).
+  `ElementAccessibility::Selection` adds optional `count` and `item` callbacks
+  to answer Selection2 without materializing every selected peer,
+  `ElementAccessibility` adds optional `findItem`, and `List` supplies both
+  without realizing offscreen rows.
 - Protected `Element::accepts_ime()` and `Element::update_ime()` let elements
   opt in to the Windows input method while focused. Editable non-password
   `TextBox` controls opt in automatically.

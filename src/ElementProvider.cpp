@@ -1,6 +1,7 @@
 #include "ElementAutomation.hpp"
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <cmath>
 
 namespace composia {
@@ -173,6 +174,12 @@ HRESULT ElementProvider::GetPatternProvider(PATTERNID pattern, IUnknown** out) n
         }
         if (pattern == UIA_SelectionPatternId && a.selection) {
             return QueryInterface(__uuidof(ISelectionProvider), reinterpret_cast<void**>(out));
+        }
+        if (pattern == UIA_SelectionPattern2Id && a.selection) {
+            return QueryInterface(__uuidof(ISelectionProvider2), reinterpret_cast<void**>(out));
+        }
+        if (pattern == UIA_ItemContainerPatternId && a.findItem) {
+            return QueryInterface(__uuidof(IItemContainerProvider), reinterpret_cast<void**>(out));
         }
         if (pattern == UIA_SelectionItemPatternId && a.selected && ElementAutomation::selection_owner(*element)) {
             return QueryInterface(__uuidof(ISelectionItemProvider), reinterpret_cast<void**>(out));
@@ -353,6 +360,33 @@ HRESULT ElementProvider::GetPropertyValue(PROPERTYID id, VARIANT* out) noexcept 
                 *out = boolean(a.selection->required);
             }
             return S_OK;
+        case UIA_Selection2ItemCountPropertyId:
+            if (a.selection) {
+                int count{};
+                const HRESULT hr = get_ItemCount(&count);
+                if (hr == static_cast<HRESULT>(UIA_E_NOTSUPPORTED)) { return S_OK; }
+                RETURN_IF_FAILED(hr);
+                out->vt = VT_I4;
+                out->lVal = count;
+            }
+            return S_OK;
+        case UIA_Selection2FirstSelectedItemPropertyId:
+        case UIA_Selection2LastSelectedItemPropertyId:
+        case UIA_Selection2CurrentSelectedItemPropertyId:
+            if (a.selection) {
+                wil::com_ptr<IRawElementProviderSimple> selected;
+                const HRESULT hr = id == UIA_Selection2FirstSelectedItemPropertyId
+                    ? get_FirstSelectedItem(selected.put())
+                    : id == UIA_Selection2LastSelectedItemPropertyId ? get_LastSelectedItem(selected.put())
+                                                                     : get_CurrentSelectedItem(selected.put());
+                if (hr == static_cast<HRESULT>(UIA_E_NOTSUPPORTED)) { return S_OK; }
+                RETURN_IF_FAILED(hr);
+                if (selected) {
+                    out->vt = VT_UNKNOWN;
+                    out->punkVal = selected.detach();
+                }
+            }
+            return S_OK;
         case UIA_ValueValuePropertyId:
             if (auto v = std::get_if<ElementAccessibility::Value>(&a.value)) {
                 return string_value(v->text, out);
@@ -487,12 +521,144 @@ HRESULT ElementProvider::GetSelection(SAFEARRAY** out) noexcept {
         return UIA_E_NOTSUPPORTED;
     }
     try {
+        const auto keep = retain(window, *element);
+        if (auto providers = info().selection->providers) {
+            auto peers = providers();
+            if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
+            if (!info().selection) { return UIA_E_NOTSUPPORTED; }
+            return provider_array(peers, out);
+        }
         std::vector<wil::com_ptr<IRawElementProviderSimple>> peers;
-        if (auto providers = info().selection->providers) { return provider_array(providers(), out); }
         for (auto* item : ElementAutomation::selected_items(*element)) {
             peers.push_back(ElementAutomation::simple(*item));
         }
         return provider_array(peers, out);
+    }
+    CATCH_RETURN();
+}
+HRESULT ElementProvider::selection_item(ElementAccessibility::Selection::Item which,
+                                        IRawElementProviderSimple** out) noexcept {
+    if (!out) { return E_POINTER; }
+    *out = nullptr;
+    if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
+    if (!info().selection) { return UIA_E_NOTSUPPORTED; }
+    try {
+        using Item = ElementAccessibility::Selection::Item;
+        const auto keep = retain(window, *element);
+        if (auto itemFn = info().selection->item) {
+            auto peer = itemFn(which);
+            if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
+            if (!info().selection) { return UIA_E_NOTSUPPORTED; }
+            *out = peer.detach();
+            return S_OK;
+        }
+        if (auto providersFn = info().selection->providers) {
+            auto peers = providersFn();
+            if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
+            if (!info().selection) { return UIA_E_NOTSUPPORTED; }
+            if (peers.empty()) { return S_OK; }
+            if (which == Item::first) { *out = peers.front().detach(); return S_OK; }
+            if (which == Item::last) { *out = peers.back().detach(); return S_OK; }
+            if (auto currentFn = info().selection->current) {
+                auto cur = currentFn();
+                if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
+                if (!info().selection) { return UIA_E_NOTSUPPORTED; }
+                if (cur) {
+                    wil::com_ptr<ISelectionItemProvider> item;
+                    BOOL selected{};
+                    const bool ok = SUCCEEDED(cur->QueryInterface(IID_PPV_ARGS(item.put()))) &&
+                        element && info().selection &&
+                        SUCCEEDED(item->get_IsSelected(&selected)) && selected;
+                    if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
+                    if (!info().selection) { return UIA_E_NOTSUPPORTED; }
+                    if (ok) { *out = cur.detach(); }
+                }
+                return S_OK;
+            }
+            if (peers.size() == 1) { *out = peers.front().detach(); }
+            return S_OK;
+        }
+        const auto items = ElementAutomation::selected_items(*element);
+        if (items.empty()) { return S_OK; }
+        if (which == Item::first) { *out = ElementAutomation::simple(*items.front()).detach(); return S_OK; }
+        if (which == Item::last) { *out = ElementAutomation::simple(*items.back()).detach(); return S_OK; }
+        if (auto currentFn = info().selection->current) {
+            auto cur = currentFn();
+            if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
+            if (!info().selection) { return UIA_E_NOTSUPPORTED; }
+            if (cur) {
+                for (auto* candidate : ElementAutomation::selected_items(*element)) {
+                    if (ElementAutomation::simple(*candidate).get() == cur.get()) {
+                        *out = cur.detach();
+                        break;
+                    }
+                }
+            }
+            return S_OK;
+        }
+        if (auto* focused = window.elements().focused()) {
+            if (std::ranges::find(items, focused) != items.end()) {
+                *out = ElementAutomation::simple(*focused).detach();
+                return S_OK;
+            }
+            if (ElementAutomation::selection_owner(*focused) == element) { return S_OK; }
+        }
+        if (items.size() == 1) { *out = ElementAutomation::simple(*items.front()).detach(); }
+        return S_OK;
+    }
+    CATCH_RETURN();
+}
+HRESULT ElementProvider::get_FirstSelectedItem(IRawElementProviderSimple** out) noexcept {
+    return selection_item(ElementAccessibility::Selection::Item::first, out);
+}
+HRESULT ElementProvider::get_LastSelectedItem(IRawElementProviderSimple** out) noexcept {
+    return selection_item(ElementAccessibility::Selection::Item::last, out);
+}
+HRESULT ElementProvider::get_CurrentSelectedItem(IRawElementProviderSimple** out) noexcept {
+    return selection_item(ElementAccessibility::Selection::Item::current, out);
+}
+HRESULT ElementProvider::get_ItemCount(int* out) noexcept {
+    if (!out) { return E_POINTER; }
+    *out = 0;
+    if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
+    if (!info().selection) { return UIA_E_NOTSUPPORTED; }
+    try {
+        const auto keep = retain(window, *element);
+        if (auto countFn = info().selection->count) {
+            const int count = countFn();
+            if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
+            if (!info().selection) { return UIA_E_NOTSUPPORTED; }
+            *out = std::max(0, count);
+            return S_OK;
+        }
+        if (auto providersFn = info().selection->providers) {
+            const auto peers = providersFn();
+            if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
+            if (!info().selection) { return UIA_E_NOTSUPPORTED; }
+            *out = static_cast<int>(std::min<std::size_t>(peers.size(), INT_MAX));
+            return S_OK;
+        }
+        const auto items = ElementAutomation::selected_items(*element);
+        *out = static_cast<int>(std::min<std::size_t>(items.size(), INT_MAX));
+        return S_OK;
+    }
+    CATCH_RETURN();
+}
+HRESULT ElementProvider::FindItemByProperty(IRawElementProviderSimple* startAfter, PROPERTYID propertyId,
+                                            VARIANT value, IRawElementProviderSimple** out) noexcept {
+    if (!out) { return E_POINTER; }
+    *out = nullptr;
+    if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
+    if (!info().findItem) { return UIA_E_NOTSUPPORTED; }
+    try {
+        const auto keep = retain(window, *element);
+        auto find = info().findItem;
+        wil::com_ptr<IRawElementProviderSimple> found;
+        const HRESULT hr = find(startAfter, propertyId, value, found.put());
+        if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
+        if (FAILED(hr)) { return hr; }
+        *out = found.detach();
+        return hr;
     }
     CATCH_RETURN();
 }
