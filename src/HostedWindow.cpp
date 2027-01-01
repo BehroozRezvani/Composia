@@ -1,6 +1,7 @@
 #include <composia/HostedWindow.hpp>
 #include <composia/Application.hpp>
 #include <composia/ElementWindow.hpp>
+#include "ElementAutomation.hpp"
 #include <algorithm>
 #include <climits>
 #include <cmath>
@@ -10,6 +11,16 @@
 namespace composia {
 namespace {
 constexpr UINT_PTR subclassId = 0x436F6D70; // 'Comp'
+
+std::optional<RECT> client_rect_in_host(HWND child, HWND host) noexcept {
+    RECT actual{};
+    if (!GetWindowRect(child, &actual)) { return std::nullopt; }
+    SetLastError(0);
+    if (!MapWindowPoints(nullptr, host, reinterpret_cast<POINT*>(&actual), 2) && GetLastError() != 0) {
+        return std::nullopt;
+    }
+    return actual;
+}
 
 bool holds_focus(HWND window) noexcept {
     const auto focus = GetFocus();
@@ -76,11 +87,19 @@ LRESULT CALLBACK HostedWindow::subclass(HWND hwnd, UINT message, WPARAM wparam, 
         // Hidden by someone else, or about to be destroyed: before Windows moves the focus.
         if (reinterpret_cast<const WINDOWPOS*>(lparam)->flags & SWP_HIDEWINDOW) { self->hand_back_focus(); }
         break;
-    case WM_NCDESTROY:
+    case WM_NCDESTROY: {
+        const auto keep = self->tree_ ? self->tree_->reference(self) : nullptr;
         self->lose_focus();
         RemoveWindowSubclass(hwnd, subclass, subclassId);
         self->window_ = nullptr;
+        self->hasSettled_ = false;
+        ElementAutomation::detach(*self);
+        if (self->host_window()) {
+            if (auto* p = self->parent()) { ElementAutomation::structure(*p); }
+            else { ElementAutomation::structure(*self, true); }
+        }
         break;
+    }
     }
     return DefSubclassProc(hwnd, message, wparam, lparam);
 }
@@ -116,10 +135,26 @@ void HostedWindow::place(ElementWindow& host) {
     }
     clipped_ = clip;
     const bool shown = (GetWindowLongPtrW(window_, GWL_STYLE) & WS_VISIBLE) != 0;
-    if (!shown || !EqualRect(&r, &placed_)) {
+    const auto actual = shown ? client_rect_in_host(window_, host.hwnd()) : std::nullopt;
+    const bool matched = shown && hasSettled_ && EqualRect(&r, &placed_) != FALSE &&
+        actual && EqualRect(&*actual, &settled_) != FALSE;
+    if (!shown || !matched) {
+        const auto keep = host.elements().reference(this);
         THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(window_, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
             SWP_NOZORDER | SWP_NOACTIVATE | (shown ? 0 : SWP_SHOWWINDOW)));
-        placed_ = r;
+        if (host_window() == &host && window_) {
+            placed_ = r;
+            if (const auto after = client_rect_in_host(window_, host.hwnd())) {
+                settled_ = *after;
+                hasSettled_ = true;
+            } else {
+                hasSettled_ = false;
+            }
+            if (!shown) {
+                if (auto* p = parent()) { ElementAutomation::structure(*p); }
+                else { ElementAutomation::structure(*this, true); }
+            }
+        }
     }
 }
 
@@ -146,8 +181,16 @@ void HostedWindow::hand_back_focus() noexcept {
 
 void HostedWindow::hide() noexcept {
     if (!window_ || !(GetWindowLongPtrW(window_, GWL_STYLE) & WS_VISIBLE)) { return; }
+    const auto keep = tree_ ? tree_->reference(this) : nullptr;
     hand_back_focus();
+    if (!window_) { return; }
+    hasSettled_ = false;
     SetWindowPos(window_, nullptr, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    if (host_window()) {
+        ElementAutomation::detach(*this);
+        if (auto* p = parent()) { ElementAutomation::structure(*p); }
+        else { ElementAutomation::structure(*this, true); }
+    }
 }
 
 void HostedWindow::on_detaching() noexcept { hide(); }

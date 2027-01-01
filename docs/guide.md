@@ -1426,7 +1426,11 @@ scrolls with its container. It is hidden while it is clipped out of view, while 
 is detached, and before the element is first placed, and it is disabled with the element.
 Place it nowhere else yourself: the next layout moves it back.
 
-The element is a tab stop in insertion order. When Tab, Shift+Tab or `focus_element`
+The element is a tab stop in insertion order, and UI Automation exposes visible
+hosted windows at their retained-tree position through `IRawElementProviderHwndOverride`
+(forwarding non-empty `name`, `automationId`, and `helpText` from `set_accessibility`
+when set on the element).
+When Tab, Shift+Tab or `focus_element`
 reaches it, the window takes the keyboard focus, and Tab in the window continues with the
 next element, or the previous one with Shift. A window that asks for Tab through
 `WM_GETDLGCODE` keeps it. A window that moves the focus out by other means, such as a

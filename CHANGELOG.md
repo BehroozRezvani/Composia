@@ -321,6 +321,13 @@ an intermediate checkout should assign the wheel fields by name.
   synthesize `WM_CONTEXTMENU`, and right-clicking a `TextBox` now focuses it
   without scrolling ancestor containers and moves the caret to the clicked
   position when outside an existing selection.
+- `ElementWindow` UI Automation now implements `IRawElementProviderHwndOverride`
+  so visible `HostedWindow` children (native controls and child panes) appear at
+  their logical retained-tree position instead of jumping to the front of the
+  window, and `HostedWindow` now reconciles against the child window's rectangle
+  in the host's client coordinates (preserving settled sizes of self-sizing
+  controls such as `COMBOBOX` and integral-height `LISTBOX`) so externally moved
+  windows return on the next layout.
 - Focusing on a left press no longer scrolls ancestor scroll containers, and
   Tab focus, `ElementTree::focus()`, and `Element::scroll_into_view()` leave
   the scroll offset unchanged when the viewport already lies inside an element

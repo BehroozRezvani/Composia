@@ -324,7 +324,7 @@ void ElementAutomation::properties(Element& e, const ElementAccessibility* old) 
     }
     // Rich Edit remains attached when metadata is added or cleared. Publish the native
     // provider's effective value so clients see its fallback name when an override clears.
-    if ((!old || !e.accessibility()) && !dynamic_cast<TextBox*>(&e)) {
+    if ((!old || !e.accessibility()) && !e.hostsWindow_ && !dynamic_cast<TextBox*>(&e)) {
         return;
     }
     auto peer = simple(e);

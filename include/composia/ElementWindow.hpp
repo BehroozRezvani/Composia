@@ -110,6 +110,7 @@ private:
     void release_graphics_resources() noexcept final;
     std::weak_ptr<Element> titleBar_;
     winrt::com_ptr<struct ElementAutomation> automation_;
+    bool automationClosed_{};
     ElementTree tree_;
     CompositionWindowTarget target_;
     std::shared_ptr<DamageExpander> expandDamage_;

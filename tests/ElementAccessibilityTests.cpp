@@ -1,6 +1,8 @@
 #include <composia/Accessible.hpp>
 #include <composia/ElementAccessibility.hpp>
 #include <composia/ElementWindow.hpp>
+#include <composia/HostedWindow.hpp>
+#include <composia/NativeControl.hpp>
 #include <composia/ScopedSurfaceDraw.hpp>
 #include <composia/TextBox.hpp>
 #include <composia/TextLayout.hpp>
@@ -1310,6 +1312,402 @@ int relations(const testing::Options& options) {
     app.run();
     inspector.join();
     if (error) { std::rethrow_exception(error); }
+
+    // HostedWindow native controls and child ElementWindow panes must appear at their exact
+    // logical position in the UI Automation tree via IRawElementProviderHwndOverride.
+    {
+        auto root = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        auto firstBtn = std::make_shared<Row>(app, L"First", UIA_ButtonControlTypeId, L"first");
+        auto group = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        group->set_accessibility({.name = L"HostGroup", .automationId = L"host-group", .controlType = UIA_GroupControlTypeId});
+        auto groupBefore = std::make_shared<Row>(app, L"GroupBefore", UIA_ButtonControlTypeId, L"group-before");
+        auto groupAfter = std::make_shared<Row>(app, L"GroupAfter", UIA_ButtonControlTypeId, L"group-after");
+        auto lastBtn = std::make_shared<Row>(app, L"Last", UIA_ButtonControlTypeId, L"last");
+        root->add(firstBtn);
+        root->add(group);
+        root->add(lastBtn);
+
+        ElementWindow hostWin(app, L"Hosted UIA", 320, 280, root);
+        NativeControl nativeEdit(hostWin, L"EDIT", WS_TABSTOP | ES_AUTOHSCROLL, L"NativeField");
+        auto hostedEdit = std::make_shared<HostedWindow>(nativeEdit.hwnd());
+        hostedEdit->set_preferred_size({160, 28});
+        hostedEdit->set_accessibility({.name = L"HostEditLabel", .automationId = L"host-edit-id", .helpText = L"HostEditHelp"});
+
+        auto paneRoot = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        auto paneInner = std::make_shared<Row>(app, L"PaneInner", UIA_ButtonControlTypeId, L"pane-inner");
+        paneRoot->add(paneInner);
+        ElementWindow childPane(app, L"ChildPane", 160, 40, paneRoot, hostWin.hwnd());
+        auto hostedPane = std::make_shared<HostedWindow>(childPane.hwnd());
+        hostedPane->set_preferred_size({160, 40});
+
+        group->add(groupBefore);
+        group->add(hostedEdit);
+        group->add(hostedPane);
+        group->add(groupAfter);
+        const auto flush_host = [&] {
+            MSG msg{};
+            while (PeekMessageW(&msg, hostWin.hwnd(), 0xC000, 0xFFFF, PM_REMOVE)) {
+                DispatchMessageW(&msg);
+            }
+            UpdateWindow(hostWin.hwnd());
+        };
+        hostWin.show(SW_SHOWNOACTIVATE);
+        flush_host();
+
+        // Direct provider check: GetOverrideProviderForHwnd returns override for hosted HWNDs
+        // and null for unhosted or collapsed/hidden ones.
+        SendMessageW(hostWin.hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
+        const auto rootOverride = wil::com_ptr<IRawElementProviderSimple>{hostWin.automation_provider()}
+            .query<IRawElementProviderHwndOverride>();
+        wil::com_ptr<IRawElementProviderSimple> editOverride;
+        THROW_IF_FAILED(rootOverride->GetOverrideProviderForHwnd(nativeEdit.hwnd(), editOverride.put()));
+        require(!!editOverride, "GetOverrideProviderForHwnd returned null for visible HostedWindow");
+
+        const auto hostHwnd = hostWin.hwnd();
+        const auto editHwnd = nativeEdit.hwnd();
+        wil::unique_event collapsedDone, restoredDone;
+        collapsedDone.create();
+        restoredDone.create();
+        std::exception_ptr hostedErr;
+        std::jthread walkerThread([&] {
+            try {
+                winrt::init_apartment(winrt::apartment_type::multi_threaded);
+                const auto uninit = wil::scope_exit([] { winrt::uninit_apartment(); });
+                wil::com_ptr<IUIAutomation> uia;
+                THROW_IF_FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER,
+                                                 IID_PPV_ARGS(uia.put())));
+                wil::com_ptr<IUIAutomationTreeWalker> walker;
+                THROW_IF_FAILED(uia->get_ControlViewWalker(walker.put()));
+                Node pane;
+                THROW_IF_FAILED(uia->ElementFromHandle(hostHwnd, pane.put()));
+
+                const auto child_info = [&](IUIAutomationElement* parent) {
+                    std::vector<std::pair<CONTROLTYPEID, std::wstring>> items;
+                    Node cur;
+                    THROW_IF_FAILED(walker->GetFirstChildElement(parent, cur.put()));
+                    while (cur) {
+                        CONTROLTYPEID type{};
+                        wil::unique_bstr name;
+                        THROW_IF_FAILED(cur->get_CurrentControlType(&type));
+                        THROW_IF_FAILED(cur->get_CurrentName(name.put()));
+                        items.emplace_back(type, name ? name.get() : L"");
+                        Node next;
+                        THROW_IF_FAILED(walker->GetNextSiblingElement(cur.get(), next.put()));
+                        cur = std::move(next);
+                    }
+                    return items;
+                };
+                const auto child_names = [&](IUIAutomationElement* parent) {
+                    std::vector<std::wstring> names;
+                    for (const auto& [type, name] : child_info(parent)) {
+                        if (type != UIA_TitleBarControlTypeId) { names.push_back(name); }
+                    }
+                    return names;
+                };
+                const auto topItems = child_info(pane.get());
+                std::vector<std::pair<CONTROLTYPEID, std::wstring>> topContent;
+                for (const auto& item : topItems) {
+                    if (item.first != UIA_TitleBarControlTypeId) { topContent.push_back(item); }
+                }
+                const std::vector<std::pair<CONTROLTYPEID, std::wstring>> expectedTop{
+                    {UIA_ButtonControlTypeId, L"First"},
+                    {UIA_GroupControlTypeId, L"HostGroup"},
+                    {UIA_ButtonControlTypeId, L"Last"},
+                };
+                if (topContent != expectedTop) {
+                    std::string msg = "HostedWindow child HWNDs were hoisted out of retained tree order at root:";
+                    for (const auto& [type, name] : topContent) {
+                        msg += " (" + std::to_string(type) + ")";
+                    }
+                    require(false, msg.c_str());
+                }
+
+                auto hostGroup = find(uia.get(), pane.get(), UIA_AutomationIdPropertyId, L"host-group");
+                Node c1, c2, c3, c4, c5;
+                THROW_IF_FAILED(walker->GetFirstChildElement(hostGroup.get(), c1.put()));
+                THROW_IF_FAILED(walker->GetNextSiblingElement(c1.get(), c2.put()));
+                THROW_IF_FAILED(walker->GetNextSiblingElement(c2.get(), c3.put()));
+                THROW_IF_FAILED(walker->GetNextSiblingElement(c3.get(), c4.put()));
+                THROW_IF_FAILED(walker->GetNextSiblingElement(c4.get(), c5.put()));
+                require(c1 && c2 && c3 && c4 && !c5, "HostGroup child count mismatch");
+
+                wil::unique_bstr n1, n2, id2, help2, n4;
+                CONTROLTYPEID t2{};
+                THROW_IF_FAILED(c1->get_CurrentName(n1.put()));
+                THROW_IF_FAILED(c2->get_CurrentName(n2.put()));
+                THROW_IF_FAILED(c2->get_CurrentAutomationId(id2.put()));
+                THROW_IF_FAILED(c2->get_CurrentHelpText(help2.put()));
+                THROW_IF_FAILED(c2->get_CurrentControlType(&t2));
+                THROW_IF_FAILED(c4->get_CurrentName(n4.put()));
+                auto valPat = pattern<IUIAutomationValuePattern>(c2.get(), UIA_ValuePatternId);
+                wil::unique_bstr editVal;
+                THROW_IF_FAILED(valPat->get_CurrentValue(editVal.put()));
+                require(n1 && std::wstring_view{n1.get()} == L"GroupBefore" &&
+                        n2 && std::wstring_view{n2.get()} == L"HostEditLabel" &&
+                        id2 && std::wstring_view{id2.get()} == L"host-edit-id" &&
+                        help2 && std::wstring_view{help2.get()} == L"HostEditHelp" &&
+                        t2 == UIA_EditControlTypeId && editVal && std::wstring_view{editVal.get()} == L"NativeField" &&
+                        n4 && std::wstring_view{n4.get()} == L"GroupAfter",
+                    "Hosted native EDIT was out of order or lost native/element UIA properties");
+
+                // Hosted child ElementWindow pane keeps its own retained child subtree.
+                const auto paneChildren = child_names(c3.get());
+                require(paneChildren == std::vector<std::wstring>{L"PaneInner"},
+                    "Hosted child ElementWindow pane lost its UIA children");
+
+                // Backward walk and GetParentElement from native EDIT match logical HostGroup.
+                Node backFrom4, parentOfEdit;
+                THROW_IF_FAILED(walker->GetLastChildElement(hostGroup.get(), backFrom4.put()));
+                same(uia.get(), backFrom4.get(), c4.get(), "LastChild of HostGroup mismatch");
+                THROW_IF_FAILED(walker->GetParentElement(c2.get(), parentOfEdit.put()));
+                same(uia.get(), parentOfEdit.get(), hostGroup.get(), "Hosted native EDIT parent mismatch");
+
+                // ElementFromHandle on the native EDIT also resolves inside HostGroup.
+                Node fromHwnd, fromHwndParent;
+                THROW_IF_FAILED(uia->ElementFromHandle(editHwnd, fromHwnd.put()));
+                THROW_IF_FAILED(walker->GetParentElement(fromHwnd.get(), fromHwndParent.put()));
+                same(uia.get(), fromHwndParent.get(), hostGroup.get(), "ElementFromHandle(editHwnd) escaped HostGroup");
+
+                // Collapsing the HostedWindow hides it and removes it from HostGroup's UIA children.
+                require(app.post([&] {
+                    hostedEdit->set_collapsed(true);
+                    flush_host();
+                    collapsedDone.SetEvent();
+                }), "Post HostedWindow collapse");
+                require(WaitForSingleObject(collapsedDone.get(), 5000) == WAIT_OBJECT_0, "Collapse timed out");
+                Node k1, k2, k3, k4;
+                THROW_IF_FAILED(walker->GetFirstChildElement(hostGroup.get(), k1.put()));
+                THROW_IF_FAILED(walker->GetNextSiblingElement(k1.get(), k2.put()));
+                THROW_IF_FAILED(walker->GetNextSiblingElement(k2.get(), k3.put()));
+                THROW_IF_FAILED(walker->GetNextSiblingElement(k3.get(), k4.put()));
+                require(k1 && k2 && k3 && !k4, "Collapsed HostedWindow stayed in UIA children");
+                same(uia.get(), k2.get(), c3.get(), "Skipping collapsed HostedWindow did not reach hosted pane");
+
+                require(app.post([&] {
+                    hostedEdit->set_collapsed(false);
+                    flush_host();
+                    editOverride.reset();
+                    THROW_IF_FAILED(rootOverride->GetOverrideProviderForHwnd(nativeEdit.hwnd(), editOverride.put()));
+                    require(!!editOverride, "GetOverrideProviderForHwnd returned null after restore");
+                    restoredDone.SetEvent();
+                }), "Post HostedWindow restore");
+                require(WaitForSingleObject(restoredDone.get(), 5000) == WAIT_OBJECT_0, "Restore timed out");
+                Node r1, r2;
+                THROW_IF_FAILED(walker->GetFirstChildElement(hostGroup.get(), r1.put()));
+                THROW_IF_FAILED(walker->GetNextSiblingElement(r1.get(), r2.put()));
+                CONTROLTYPEID rt2{};
+                THROW_IF_FAILED(r2->get_CurrentControlType(&rt2));
+                require(rt2 == UIA_EditControlTypeId, "Restored HostedWindow did not return to its UIA slot");
+            } catch (...) { hostedErr = std::current_exception(); }
+            PostMessageW(hostHwnd, WM_CLOSE, 0, 0);
+        });
+        app.run();
+        walkerThread.join();
+        if (hostedErr) { std::rethrow_exception(hostedErr); }
+        // Disconnected override provider must fail cleanly after window closure.
+        wil::unique_variant v;
+        require(editOverride->GetPropertyValue(UIA_NamePropertyId, v.addressof()) == static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE),
+            "HostedWindow override provider survived host window teardown");
+
+        // Reentrant removal of a sole-owned HostedWindow during disconnect()'s lastFocus release
+        // must not leave a retained hosted override provider dereferencing a freed element.
+        {
+            struct ReentrantFocusPeer final : IRawElementProviderSimple {
+                std::atomic<ULONG> refs{1};
+                std::atomic<bool> armed{};
+                DWORD uiThread{};
+                std::function<void()> onRelease;
+                ReentrantFocusPeer(DWORD thread, std::function<void()> fn) : uiThread(thread), onRelease(std::move(fn)) {}
+                HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) noexcept override {
+                    if (!out) { return E_POINTER; }
+                    if (riid == IID_IUnknown || riid == __uuidof(IRawElementProviderSimple)) {
+                        *out = static_cast<IRawElementProviderSimple*>(this);
+                        AddRef();
+                        return S_OK;
+                    }
+                    *out = nullptr;
+                    return E_NOINTERFACE;
+                }
+                ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++refs; }
+                ULONG STDMETHODCALLTYPE Release() noexcept override {
+                    if (GetCurrentThreadId() == uiThread && armed.exchange(false)) {
+                        if (onRelease) { onRelease(); }
+                    }
+                    const auto left = --refs;
+                    if (!left) { delete this; }
+                    return left;
+                }
+                HRESULT STDMETHODCALLTYPE get_ProviderOptions(ProviderOptions* out) noexcept override {
+                    if (!out) { return E_POINTER; }
+                    *out = ProviderOptions(ProviderOptions_ServerSideProvider | ProviderOptions_UseComThreading);
+                    return S_OK;
+                }
+                HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID, IUnknown** out) noexcept override {
+                    if (!out) { return E_POINTER; }
+                    *out = nullptr;
+                    return S_OK;
+                }
+                HRESULT STDMETHODCALLTYPE GetPropertyValue(PROPERTYID, VARIANT* out) noexcept override {
+                    if (!out) { return E_POINTER; }
+                    VariantInit(out);
+                    return S_OK;
+                }
+                HRESULT STDMETHODCALLTYPE get_HostRawElementProvider(IRawElementProviderSimple** out) noexcept override {
+                    if (!out) { return E_POINTER; }
+                    *out = nullptr;
+                    return S_OK;
+                }
+            };
+            auto tdRoot = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+            auto tdFocus = std::make_shared<Row>(app, L"FocusHost", UIA_ListControlTypeId, L"focus-host");
+            tdFocus->set_focusable(true);
+            bool detachProbed{};
+            IRawElementProviderSimple* providerDuringDetach{};
+            struct DetachProbe final : Element {
+                std::function<void()> onDetach;
+                void on_detaching() noexcept override {
+                    if (onDetach) { onDetach(); }
+                }
+            };
+            auto tdDetachProbe = std::make_shared<DetachProbe>();
+            auto tdWin = std::make_unique<ElementWindow>(app, L"Hosted Teardown Reentry", 240, 160, tdRoot);
+            auto* tdWinRaw = tdWin.get();
+            tdDetachProbe->onDetach = [&] {
+                detachProbed = true;
+                SendMessageW(tdWinRaw->hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
+                providerDuringDetach = tdWinRaw->automation_provider();
+            };
+            const auto tdEditHwnd = CreateWindowExW(0, L"EDIT", L"Transient", WS_CHILD | WS_TABSTOP,
+                0, 0, 120, 28, tdWinRaw->hwnd(), nullptr, GetModuleHandleW(nullptr), nullptr);
+            THROW_LAST_ERROR_IF_NULL(tdEditHwnd);
+            auto tdHosted = std::make_shared<HostedWindow>(tdEditHwnd);
+            tdHosted->set_preferred_size({120, 28});
+            tdHosted->set_accessibility({.name = L"TransientHosted"});
+            auto* tdHostedRaw = tdHosted.get();
+            tdRoot->add(tdFocus);
+            tdRoot->add(tdHosted);
+            tdRoot->add(tdDetachProbe);
+            tdHosted.reset(); // Tree now holds the sole owning reference.
+
+            wil::com_ptr<IRawElementProviderSimple> retainedOverride;
+            wil::com_ptr<IRawElementProviderSimple> rootDuringTeardown;
+            wil::com_ptr<ReentrantFocusPeer> focusPeer;
+            IRawElementProviderSimple* originalRoot{};
+            bool peerCreated{}, reentered{};
+            HRESULT queryHr = S_OK;
+            auto focusDesc = *tdFocus->accessibility();
+            ElementAccessibility::Selection sel{};
+            sel.current = [&]() -> wil::com_ptr<IRawElementProviderSimple> {
+                peerCreated = true;
+                wil::com_ptr<ReentrantFocusPeer> peer;
+                peer.attach(new ReentrantFocusPeer(GetCurrentThreadId(), [&] {
+                    reentered = true;
+                    // Destroy the sole-owned HostedWindow while disconnect() is releasing lastFocus
+                    // (while both HWNDs are still open), then query the retained hosted override provider
+                    // and send a reentrant WM_GETOBJECT to verify no fresh root attaches during teardown.
+                    if (tdHostedRaw->parent() == tdRoot.get()) { tdRoot->remove(*tdHostedRaw); }
+                    wil::unique_variant out;
+                    queryHr = retainedOverride->GetPropertyValue(UIA_NamePropertyId, out.addressof());
+                    SendMessageW(tdWinRaw->hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
+                    rootDuringTeardown = tdWinRaw->automation_provider();
+                }));
+                focusPeer = peer;
+                return peer;
+            };
+            focusDesc.selection = std::move(sel);
+            tdFocus->set_accessibility(std::move(focusDesc));
+
+            tdWin->show(SW_SHOWNORMAL);
+            tdWin->elements().focus(nullptr);
+            MSG msg{};
+            while (PeekMessageW(&msg, tdWin->hwnd(), 0xC000, 0xFFFF, PM_REMOVE)) { DispatchMessageW(&msg); }
+            UpdateWindow(tdWin->hwnd());
+            SendMessageW(tdWin->hwnd(), WM_GETOBJECT, 0, UiaRootObjectId);
+            originalRoot = tdWin->automation_provider();
+            const auto tdRootOverride = wil::com_ptr<IRawElementProviderSimple>{originalRoot}
+                .query<IRawElementProviderHwndOverride>();
+            THROW_IF_FAILED(tdRootOverride->GetOverrideProviderForHwnd(tdEditHwnd, retainedOverride.put()));
+            require(!!retainedOverride, "GetOverrideProviderForHwnd returned null in teardown reentry test");
+
+            // Connect a UIA listener so UiaClientsAreListening() is true and lastFocus is populated,
+            // then destroy tdWin via ~ElementWindow() so disconnect() releases lastFocus while HWNDs are open.
+            wil::unique_event focusedDone;
+            focusedDone.create();
+            std::exception_ptr tdErr;
+            const auto tdHwnd = tdWin->hwnd();
+
+            std::jthread listener([&] {
+                try {
+                    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+                    const auto uninit = wil::scope_exit([] { winrt::uninit_apartment(); });
+                    {
+                        wil::com_ptr<IUIAutomation> uia;
+                        THROW_IF_FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER,
+                                                         IID_PPV_ARGS(uia.put())));
+                        struct FocusWatcher : winrt::implements<FocusWatcher, IUIAutomationFocusChangedEventHandler> {
+                            HRESULT STDMETHODCALLTYPE HandleFocusChangedEvent(IUIAutomationElement*) noexcept override {
+                                return S_OK;
+                            }
+                        };
+                        auto rec = winrt::make_self<FocusWatcher>();
+                        THROW_IF_FAILED(uia->AddFocusChangedEventHandler(nullptr, rec.get()));
+                        Node tdNode;
+                        THROW_IF_FAILED(uia->ElementFromHandle(tdHwnd, tdNode.put()));
+                        require(app.post([&] {
+                            require(tdWin->focus_element(*tdFocus), "Focus tdFocus");
+                            focusedDone.SetEvent();
+                        }), "Post focus tdFocus");
+                        require(WaitForSingleObject(focusedDone.get(), 5000) == WAIT_OBJECT_0,
+                            "Focus tdFocus timed out");
+                        THROW_IF_FAILED(uia->RemoveFocusChangedEventHandler(rec.get()));
+                    }
+                    require(app.post([&] {
+                        if (focusPeer) { focusPeer->armed.store(true); }
+                        tdWin.reset();
+                        if (focusPeer) {
+                            focusPeer->armed.store(false);
+                            focusPeer->onRelease = {};
+                            UiaDisconnectProvider(focusPeer.get());
+                        }
+                        focusPeer.reset();
+                        PostQuitMessage(0);
+                    }), "Post tdWin destroy");
+                } catch (...) {
+                    tdErr = std::current_exception();
+                    (void)app.post([&] {
+                        tdWin.reset();
+                        if (focusPeer) {
+                            focusPeer->armed.store(false);
+                            focusPeer->onRelease = {};
+                            UiaDisconnectProvider(focusPeer.get());
+                        }
+                        focusPeer.reset();
+                        PostQuitMessage(0);
+                    });
+                }
+            });
+            app.run();
+            listener.join();
+            if (tdErr) { std::rethrow_exception(tdErr); }
+            require(peerCreated && reentered && queryHr == static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE),
+                "Hosted override provider remained active during reentrant disconnect()");
+            require(rootDuringTeardown.get() == originalRoot,
+                "Reentrant WM_GETOBJECT during disconnect() attached a replacement automation root");
+            require(detachProbed && providerDuringDetach == nullptr,
+                "WM_GETOBJECT after disconnect() during on_detaching() reattached an automation root");
+            if (rootDuringTeardown) {
+                wil::unique_variant vRoot;
+                require(rootDuringTeardown->GetPropertyValue(UIA_NamePropertyId, vRoot.addressof()) ==
+                            static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE),
+                    "Automation root seen during disconnect() stayed active after ~ElementWindow()");
+                wil::com_ptr<IRawElementProviderFragment> fragChild;
+                require(rootDuringTeardown.query<IRawElementProviderFragment>()->Navigate(
+                            NavigateDirection_FirstChild, fragChild.put()) ==
+                            static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE),
+                    "Automation root Navigate succeeded after ~ElementWindow()");
+            }
+        }
+    }
     return 0;
 }
 

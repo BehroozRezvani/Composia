@@ -7,10 +7,31 @@
 
 namespace composia {
 
+class HostedWindow;
+
 // A UI-thread fragment root. UI Automation marshals requests to the owning STA.
 struct ElementAutomation
     : winrt::implements<ElementAutomation, IRawElementProviderSimple, IRawElementProviderFragment,
-                        IRawElementProviderFragmentRoot, IRawElementProviderAdviseEvents, winrt::non_agile> {
+                        IRawElementProviderFragmentRoot, IRawElementProviderAdviseEvents,
+                        IRawElementProviderHwndOverride, winrt::non_agile> {
+    struct HostedProvider
+        : winrt::implements<HostedProvider, IRawElementProviderSimple, IRawElementProviderFragment, winrt::non_agile> {
+        HostedProvider(HostedWindow& e, ElementWindow& w) : element(&e), window(w) {}
+        HostedWindow* element;
+        ElementWindow& window;
+
+        [[nodiscard]] HWND live_hwnd() const noexcept;
+        HRESULT STDMETHODCALLTYPE get_ProviderOptions(ProviderOptions*) noexcept override;
+        HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID, IUnknown**) noexcept override;
+        HRESULT STDMETHODCALLTYPE GetPropertyValue(PROPERTYID, VARIANT*) noexcept override;
+        HRESULT STDMETHODCALLTYPE get_HostRawElementProvider(IRawElementProviderSimple**) noexcept override;
+        HRESULT STDMETHODCALLTYPE Navigate(NavigateDirection, IRawElementProviderFragment**) noexcept override;
+        HRESULT STDMETHODCALLTYPE GetRuntimeId(SAFEARRAY**) noexcept override;
+        HRESULT STDMETHODCALLTYPE get_BoundingRectangle(UiaRect*) noexcept override;
+        HRESULT STDMETHODCALLTYPE GetEmbeddedFragmentRoots(SAFEARRAY**) noexcept override;
+        HRESULT STDMETHODCALLTYPE SetFocus() noexcept override;
+        HRESULT STDMETHODCALLTYPE get_FragmentRoot(IRawElementProviderFragmentRoot**) noexcept override;
+    };
     explicit ElementAutomation(ElementWindow& w) : window(&w) {}
     static void attach(ElementWindow&);
     static void disconnect(ElementWindow&) noexcept;
@@ -37,6 +58,7 @@ struct ElementAutomation
     static std::vector<Element*> selected_items(Element&);
     static void reconcile_selection(Element& parent, Element* added = nullptr);
     std::unordered_map<Element*, winrt::com_ptr<ElementProvider>> nodes;
+    std::unordered_map<Element*, winrt::com_ptr<HostedProvider>> hostedNodes;
     ElementWindow* window;
     bool geometryDirty{};
     bool refreshing{};
@@ -67,5 +89,6 @@ struct ElementAutomation
     HRESULT STDMETHODCALLTYPE ElementProviderFromPoint(double, double,
                                                        IRawElementProviderFragment**) noexcept override;
     HRESULT STDMETHODCALLTYPE GetFocus(IRawElementProviderFragment**) noexcept override;
+    HRESULT STDMETHODCALLTYPE GetOverrideProviderForHwnd(HWND, IRawElementProviderSimple**) noexcept override;
 };
 }

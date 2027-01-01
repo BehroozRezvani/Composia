@@ -415,6 +415,70 @@ int hosted(const testing::Options& options) {
         require(shown() && r.left == 0 && r.top == px(50) && r.right == window.client_pixels().cx &&
             r.bottom == px(90) && !visible_part(), "Hosted window placement");
 
+        // Moving or resizing the child HWND externally must be corrected on the next layout.
+        THROW_IF_WIN32_BOOL_FALSE(SetWindowPos(edit.hwnd(), nullptr, 30, 120, 40, 20, SWP_NOZORDER | SWP_NOACTIVATE));
+        require(placed().left == 30 && placed().top == 120, "External SetWindowPos did not move the child HWND");
+        host->invalidate_measure();
+        flush(window);
+        r = placed();
+        require(shown() && r.left == 0 && r.top == px(50) && r.right == window.client_pixels().cx &&
+            r.bottom == px(90), "Next layout did not move an externally moved HostedWindow back");
+
+        // Self-sizing controls (COMBOBOX) choose their own height; idle repaints must not
+        // re-place them or close an open dropdown, and mirrored hosts must not re-place idly.
+        {
+            struct PosCounter {
+                int count{};
+                static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) noexcept {
+                    if (msg == WM_WINDOWPOSCHANGING) { ++reinterpret_cast<PosCounter*>(data)->count; }
+                    return DefSubclassProc(hwnd, msg, w, l);
+                }
+            };
+            auto comboRoot = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+            ElementWindow comboWin{app, L"ComboHost", 260, 180, comboRoot};
+            NativeControl combo{comboWin, L"COMBOBOX", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP};
+            SendMessageW(combo.hwnd(), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"One"));
+            SendMessageW(combo.hwnd(), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Two"));
+            SendMessageW(combo.hwnd(), CB_SETCURSEL, 0, 0);
+            auto hostedCombo = std::make_shared<HostedWindow>(combo.hwnd());
+            hostedCombo->set_preferred_size({160, 48});
+            comboRoot->add(hostedCombo);
+            comboWin.show(SW_SHOWNOACTIVATE);
+            flush(comboWin);
+            PosCounter comboMoves;
+            THROW_IF_WIN32_BOOL_FALSE(SetWindowSubclass(combo.hwnd(), PosCounter::proc, 77, reinterpret_cast<DWORD_PTR>(&comboMoves)));
+            const auto unsubCombo = wil::scope_exit([&] { RemoveWindowSubclass(combo.hwnd(), PosCounter::proc, 77); });
+            SendMessageW(combo.hwnd(), CB_SHOWDROPDOWN, TRUE, 0);
+            require(SendMessageW(combo.hwnd(), CB_GETDROPPEDSTATE, 0, 0) != FALSE, "Combo dropdown did not open");
+            comboMoves.count = 0;
+            comboRoot->invalidate();
+            flush(comboWin);
+            comboRoot->invalidate();
+            flush(comboWin);
+            require(comboMoves.count == 0 && SendMessageW(combo.hwnd(), CB_GETDROPPEDSTATE, 0, 0) != FALSE,
+                "Idle repaints re-placed a self-sizing COMBOBOX or closed its open dropdown");
+            SendMessageW(combo.hwnd(), CB_SHOWDROPDOWN, FALSE, 0);
+
+            auto rtlRoot = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+            Window::Options rtlOpts{};
+            rtlOpts.extendedStyle = WS_EX_LAYOUTRTL;
+            ElementWindow rtlWin{app, L"MirroredHost", 260, 120, rtlRoot, rtlOpts};
+            NativeControl rtlEdit{rtlWin, L"EDIT", WS_TABSTOP};
+            auto hostedRtl = std::make_shared<HostedWindow>(rtlEdit.hwnd());
+            hostedRtl->set_preferred_size({120, 32});
+            rtlRoot->add(hostedRtl);
+            rtlWin.show(SW_SHOWNOACTIVATE);
+            flush(rtlWin);
+            PosCounter rtlMoves;
+            THROW_IF_WIN32_BOOL_FALSE(SetWindowSubclass(rtlEdit.hwnd(), PosCounter::proc, 78, reinterpret_cast<DWORD_PTR>(&rtlMoves)));
+            const auto unsubRtl = wil::scope_exit([&] { RemoveWindowSubclass(rtlEdit.hwnd(), PosCounter::proc, 78); });
+            rtlRoot->invalidate();
+            flush(rtlWin);
+            rtlRoot->invalidate();
+            flush(rtlWin);
+            require(rtlMoves.count == 0, "Idle updates repeatedly re-placed a HostedWindow in a mirrored host");
+        }
+
         scroll->set_scroll_offset(40);
         flush(window);
         r = placed();

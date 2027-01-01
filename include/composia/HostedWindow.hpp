@@ -49,8 +49,8 @@ private:
     void on_detaching() noexcept override;
 
     HWND window_{};
-    RECT placed_{}, clip_{};
-    bool clipped_{}, tabbing_{};
+    RECT placed_{}, settled_{}, clip_{};
+    bool hasSettled_{}, clipped_{}, tabbing_{};
 };
 
 }

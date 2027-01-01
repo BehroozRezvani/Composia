@@ -1,10 +1,100 @@
 #include "ElementAutomation.hpp"
 #include "TextBoxHost.hpp"
+#include <composia/HostedWindow.hpp>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
 namespace composia {
+HWND ElementAutomation::HostedProvider::live_hwnd() const noexcept {
+    if (!element || !window.hwnd() || element->host_window() != &window) { return nullptr; }
+    const auto hwnd = element->hwnd();
+    return hwnd && IsWindow(hwnd) && GetParent(hwnd) == window.hwnd() &&
+        (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0 ? hwnd : nullptr;
+}
+HRESULT ElementAutomation::HostedProvider::get_ProviderOptions(ProviderOptions* out) noexcept {
+    if (!out) { return E_POINTER; }
+    *out = ProviderOptions(ProviderOptions_ServerSideProvider | ProviderOptions_UseComThreading |
+                           ProviderOptions_OverrideProvider);
+    return S_OK;
+}
+HRESULT ElementAutomation::HostedProvider::GetPatternProvider(PATTERNID, IUnknown** out) noexcept {
+    if (!out) { return E_POINTER; }
+    *out = nullptr;
+    return live_hwnd() ? S_OK : UIA_E_ELEMENTNOTAVAILABLE;
+}
+HRESULT ElementAutomation::HostedProvider::GetPropertyValue(PROPERTYID id, VARIANT* out) noexcept {
+    if (!out) { return E_POINTER; }
+    VariantInit(out);
+    if (!live_hwnd()) { return UIA_E_ELEMENTNOTAVAILABLE; }
+    if (const auto* a = element->accessibility()) {
+        const auto text = [&](const std::wstring& s) -> HRESULT {
+            if (s.empty()) { return S_OK; }
+            auto bstr = SysAllocStringLen(s.data(), static_cast<UINT>(s.size()));
+            if (!bstr) { return E_OUTOFMEMORY; }
+            out->vt = VT_BSTR;
+            out->bstrVal = bstr;
+            return S_OK;
+        };
+        if (id == UIA_NamePropertyId) { return text(a->name); }
+        if (id == UIA_AutomationIdPropertyId) { return text(a->automationId); }
+        if (id == UIA_HelpTextPropertyId) { return text(a->helpText); }
+    }
+    return S_OK;
+}
+HRESULT ElementAutomation::HostedProvider::get_HostRawElementProvider(IRawElementProviderSimple** out) noexcept {
+    if (!out) { return E_POINTER; }
+    *out = nullptr;
+    const auto hwnd = live_hwnd();
+    return hwnd ? UiaHostProviderFromHwnd(hwnd, out) : UIA_E_ELEMENTNOTAVAILABLE;
+}
+HRESULT ElementAutomation::HostedProvider::Navigate(NavigateDirection dir, IRawElementProviderFragment** out) noexcept {
+    if (!out) { return E_POINTER; }
+    *out = nullptr;
+    if (!live_hwnd()) { return UIA_E_ELEMENTNOTAVAILABLE; }
+    if (dir == NavigateDirection_FirstChild || dir == NavigateDirection_LastChild) { return S_OK; }
+    return ElementAutomation::navigate(window, element, dir, out);
+}
+HRESULT ElementAutomation::HostedProvider::GetRuntimeId(SAFEARRAY** out) noexcept {
+    if (!out) { return E_POINTER; }
+    *out = nullptr;
+    return live_hwnd() ? S_OK : UIA_E_ELEMENTNOTAVAILABLE;
+}
+HRESULT ElementAutomation::HostedProvider::get_BoundingRectangle(UiaRect* out) noexcept {
+    if (!out) { return E_POINTER; }
+    *out = {};
+    RECT r{};
+    const auto hwnd = live_hwnd();
+    if (!hwnd || !GetWindowRect(hwnd, &r)) { return UIA_E_ELEMENTNOTAVAILABLE; }
+    *out = {double(r.left), double(r.top), double(r.right - r.left), double(r.bottom - r.top)};
+    return S_OK;
+}
+HRESULT ElementAutomation::HostedProvider::GetEmbeddedFragmentRoots(SAFEARRAY** out) noexcept {
+    if (!out) { return E_POINTER; }
+    *out = nullptr;
+    return live_hwnd() ? S_OK : UIA_E_ELEMENTNOTAVAILABLE;
+}
+HRESULT ElementAutomation::HostedProvider::SetFocus() noexcept {
+    if (!live_hwnd()) { return UIA_E_ELEMENTNOTAVAILABLE; }
+    if (!element->enabled()) { return UIA_E_ELEMENTNOTENABLED; }
+    try {
+        const Window::DispatchScope dispatch{&window};
+        const auto keep = window.elements().reference(element);
+        const bool focused = window.focus_element(*element);
+        if (!element) { return UIA_E_ELEMENTNOTAVAILABLE; }
+        return focused ? S_OK : UIA_E_INVALIDOPERATION;
+    }
+    CATCH_RETURN();
+}
+HRESULT ElementAutomation::HostedProvider::get_FragmentRoot(IRawElementProviderFragmentRoot** out) noexcept {
+    if (!out) { return E_POINTER; }
+    *out = nullptr;
+    if (!live_hwnd() || !window.automation_ || window.automation_provider() != window.automation_.get()) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    return window.automation_->QueryInterface(IID_PPV_ARGS(out));
+}
+
 namespace {
 // UIA advises the fragment root for subscriptions on descendants. Even a
 // client reading only TextPattern can make UiaClientsAreListening return true.
@@ -29,6 +119,7 @@ HRESULT ElementAutomation::AdviseEventRemoved(EVENTID event, SAFEARRAY* ids) noe
 
 
 void ElementAutomation::attach(ElementWindow& w) {
+    if (w.automationClosed_) { return; }
     if (!w.automation_provider()) {
         if (!w.automation_) {
             w.automation_ = winrt::make_self<ElementAutomation>(w);
@@ -37,16 +128,18 @@ void ElementAutomation::attach(ElementWindow& w) {
     }
 }
 void ElementAutomation::disconnect(ElementWindow& w) noexcept {
+    w.automationClosed_ = true;
     if (auto root = std::move(w.automation_)) {
         root->window = nullptr;
-        root->lastFocus.reset();
+        for (auto& [element, peer] : root->nodes) { peer->element = nullptr; }
+        for (auto& [element, peer] : root->hostedNodes) { peer->element = nullptr; }
         root->structureDirty.clear();
         root->rootStructureDirty = false;
-        for (auto& [element, peer] : root->nodes) {
-            peer->element = nullptr;
-            UiaDisconnectProvider(peer.get());
-        }
+        root->lastFocus.reset();
+        for (auto& [element, peer] : root->nodes) { UiaDisconnectProvider(peer.get()); }
         root->nodes.clear();
+        for (auto& [element, peer] : root->hostedNodes) { UiaDisconnectProvider(peer.get()); }
+        root->hostedNodes.clear();
         UiaDisconnectProvider(root.get());
         if (w.automation_provider() == root.get()) {
             w.set_automation_provider(nullptr);
@@ -73,6 +166,13 @@ void ElementAutomation::menu_event(ElementWindow& w, EVENTID id) noexcept {
     } catch (...) { LOG_CAUGHT_EXCEPTION(); }
 }
 bool ElementAutomation::exposed(Element& e) noexcept {
+    if (e.hostsWindow_) {
+        const auto* hosted = static_cast<HostedWindow*>(&e);
+        const auto hwnd = hosted->hwnd();
+        const auto* w = e.host_window();
+        return hwnd && w && w->hwnd() && IsWindow(hwnd) && GetParent(hwnd) == w->hwnd() &&
+            (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0;
+    }
     return e.accessibility() || dynamic_cast<TextBox*>(&e);
 }
 
@@ -137,6 +237,16 @@ wil::com_ptr<IRawElementProviderSimple> ElementAutomation::simple(Element& e) {
     if (!w || !w->automation_ || w->automation_provider() != w->automation_.get()) {
         return {};
     }
+    if (e.hostsWindow_) {
+        if (!exposed(e)) { return {}; }
+        auto* hosted = static_cast<HostedWindow*>(&e);
+        auto& peers = w->automation_->hostedNodes;
+        auto it = peers.find(&e);
+        if (it == peers.end()) {
+            it = peers.emplace(&e, winrt::make_self<ElementAutomation::HostedProvider>(*hosted, *w)).first;
+        }
+        return it->second.get();
+    }
     if (auto* box = dynamic_cast<TextBox*>(&e)) {
         return box->host_->automation_provider();
     }
@@ -175,12 +285,22 @@ HRESULT ElementAutomation::navigate(ElementWindow& w, Element* from, NavigateDir
 }
 void ElementAutomation::detach(Element& e) noexcept {
     auto* w = e.host_window();
-    if (!w || !w->automation_) {
+    if (!w) {
         return;
     }
-    if (auto node = w->automation_->nodes.extract(&e)) {
+    const auto root = w->automation_;
+    if (!root) {
+        return;
+    }
+    auto node = root->nodes.extract(&e);
+    auto hosted = root->hostedNodes.extract(&e);
+    if (node) {
         node.mapped()->element = nullptr;
         UiaDisconnectProvider(node.mapped().get());
+    }
+    if (hosted) {
+        hosted.mapped()->element = nullptr;
+        UiaDisconnectProvider(hosted.mapped().get());
     }
 }
 void ElementAutomation::structure(Element& e, bool hostRoot) noexcept {
@@ -416,6 +536,30 @@ HRESULT ElementAutomation::GetFocus(IRawElementProviderFragment** out) noexcept 
         auto* owner = window->focused() ? window->elements().focused() : nullptr;
         auto target = owner ? focus_target(*owner) : nullptr;
         return target ? target->QueryInterface(IID_PPV_ARGS(out)) : S_OK;
+    }
+    CATCH_RETURN();
+}
+HRESULT ElementAutomation::GetOverrideProviderForHwnd(HWND hwnd, IRawElementProviderSimple** out) noexcept {
+    if (!out) {
+        return E_POINTER;
+    }
+    *out = nullptr;
+    if (!window) { return UIA_E_ELEMENTNOTAVAILABLE; }
+    if (!window->hwnd() || !hwnd) { return S_OK; }
+    try {
+        for (auto* hosted : window->elements().hosted_) {
+            if (hosted->hwnd() != hwnd) { continue; }
+            bool collapsed{};
+            for (const Element* p = hosted; p; p = p->parent()) {
+                if (p->collapsed()) { collapsed = true; break; }
+            }
+            if (!collapsed && exposed(*hosted)) {
+                auto peer = simple(*hosted);
+                *out = peer.detach();
+            }
+            return S_OK;
+        }
+        return S_OK;
     }
     CATCH_RETURN();
 }
