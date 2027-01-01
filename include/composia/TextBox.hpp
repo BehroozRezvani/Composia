@@ -119,6 +119,7 @@ private:
     bool on_pointer(const PointerEvent&) override;
     void on_capture_lost() noexcept override;
     bool on_key(const KeyEvent&) override;
+    bool accepts_ime() const noexcept override;
     void on_focus_changed(bool) override;
     void on_hover_changed(bool) override { if (painter_) { invalidate(); } }
     void on_detaching() noexcept override;

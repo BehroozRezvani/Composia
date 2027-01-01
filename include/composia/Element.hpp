@@ -210,9 +210,16 @@ protected:
     // WM_CHAR, supporting WM_UNICHAR, and dropping control characters including 0x7F and
     // unpaired surrogates).
     virtual bool on_text_input(std::wstring_view) { return false; }
+    // True if an ElementWindow should keep the Windows input method enabled while this element
+    // holds keyboard focus (such as an editable TextBox or a custom text editor). Controls that
+    // use on_text_input only for type-ahead leave this false so single-key shortcuts and type-ahead
+    // still receive virtual keys under CJK input methods. Call update_ime() if this changes while focused.
+    [[nodiscard]] virtual bool accepts_ime() const noexcept { return false; }
+    void update_ime() noexcept;
 
 private:
     friend class ElementTree;
+    friend class ElementWindow;
     friend class HostedWindow;
     friend class HostedVisual;
     friend struct ElementAutomation;
@@ -324,6 +331,7 @@ private:
     Element* find_focus(Element* from, bool backwards, bool wrap, bool inclusive);
     bool focus_impl(Element*, bool scroll);
     bool scroll_into_view(Element&);
+    void remove_child(Element& parent, Element& child);
     void change_focus(Element*);
     void lose_focus();
     // Moves each hosted window and visual to its element's place in the window, after layout.

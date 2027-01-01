@@ -288,6 +288,7 @@ bool ElementTree::focus_impl(Element* element, bool scroll) {
 
 void ElementTree::change_focus(Element* element) {
     if (focused_ == element) { return; }
+    const Window::DispatchScope dispatch{ownerWindow_};
     ++focusRevision_;
     const auto previous = reference(focused_), next = reference(element);
     focused_ = element;
@@ -306,6 +307,10 @@ void ElementTree::change_focus(Element* element) {
     if (windowReleased_ && element) {
         if (focused_ == element) { focused_ = nullptr; }
         return;
+    }
+    if (window_ && focused_ == element) {
+        window_->sync_ime();
+        if (windowReleased_ || focused_ != element) { return; }
     }
     if (next && focused_ == element) { next->invalidate(); next->on_focus_changed(true); }
     if (window_ && window_->focused()) { ElementAutomation::focus_changed(*window_); }

@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <commctrl.h>
+#include <imm.h>
 #include <UIAutomationCore.h>
 #include <optional>
 #include <stdexcept>
@@ -2629,6 +2630,204 @@ int unhandled_keys(const testing::Options& options) {
         });
         THROW_IF_WIN32_BOOL_FALSE(PostMessageW(window.hwnd(), WM_KEYDOWN, 'Q', 1));
         require(app.run() == 0 && commands == 1 && !window.hwnd(), "A shortcut could not close its window");
+    }
+    // IME association follows focus: disabled for non-text elements, read-only/password TextBox,
+    // and unfocused windows; enabled for editable TextBox and elements opting in via accepts_ime().
+    {
+        const auto has_ime = [](HWND hwnd) {
+            if (const HIMC context = ImmGetContext(hwnd)) {
+                ImmReleaseContext(hwnd, context);
+                return true;
+            }
+            return false;
+        };
+        struct CustomEditor final : Element {
+            CustomEditor() { set_focusable(true); set_preferred_size({80, 24}); }
+            bool ime{true};
+            void set_ime(bool value) { ime = value; update_ime(); }
+            bool accepts_ime() const noexcept override { return ime; }
+        };
+        auto root = std::make_shared<Element>(ElementLayout{Kind::stack});
+        auto plain = std::make_shared<Field>();
+        auto editor = std::make_shared<TextBox>(TextBox::Options{.name = L"Editable"});
+        auto secret = std::make_shared<TextBox>(TextBox::Options{.name = L"Secret", .passwordChar = L'*'});
+        auto custom = std::make_shared<CustomEditor>();
+        root->add(plain);
+        root->add(editor);
+        root->add(secret);
+        root->add(custom);
+        ElementWindow imeWindow{app, L"IME state", 240, 180, root};
+        NativeControl childEdit{imeWindow, L"EDIT", WS_CHILD | WS_VISIBLE | WS_TABSTOP};
+        auto hosted = std::make_shared<HostedWindow>(childEdit.hwnd());
+        hosted->set_preferred_size({80, 24});
+        root->add(hosted);
+        imeWindow.show(SW_SHOWNORMAL);
+        flush(imeWindow);
+
+        require(!has_ime(imeWindow.hwnd()), "ElementWindow started with IME enabled while nothing was focused");
+        require(imeWindow.focus_element(*plain) && !has_ime(imeWindow.hwnd()),
+            "IME stayed enabled when a non-text element took focus");
+        require(imeWindow.focus_element(*editor) && has_ime(imeWindow.hwnd()),
+            "IME was not enabled when an editable TextBox took focus");
+        editor->set_read_only(true);
+        require(!has_ime(imeWindow.hwnd()), "Switching a focused TextBox to read-only left IME enabled");
+        editor->set_read_only(false);
+        require(has_ime(imeWindow.hwnd()), "Switching a focused TextBox back to editable did not re-enable IME");
+        require(imeWindow.focus_element(*secret) && !has_ime(imeWindow.hwnd()),
+            "IME stayed enabled on a password TextBox");
+        require(imeWindow.focus_element(*custom) && has_ime(imeWindow.hwnd()),
+            "IME was not enabled for an element overriding accepts_ime()");
+        custom->set_ime(false);
+        require(!has_ime(imeWindow.hwnd()), "update_ime() did not disable IME on a focused custom element");
+        custom->set_ime(true);
+        require(has_ime(imeWindow.hwnd()), "update_ime() did not re-enable IME on a focused custom element");
+        require(imeWindow.focus_element(*hosted) && !has_ime(imeWindow.hwnd()) && has_ime(childEdit.hwnd()),
+            "Focusing a HostedWindow EDIT broke the child HWND's own IME context or left the host IME active");
+        require(imeWindow.focus_element(*editor) && has_ime(imeWindow.hwnd()), "Refocus editor before window blur");
+        SetFocus(nullptr);
+        require(!imeWindow.focused() && !has_ime(imeWindow.hwnd()), "Losing window focus left IME enabled");
+        imeWindow.focus();
+        require(editor->focused() && has_ime(imeWindow.hwnd()), "Restoring focus to TextBox did not restore IME");
+
+        // Retiring the window or removing a sole-owned editor synchronously inside WM_IME_SETCONTEXT
+        // during focus change, removal, or TextBox/Element setters must keep both the window and the
+        // editor alive until the operation finishes.
+        struct RetireOnImeWindow final : ElementWindow {
+            RetireOnImeWindow(Application& a, std::shared_ptr<Element> r, bool& d)
+                : ElementWindow(a, L"Retire IME", 200, 120, std::move(r)), destroyed(d) {}
+            ~RetireOnImeWindow() override { destroyed = true; }
+            std::function<void()> onImeSetContext;
+            bool& destroyed;
+            std::optional<LRESULT> on_message(UINT msg, WPARAM w, LPARAM l) override {
+                if (msg == WM_IME_SETCONTEXT && onImeSetContext) {
+                    if (auto once = std::exchange(onImeSetContext, {})) { once(); }
+                }
+                return ElementWindow::on_message(msg, w, l);
+            }
+        };
+        struct AvailImeBox final : Element {
+            AvailImeBox() { set_focusable(true); set_preferred_size({80, 24}); }
+            bool accepts_ime() const noexcept override { return true; }
+            void set_avail(bool v) { set_available(v); }
+        };
+        enum class ImeTrigger { focusOther, removeEditor, readOnly, disable, unavailable, collapse, unfocusable };
+        for (const auto trigger : {ImeTrigger::focusOther, ImeTrigger::removeEditor, ImeTrigger::readOnly,
+                                   ImeTrigger::disable, ImeTrigger::unavailable, ImeTrigger::collapse, ImeTrigger::unfocusable}) {
+            for (const bool directRemove : {false, true}) {
+                if (directRemove && trigger == ImeTrigger::removeEditor) { continue; }
+                bool destroyed{}, dispatchingDuring{}, aliveDuring{}, editorAliveDuring{};
+                auto r = std::make_shared<Element>(ElementLayout{Kind::stack});
+                std::shared_ptr<Element> ed;
+                TextBox* rawTextBox{};
+                AvailImeBox* rawAvailBox{};
+                if (trigger == ImeTrigger::unavailable) {
+                    auto box = std::make_shared<AvailImeBox>();
+                    rawAvailBox = box.get();
+                    ed = std::move(box);
+                } else {
+                    std::shared_ptr<TextBox> box{new TextBox(TextBox::Options{.name = L"Box"})};
+                    rawTextBox = box.get();
+                    ed = std::move(box);
+                }
+                auto* rawEd = ed.get();
+                std::weak_ptr<Element> weakEd = ed;
+                auto btn = std::make_shared<Field>();
+                r->add(std::move(ed));
+                r->add(btn);
+                auto win = std::make_unique<RetireOnImeWindow>(app, r, destroyed);
+                auto* raw = win.get();
+                const auto cleanup = raw->on_destroy([&] {
+                    if (const auto live = weakEd.lock(); live && live->parent() == r.get()) { r->remove(*live); }
+                });
+                raw->show(SW_SHOWNORMAL);
+                flush(*raw);
+                require(raw->focus_element(*rawEd) && has_ime(raw->hwnd()), "Seed sole-owned IME-active editor");
+                raw->onImeSetContext = [&] {
+                    dispatchingDuring = raw->dispatching();
+                    if (directRemove) {
+                        if (const auto live = weakEd.lock(); live && live->parent() == r.get()) { r->remove(*live); }
+                        editorAliveDuring = !weakEd.expired();
+                    } else {
+                        app.retire(std::move(win));
+                        aliveDuring = !destroyed;
+                        editorAliveDuring = !weakEd.expired();
+                    }
+                };
+                switch (trigger) {
+                case ImeTrigger::focusOther: (void)raw->elements().focus(btn.get()); break;
+                case ImeTrigger::removeEditor: r->remove(*rawEd); break;
+                case ImeTrigger::readOnly: rawTextBox->set_read_only(true); break;
+                case ImeTrigger::disable: rawEd->set_enabled(false); break;
+                case ImeTrigger::unavailable: rawAvailBox->set_avail(false); break;
+                case ImeTrigger::collapse: rawEd->set_collapsed(true); break;
+                case ImeTrigger::unfocusable: rawEd->set_focusable(false); break;
+                }
+                if (directRemove) {
+                    require(dispatchingDuring && editorAliveDuring && weakEd.expired(),
+                        "Removing a sole-owned editor during WM_IME_SETCONTEXT destroyed it before the setter returned");
+                } else {
+                    require(dispatchingDuring && aliveDuring && editorAliveDuring && destroyed && weakEd.expired(),
+                        "Retiring the window during WM_IME_SETCONTEXT freed it or its sole-owned editor early, or leaked it");
+                }
+            }
+        }
+
+        // Disabling a parent window propagates to child panes outside their own window_proc;
+        // retiring a child pane inside its focus-loss or WM_IME_SETCONTEXT callback must keep
+        // the pane alive until ElementWindow::on_enabled() finishes.
+        struct RetirePane final : ElementWindow {
+            RetirePane(Application& a, std::shared_ptr<Element> r, HWND parent, bool& d)
+                : ElementWindow(a, L"Retire pane", 160, 80, std::move(r), parent), destroyed(d) {}
+            ~RetirePane() override { destroyed = true; }
+            std::function<void()> onImeSetContext;
+            bool& destroyed;
+            std::optional<LRESULT> on_message(UINT msg, WPARAM w, LPARAM l) override {
+                if (msg == WM_IME_SETCONTEXT && onImeSetContext) {
+                    if (auto once = std::exchange(onImeSetContext, {})) { once(); }
+                }
+                return ElementWindow::on_message(msg, w, l);
+            }
+        };
+        struct FocusLossBox final : Element {
+            FocusLossBox() { set_focusable(true); set_preferred_size({80, 24}); }
+            std::function<void()> onBlur;
+            bool accepts_ime() const noexcept override { return true; }
+            void on_focus_changed(bool gained) override {
+                if (!gained && onBlur) { if (auto once = std::exchange(onBlur, {})) { once(); } }
+            }
+        };
+        for (const bool viaBlur : {false, true}) {
+            bool paneDestroyed{}, paneDispatching{}, paneAlive{};
+            ElementWindow parent(app, L"Disable parent", 220, 140, std::make_shared<Element>());
+            parent.show(SW_SHOWNORMAL);
+            auto paneRoot = std::make_shared<Element>(ElementLayout{Kind::stack});
+            std::shared_ptr<Element> focusedEl;
+            std::shared_ptr<FocusLossBox> blurBox;
+            if (viaBlur) {
+                blurBox = std::make_shared<FocusLossBox>();
+                focusedEl = blurBox;
+            } else {
+                focusedEl = std::shared_ptr<TextBox>{new TextBox(TextBox::Options{.name = L"PaneBox"})};
+            }
+            paneRoot->add(focusedEl);
+            auto pane = std::make_unique<RetirePane>(app, paneRoot, parent.hwnd(), paneDestroyed);
+            auto* rawPane = pane.get();
+            rawPane->set_bounds({10, 10, 160, 80});
+            flush(parent);
+            flush(*rawPane);
+            require(rawPane->focus_element(*focusedEl) && has_ime(rawPane->hwnd()),
+                "Child pane editor did not take focus and enable IME");
+            auto retireNow = [&] {
+                paneDispatching = rawPane->dispatching();
+                app.retire(std::move(pane));
+                paneAlive = !paneDestroyed;
+            };
+            if (viaBlur) { blurBox->onBlur = retireNow; }
+            else { rawPane->onImeSetContext = retireNow; }
+            parent.set_enabled(false);
+            require(paneDispatching && paneAlive && paneDestroyed,
+                "Disabling a parent freed a retiring child pane before on_enabled() finished");
+        }
     }
     app.close();
     return 0;

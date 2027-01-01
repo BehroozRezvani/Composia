@@ -7,6 +7,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <commctrl.h>
+#include <imm.h>
 #include <uxtheme.h>
 #include "ElementAutomation.hpp"
 
@@ -96,6 +97,7 @@ ElementWindow::ElementWindow(Application& app, std::wstring_view title, int widt
       target_(*this, content == Content::composition && (!parent || CompositionWindowTarget::hosts_children(parent))
           ? CompositionWindowTarget::Hosting::shared : CompositionWindowTarget::Hosting::standalone) {
     tree_.window_ = tree_.ownerWindow_ = this;
+    sync_ime();
     destroying_ = on_destroy([this] {
         hide_tooltip();
         tooltip_.reset();
@@ -441,6 +443,19 @@ void ElementWindow::save_focus() {
     if (tree_.focused()) { tree_.lose_focus(); }
 }
 
+void ElementWindow::sync_ime() noexcept {
+    if (!hwnd() || tree_.releasing_) { return; }
+    auto* focused = tree_.focused();
+    const bool want = focused && focused->accepts_ime() && enabled();
+    if (want == imeEnabled_) { return; }
+    const DispatchScope dispatch{this};
+    imeEnabled_ = want;
+    if (!ImmAssociateContextEx(hwnd(), nullptr, want ? IACE_DEFAULT : 0) &&
+        *dispatch.alive && imeEnabled_ == want) {
+        imeEnabled_ = !want;
+    }
+}
+
 void ElementWindow::lose_hosted_focus(HostedWindow& hosted) noexcept {
     if (tree_.focused()) { return; }   // Already chosen, as by Tab, which scrolled the hosted window away.
     // Not to be focused again: one that was scrolled away would scroll back.
@@ -462,6 +477,8 @@ void ElementWindow::on_focus(bool value) {
     else if (auto current = tree_.reference(tree_.focused())) {
         // A hosted window takes the focus in the next update, outside this focus change.
         if (dynamic_cast<HostedWindow*>(current.get())) { PostMessageW(hwnd(), update_message(), 0, 0); return; }
+        sync_ime();
+        if (!hwnd() || tree_.releasing_ || tree_.focused() != current.get()) { return; }
         if (auto* editor = dynamic_cast<TextBox*>(current.get())) { editor->on_focus_changed(true); }
         if (current->focused()) { ElementAutomation::focus_changed(*this); }
     }
@@ -697,9 +714,12 @@ void ElementWindow::on_enabled(bool enabled) {
         pendingSurrogate_ = 0;
         tree_.release_capture();
         // A window inside the one that is disabled hears of it before it loses the focus.
-        if (tree_.focused()) { focusSaved_ = true; save_focus(); }
+        if (hwnd() && tree_.focused()) { focusSaved_ = true; save_focus(); }
     }
-    if (hwnd()) { invalidate(); }
+    if (!hwnd()) { return; }
+    sync_ime();
+    if (!hwnd()) { return; }
+    invalidate();
     if (automation_) { automation_->geometryDirty = true; tree_.schedule(); }
 }
 

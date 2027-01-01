@@ -254,6 +254,7 @@ protected:
 
 private:
     friend class Application;
+    friend class Element;
     friend struct ElementAutomation;
     friend class ElementTree;
     friend class ElementWindow;

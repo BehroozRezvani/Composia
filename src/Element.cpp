@@ -109,39 +109,51 @@ void Element::insert(std::size_t index, std::shared_ptr<Element> child) {
     ElementAutomation::structure(*this);
 }
 
-void Element::remove(Element& child) {
-    check_mutation();
-    if (child.parent_ != this) { throw std::invalid_argument("Element is not a direct child"); }
-    if (child.detaching_) { return; }
-    const auto keepParent = tree_ ? tree_->reference(this) : nullptr;
-    const auto keepChild = children_[child.siblingIndex_];
+void ElementTree::remove_child(Element& parent, Element& child) {
+    const Window::DispatchScope dispatch{ownerWindow_};
+    const auto keepParent = reference(&parent);
+    const auto keepChild = parent.children_[child.siblingIndex_];
     child.detaching_ = true;
     const auto reset = wil::scope_exit([&] { child.detaching_ = false; });
     child.invalidate();
-    if (tree_) {
-        for (auto* p = tree_->focused_; p; p = p->parent_) {
-            if (p == &child) { tree_->lose_focus(); break; }
-        }
+    for (auto* p = focused_; p; p = p->parent_) {
+        if (p == &child) { lose_focus(); break; }
     }
-    if (tree_ && child.hover_) { tree_->leave_hover(this); }
+    if (parent.tree_ == this && child.hover_) { leave_hover(&parent); }
     child.attach(nullptr);
-    if (tree_) {
+    if (parent.tree_ == this) {
         // The place where the focus was lost goes with the child. What comes before it stays. A hosted window
         // records its own while it detaches.
-        auto& lost = tree_->lostFocus_;
-        const auto at = lost.at.lock();
+        const auto at = lostFocus_.at.lock();
         for (auto* p = at.get(); p; p = p->parent_) {
-            if (p == &child) { lost = {tree_->reference(child.adjacent(true)), true}; break; }
+            if (p == &child) { lostFocus_ = {reference(child.adjacent(true)), true}; break; }
         }
     }
     child.parent_ = nullptr;
     const auto index = child.siblingIndex_; // A leave handler may have edited earlier siblings.
+    parent.children_.erase(parent.children_.begin() + index);
+    for (auto i = index; i < parent.children_.size(); ++i) { parent.children_[i]->siblingIndex_ = i; }
+    parent.orderDirty_ = true;
+    parent.mark_layout(parent.layout_.kind != ElementLayout::Kind::canvas);
+    ElementAutomation::reconcile_selection(parent);
+    ElementAutomation::structure(parent);
+}
+
+void Element::remove(Element& child) {
+    check_mutation();
+    if (child.parent_ != this) { throw std::invalid_argument("Element is not a direct child"); }
+    if (child.detaching_) { return; }
+    if (tree_) { tree_->remove_child(*this, child); return; }
+    const auto keepChild = children_[child.siblingIndex_];
+    child.detaching_ = true;
+    const auto reset = wil::scope_exit([&] { child.detaching_ = false; });
+    child.parent_ = nullptr;
+    const auto index = child.siblingIndex_;
     children_.erase(children_.begin() + index);
     for (auto i = index; i < children_.size(); ++i) { children_[i]->siblingIndex_ = i; }
     orderDirty_ = true;
     mark_layout(layout_.kind != ElementLayout::Kind::canvas);
     ElementAutomation::reconcile_selection(*this);
-    ElementAutomation::structure(*this);
 }
 
 void Element::set_preferred_size(Size value) {
@@ -194,6 +206,8 @@ void Element::set_z_index(int value) {
 void Element::set_focusable(bool value) {
     check_mutation();
     if (focusable_ == value) { return; }
+    const Window::DispatchScope dispatch{tree_ ? tree_->ownerWindow_ : nullptr};
+    const auto keep = tree_ ? tree_->reference(this) : nullptr;
     focusable_ = value;
     ElementAutomation::geometry_changed(*this);
     if (tree_) { tree_->schedule(); }
@@ -207,6 +221,13 @@ void Element::set_hit_testable(bool value) {
     mark_layout(false);   // The hover of a still pointer follows with the next layout.
 }
 
+void Element::update_ime() noexcept {
+    if (!tree_ || tree_->focused_ != this || !tree_->window_) { return; }
+    const Window::DispatchScope dispatch{tree_->ownerWindow_};
+    const auto keep = tree_->reference(this);
+    tree_->window_->sync_ime();
+}
+
 bool Element::enabled() const noexcept {
     for (auto* p = this; p; p = p->parent_) {
         if (!p->enabled_ || !p->available_ || p->collapsed_) { return false; }
@@ -217,6 +238,7 @@ bool Element::enabled() const noexcept {
 void Element::set_collapsed(bool value) {
     check_mutation();
     if (collapsed_ == value) { return; }
+    const Window::DispatchScope dispatch{tree_ ? tree_->ownerWindow_ : nullptr};
     const auto keep = tree_ ? tree_->reference(this) : nullptr;
     invalidate();
     collapsed_ = value;
@@ -234,6 +256,8 @@ void Element::set_collapsed(bool value) {
 void Element::set_enabled(bool value) {
     check_mutation();
     if (enabled_ == value) { return; }
+    const Window::DispatchScope dispatch{tree_ ? tree_->ownerWindow_ : nullptr};
+    const auto keep = tree_ ? tree_->reference(this) : nullptr;
     enabled_ = value;
     enabled_changed();
     on_enabled_changed(value);
@@ -241,15 +265,17 @@ void Element::set_enabled(bool value) {
 void Element::set_available(bool value) {
     check_mutation();
     if (available_ == value) { return; }
+    const Window::DispatchScope dispatch{tree_ ? tree_->ownerWindow_ : nullptr};
+    const auto keep = tree_ ? tree_->reference(this) : nullptr;
     available_ = value;
     enabled_changed();
 }
 void Element::enabled_changed() {
+    invalidate();
     if (tree_ && tree_->captured_ && !tree_->captured_->enabled()) { tree_->release_capture(); }
     ElementAutomation::geometry_changed(*this);
     if (tree_) { tree_->schedule(); }
     if (tree_ && tree_->focused_ && !tree_->focused_->enabled()) { tree_->lose_focus(); }
-    invalidate();
 }
 bool Element::enabled_when_shown() const noexcept {
     for (auto* p = this; p; p = p->parent_) {

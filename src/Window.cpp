@@ -528,9 +528,9 @@ void Window::refresh_enabled() {
     const bool now = enabled();
     if (now == reportedEnabled_) { return; }
     reportedEnabled_ = now;
-    const auto alive = alive_;   // A child may be notified outside its own dispatch.
+    const DispatchScope dispatch{this};   // A child may be notified outside its own dispatch.
     on_enabled(now);
-    if (*alive && hwnd_) { enabledChanged_.emit(now); }
+    if (*dispatch.alive && hwnd_) { enabledChanged_.emit(now); }
 }
 
 // WM_ENABLE reaches only the window whose own state changed, but enabled() also depends on the

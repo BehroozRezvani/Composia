@@ -1229,6 +1229,13 @@ Even a successful request leaves the decision to speak to the screen reader.
 
 ## Text input and native controls
 
+An `ElementWindow` disables the Windows input method (IME) unless the focused element opts in
+by overriding protected `Element::accepts_ime()` (calling `update_ime()` if that state changes
+while focused). Editable non-password `TextBox` controls opt in automatically, while buttons,
+lists and type-ahead controls leave IME disabled so single-key shortcuts and type-ahead keep
+receiving virtual keys under CJK input methods (as a trade-off, `List` type-ahead does not use
+IME composition).
+
 `TextBox` paints directly into an `ElementWindow`. It takes part in retained layout,
 clipping, z order and Tab navigation. Windows' windowless Rich Edit engine handles
 Unicode shaping, IME composition, pointer selection, keyboard commands and undo history.

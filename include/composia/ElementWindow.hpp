@@ -89,6 +89,8 @@ protected:
 private:
     ElementWindow(Application&, std::wstring_view title, int widthDip, int heightDip,
         std::shared_ptr<Element> root, Options, Content, HWND parent);
+    friend class Element;
+    friend class ElementTree;
     friend struct ElementAutomation;
     friend class HostedWindow;
     // The tab stop outside this window that Tab or Shift+Tab reaches from it, skipping windows
@@ -97,6 +99,7 @@ private:
     void hand_focus_to_hosted_window();
     void lose_hosted_focus(HostedWindow&) noexcept;   // It has the keyboard, and hands it back.
     void save_focus();   // Remember the focused element for the return, and clear the focus.
+    void sync_ime() noexcept;
     // Starts the tooltip delay for an element, or hides the tooltip when it changes.
     void follow_tooltip(Element* source, bool keyboard);
     void show_tooltip();
@@ -121,7 +124,7 @@ private:
     struct TipPlacement { RECT work{}; POINT at{}; LONG aboveY{}; };
     std::optional<TipPlacement> tipPlacement_;
     layout::Point lastPointer_{};
-    bool tipShown_{}, tipKeyboard_{}, darkTooltips_{};
+    bool tipShown_{}, tipKeyboard_{}, darkTooltips_{}, imeEnabled_{true};
     wchar_t pendingSurrogate_{};
     std::uint64_t surrogateFocus_{};
     Connection destroying_;

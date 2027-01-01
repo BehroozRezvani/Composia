@@ -79,6 +79,15 @@ Set `options.border = composia::Window::Border::none` to hide it.
 Use `Window::Frame::extended` if you want to draw in the title bar and
 keep the Windows caption buttons.
 
+`ElementWindow` now disables the Windows input method (IME) unless the focused
+element overrides protected `Element::accepts_ime()`. Editable non-password
+`TextBox` controls opt in automatically. Custom 0.3 text editors built on
+`Element::on_text_input` should override `accepts_ime()` to return `true` (and
+call `update_ime()` when editability changes while focused) to keep IME enabled.
+`List` leaves IME disabled so single-key shortcuts and type-ahead still receive
+virtual keys under CJK input methods; as a trade-off, `List` type-ahead does not
+use IME composition.
+
 ## Installing release assets
 
 The x64 SDK ZIP contains Debug and Release static libraries, headers, the

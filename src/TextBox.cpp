@@ -148,6 +148,7 @@ void TextBox::set_read_only(bool value) {
     options_.readOnly = value;
     THROW_IF_FAILED(host_->engine->OnTxPropertyBitsChange(TXTBIT_READONLY, value ? TXTBIT_READONLY : 0));
     invalidate();
+    update_ime();
 }
 void TextBox::set_max_length(long value) {
     value = std::max(0L, value);
@@ -298,6 +299,7 @@ bool TextBox::caret_visible() const noexcept {
     return host_->caretOn && focused();
 }
 bool TextBox::pointer_pressed() const noexcept { return host_->captured; }
+bool TextBox::accepts_ime() const noexcept { return !options_.readOnly && !options_.passwordChar; }
 void TextBox::on_focus_changed(bool value) {
     host_->focus(value && host_window() && host_window()->focused());
 }

@@ -241,6 +241,9 @@ an intermediate checkout should assign the wheel fields by name.
   `Element::focus_revision()` and `Element::relayout_on_focus_exit()`.
 - `ScrollView::scrollbar_gutter()` is now public so callers outside `List` can
   query the pointer strip claimed by an active scrollbar.
+- Protected `Element::accepts_ime()` and `Element::update_ime()` let elements
+  opt in to the Windows input method while focused. Editable non-password
+  `TextBox` controls opt in automatically.
 
 ### Changed
 
@@ -312,6 +315,13 @@ an intermediate checkout should assign the wheel fields by name.
   `ScrollView` no longer jump away before release.
 - Arrow keys in `RadioGroup` now scroll the newly selected option into view
   (unless an `on_selection` handler moves focus elsewhere).
+- `ElementWindow` now disables its Windows IME context (`ImmAssociateContextEx`)
+  whenever focus is outside an element that accepts IME input (including buttons,
+  lists, read-only or password `TextBox` controls, and unfocused windows), so
+  single-key shortcuts and type-ahead receive virtual keys under CJK input methods
+  (as a trade-off, `List` type-ahead does not use IME composition). Custom 0.3
+  text editors built on `Element::on_text_input` should override
+  `Element::accepts_ime()` to keep IME enabled.
 - `List` now keeps rows whose `Items::content` contains focus realized across
   offscreen scrolls and transfers focus back to the list on keyboard navigation
   and type-ahead so arrow keys, typing, and scrolling no longer drop keyboard
