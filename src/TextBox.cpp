@@ -337,6 +337,8 @@ bool edits(const KeyEvent& e, const TextBox::Options& options) {
 }
 }
 bool TextBox::on_key(const KeyEvent& e) {
+    // The Menu key stays with Windows so DefWindowProc can synthesize WM_CONTEXTMENU.
+    if (e.key == VK_APPS) { return false; }
     // An input method can leave a key that it uses itself. Alt, F10 and the keys for media, volume and
     // the browser stay with Windows.
     const bool system = e.alt || e.key == VK_F10 || (e.key >= VK_BROWSER_BACK && e.key <= VK_LAUNCH_APP2);
@@ -381,6 +383,33 @@ bool TextBox::on_pointer(const PointerEvent& e) {
     }
     if (e.kind == PointerEvent::Kind::move) {
         return host_->input(WM_MOUSEMOVE, keys, pt).has_value();
+    }
+    if (e.button == PointerEvent::Button::right) {
+        if (e.kind != PointerEvent::Kind::down || host_->captured) { return false; }
+        auto* originalTree = tree_;
+        if (focusable() && focusOnPress_ && originalTree && (!host_window() || host_window()->takes_focus())) {
+            if (!focused()) { (void)originalTree->focus_impl(this, false); }
+            if (!interactive() || tree_ != originalTree || tree_->windowReleased_ || pointer_superseded()) { return true; }
+            if (auto* w = host_window(); w && w->hwnd() && !w->focused() && focused()) { w->focus(); }
+            if (!interactive() || tree_ != originalTree || tree_->windowReleased_ || pointer_superseded()) { return true; }
+        }
+        host_->sync();
+        if (!host_->inPlace) { return true; }
+        POINTL p{std::lround(e.position.x), std::lround(e.position.y)};
+        const auto pos = static_cast<LONG>(host_->send(EM_CHARFROMPOS, 0, reinterpret_cast<LPARAM>(&p)));
+        const auto sel = selection();
+        bool insideSelection = false;
+        if (sel.start < sel.end) {
+            if (!options_.passwordChar && host_window()) {
+                for (const auto& r : host_->range_rectangles(sel.start, sel.end)) {
+                    if (r.contains(e.position.x, e.position.y)) { insideSelection = true; break; }
+                }
+            } else {
+                insideSelection = pos >= sel.start && pos < sel.end;
+            }
+        }
+        if (!insideSelection) { select(pos, pos); }
+        return true;
     }
     if (e.button != PointerEvent::Button::left) { return false; }
     if (e.kind == PointerEvent::Kind::down) { keys |= MK_LBUTTON; }

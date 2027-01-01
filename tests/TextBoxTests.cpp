@@ -413,6 +413,138 @@ int editing(const testing::Options& options) {
         SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, mouse);
         const auto word = edit->selection();
         require(word.start == 0 && word.end >= 5 && word.end <= 6, "Double-click did not select the clicked word");
+
+        // VK_APPS (Menu key) is left unhandled by TextBox so DefWindowProc can synthesize WM_CONTEXTMENU,
+        // and right-click focuses the TextBox and moves the caret only when outside an existing selection.
+        {
+            struct ContextWrap final : Element {
+                int count{};
+                bool lastKeyboard{};
+                bool on_context_menu(const ContextMenuEvent& e) override {
+                    ++count;
+                    lastKeyboard = e.keyboard;
+                    return true;
+                }
+            };
+            auto wrap = std::make_shared<ContextWrap>();
+            auto rcEdit = std::make_shared<TextBox>(TextBox::Options{.name = L"ContextEdit", .fontSize = 14}, L"Hello world here");
+            rcEdit->set_preferred_size({220, 32});
+            wrap->add(rcEdit);
+            auto rcPass = std::make_shared<TextBox>(TextBox::Options{.name = L"ContextPass", .fontSize = 14, .passwordChar = L'\x25CF'}, L"secretpass");
+            rcPass->set_preferred_size({220, 32});
+            auto rcScroll = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::scroll, layout::Axis::vertical, 0, 1, 80});
+            auto rcScrollContent = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+            auto rcSpacer = std::make_shared<Element>();
+            rcSpacer->set_preferred_size({220, 60});
+            auto edgeEdit = std::make_shared<TextBox>(TextBox::Options{.name = L"EdgeEdit", .fontSize = 14}, L"partly visible");
+            edgeEdit->set_preferred_size({220, 40});
+            rcScrollContent->add(rcSpacer);
+            rcScrollContent->add(edgeEdit);
+            rcScroll->add(rcScrollContent);
+            auto rcRoot = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+            rcRoot->add(wrap);
+            rcRoot->add(rcPass);
+            rcRoot->add(rcScroll);
+            struct ContextWindow final : ElementWindow {
+                using ElementWindow::ElementWindow;
+                std::optional<LRESULT> probe(UINT message, WPARAM wparam, LPARAM lparam) {
+                    return on_message(message, wparam, lparam);
+                }
+            };
+            ContextWindow rcWin{app, L"Context", 260, 200, rcRoot};
+            rcWin.show(SW_SHOWNORMAL);
+            flush(rcWin);
+            require(rcWin.focus_element(*rcEdit), "Focus ContextEdit");
+            require(!rcWin.elements().key({VK_APPS, true}) && !rcWin.elements().key({VK_APPS, false}),
+                "TextBox swallowed VK_APPS instead of leaving it for DefWindowProc");
+            require(!rcWin.probe(WM_KEYDOWN, VK_APPS, 0).has_value() && !rcWin.probe(WM_KEYUP, VK_APPS, 0).has_value(),
+                "ElementWindow::on_message consumed VK_APPS instead of passing it to DefWindowProc");
+
+            const auto pt = [&](const Element& el, float x, float y) {
+                const auto b = el.viewport_bounds();
+                return MAKELPARAM(std::lround((b.x + x) * rcWin.scale()), std::lround((b.y + y) * rcWin.scale()));
+            };
+            // Measure where left-click lands near the end of the text, then test right-click from unfocused state.
+            const auto farPt = pt(*rcEdit, 110, 14);
+            const auto nearPt = pt(*rcEdit, 18, 14);
+            SendMessageW(rcWin.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, farPt);
+            SendMessageW(rcWin.hwnd(), WM_LBUTTONUP, 0, farPt);
+            const auto expectedFar = rcEdit->selection().start;
+            require(expectedFar > 5, "Left-click did not land past the first word");
+            rcEdit->select(0, 0);
+            rcWin.elements().focus(nullptr);
+            wrap->count = 0;
+            SendMessageW(rcWin.hwnd(), WM_RBUTTONDOWN, MK_RBUTTON, farPt);
+            SendMessageW(rcWin.hwnd(), WM_RBUTTONUP, 0, farPt);
+            require(rcEdit->focused() && rcEdit->selection().start == expectedFar &&
+                    rcEdit->selection().end == expectedFar && wrap->count == 1 && !wrap->lastKeyboard,
+                "Right-click did not focus TextBox, move caret, or synthesize WM_CONTEXTMENU");
+            // Right-clicking inside an existing selection preserves it; right-clicking outside moves the caret.
+            rcEdit->select(0, 5);
+            SendMessageW(rcWin.hwnd(), WM_RBUTTONDOWN, MK_RBUTTON, nearPt);
+            SendMessageW(rcWin.hwnd(), WM_RBUTTONUP, 0, nearPt);
+            require(rcEdit->selection().start == 0 && rcEdit->selection().end == 5,
+                "Right-click inside existing selection collapsed it");
+            SendMessageW(rcWin.hwnd(), WM_RBUTTONDOWN, MK_RBUTTON, farPt);
+            SendMessageW(rcWin.hwnd(), WM_RBUTTONUP, 0, farPt);
+            require(rcEdit->selection().start == expectedFar && rcEdit->selection().end == expectedFar,
+                "Right-click outside existing selection did not move caret");
+            // Password TextBox right-click also preserves selection inside and moves outside.
+            require(rcWin.focus_element(*rcPass), "Focus password TextBox");
+            rcPass->select(0, 5);
+            SendMessageW(rcWin.hwnd(), WM_RBUTTONDOWN, MK_RBUTTON, pt(*rcPass, 14, 14));
+            SendMessageW(rcWin.hwnd(), WM_RBUTTONUP, 0, pt(*rcPass, 14, 14));
+            require(rcPass->selection().start == 0 && rcPass->selection().end == 5,
+                "Right-click inside password selection collapsed it");
+            SendMessageW(rcWin.hwnd(), WM_RBUTTONDOWN, MK_RBUTTON, pt(*rcPass, 140, 14));
+            SendMessageW(rcWin.hwnd(), WM_RBUTTONUP, 0, pt(*rcPass, 140, 14));
+            require(rcPass->selection().start == rcPass->selection().end && rcPass->selection().start >= 5,
+                "Right-click outside password selection did not move caret");
+            // Right-clicking a partly visible TextBox at the viewport edge must not scroll its container
+            // (a scrolling focus() would shift offset from 0 to 20 to reveal the clipped bottom half).
+            rcScroll->set_scroll_offset(0);
+            flush(rcWin);
+            rcWin.elements().focus(nullptr);
+            const auto edgePt = pt(*rcScroll, 24, 70);
+            SendMessageW(rcWin.hwnd(), WM_RBUTTONDOWN, MK_RBUTTON, edgePt);
+            SendMessageW(rcWin.hwnd(), WM_RBUTTONUP, 0, edgePt);
+            require(edgeEdit->focused() && rcScroll->scroll_offset() == 0,
+                "Right-click focusing a partly visible TextBox scrolled its parent container");
+
+            // A nested right-click dispatched during focus transfer supersedes the outer click's caret move.
+            require(rcWin.focus_element(*rcEdit), "Refocus ContextEdit");
+            rcEdit->select(0, 0);
+            SendMessageW(rcWin.hwnd(), WM_RBUTTONDOWN, MK_RBUTTON, nearPt);
+            SendMessageW(rcWin.hwnd(), WM_RBUTTONUP, 0, nearPt);
+            const auto expectedNear = rcEdit->selection().start;
+            require(expectedNear > 0 && expectedNear < expectedFar && rcEdit->selection().end == expectedNear,
+                "Near right-click did not land inside the text before farPt");
+            struct FocusHook final : Element {
+                std::function<void()> onBlur;
+                void on_focus_changed(bool gained) override {
+                    if (!gained && onBlur) { onBlur(); }
+                }
+            };
+            auto hookEl = std::make_shared<FocusHook>();
+            hookEl->set_preferred_size({20, 10});
+            hookEl->set_focusable(true);
+            rcRoot->add(hookEl);
+            flush(rcWin);
+            rcEdit->select(0, 0);
+            require(rcWin.elements().focus(hookEl.get()), "Focus blur hook element");
+            bool nestedSent{};
+            hookEl->onBlur = [&] {
+                if (!nestedSent) {
+                    nestedSent = true;
+                    SendMessageW(rcWin.hwnd(), WM_RBUTTONDOWN, MK_RBUTTON, nearPt);
+                }
+            };
+            SendMessageW(rcWin.hwnd(), WM_RBUTTONDOWN, MK_RBUTTON, farPt);
+            SendMessageW(rcWin.hwnd(), WM_RBUTTONUP, 0, farPt);
+            require(nestedSent && rcEdit->selection().start == expectedNear && rcEdit->selection().end == expectedNear,
+                "Outer right-click overwrote caret placed by a nested right-click");
+        }
+
         require(GetWindow(window.hwnd(), GW_CHILD) == nullptr, "Editor created a child HWND");
         window.rethrow_callback_error();
         require(app.post([&] { PostMessageW(window.hwnd(), WM_CLOSE, 0, 0); }), "Queue close");

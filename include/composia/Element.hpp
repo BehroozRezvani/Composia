@@ -225,6 +225,7 @@ protected:
 private:
     friend class ElementTree;
     friend class ElementWindow;
+    friend class TextBox;
     friend class HostedWindow;
     friend class HostedVisual;
     friend struct ElementAutomation;
@@ -324,6 +325,7 @@ public:
 private:
     friend class Element;
     friend class ElementWindow;
+    friend class TextBox;
     friend class HostedWindow;
     friend class HostedVisual;
     friend struct ElementAutomation;

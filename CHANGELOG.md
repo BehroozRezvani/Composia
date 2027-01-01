@@ -317,6 +317,10 @@ an intermediate checkout should assign the wheel fields by name.
 
 ### Fixed
 
+- `TextBox` no longer consumes the Menu key (`VK_APPS`), letting `DefWindowProc`
+  synthesize `WM_CONTEXTMENU`, and right-clicking a `TextBox` now focuses it
+  without scrolling ancestor containers and moves the caret to the clicked
+  position when outside an existing selection.
 - Focusing on a left press no longer scrolls ancestor scroll containers, and
   Tab focus, `ElementTree::focus()`, and `Element::scroll_into_view()` leave
   the scroll offset unchanged when the viewport already lies inside an element

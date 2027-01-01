@@ -91,6 +91,7 @@ private:
         std::shared_ptr<Element> root, Options, Content, HWND parent);
     friend class Element;
     friend class ElementTree;
+    friend class TextBox;
     friend struct ElementAutomation;
     friend class HostedWindow;
     // The tab stop outside this window that Tab or Shift+Tab reaches from it, skipping windows
