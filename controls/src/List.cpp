@@ -70,16 +70,19 @@ public:
                     : list.tree()     ? UIA_TreeItemControlTypeId : UIA_ListItemControlTypeId),
           owner(&list), index(i), separator(list.separator(i)) {
         set_focusable(false);
-        // A separator is only a line: nothing to choose, select, open or run.
-        if (separator) { return; }
         auto a = *accessibility();
+        a.runtimeId = [this](SAFEARRAY** out) {
+            return owner ? Automation::item_runtime_id(*owner, index, out) : UIA_E_ELEMENTNOTAVAILABLE;
+        };
+        // A separator is only a line: nothing to choose, select, open or run.
+        if (separator) {
+            set_accessibility(std::move(a));
+            return;
+        }
         if (list.selectable(i)) {
             a.selected = list.selected_row(i);
             a.select = [this](SelectionAction action) { return owner && owner->change_row(index, action); };
         }
-        a.runtimeId = [this](SAFEARRAY** out) {
-            return owner ? Automation::item_runtime_id(*owner, index, out) : UIA_E_ELEMENTNOTAVAILABLE;
-        };
         a.invoke = [this] { choose(true); };
         describe(a, list.menu_ ? std::nullopt : list.expansion(i),
             list.items_.checked ? list.items_.checked(i) : std::nullopt);
@@ -252,6 +255,12 @@ List::List(std::wstring name, Items items, float rowHeight, float height, ListRo
     a.selection = ElementAccessibility::Selection{multiple_, false};
     a.selection->providers = [this] { return Automation::selection_providers(*this); };
     a.selection->current = [this] { return current_ ? Automation::item_provider(*this, *current_, automation_peer(*this)) : nullptr; };
+    a.selection->count = [this] { return static_cast<int>(std::min<std::size_t>(selection_.size(), INT_MAX)); };
+    a.selection->item = [this](ElementAccessibility::Selection::Item which) { return Automation::selection_item(*this, which); };
+    a.findItem = [this](IRawElementProviderSimple* startAfter, PROPERTYID propertyId, const VARIANT& value,
+                        IRawElementProviderSimple** found) {
+        return Automation::find_item(*this, startAfter, propertyId, value, found);
+    };
     set_accessibility(std::move(a));
     content_->add(rows_);
     set_content(content_);

@@ -328,6 +328,11 @@ an intermediate checkout should assign the wheel fields by name.
   (as a trade-off, `List` type-ahead does not use IME composition). Custom 0.3
   text editors built on `Element::on_text_input` should override
   `Element::accepts_ime()` to keep IME enabled.
+- Offscreen `List` virtual UI Automation items now return `S_OK` with empty values
+  for unhandled properties (instead of `UIA_E_ELEMENTNOTAVAILABLE`), and expose
+  `FrameworkId`, `PositionInSet`, `SizeOfSet`, `Level`, `AcceleratorKey`,
+  menu/separator control types, and selectable-gated `SelectionItem` state from the
+  model.
 - `List` now keeps rows whose `Items::content` contains focus realized across
   offscreen scrolls and transfers focus back to the list on keyboard navigation
   and type-ahead so arrow keys, typing, and scrolling no longer drop keyboard

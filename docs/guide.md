@@ -1055,9 +1055,11 @@ gives the full selection in row order, while `selected()` and the argument to
 UI Automation reports the current row as focused while the list owns the keyboard.
 Requesting focus on a row reveals it and makes it current without changing the selection
 or its anchor. The list remains a single Tab stop.
-An automation selection query includes offscreen items. Its virtualized item pattern can
-bring an item into view. Selection and enumeration leave the number of row elements bounded
-by the viewport, the current row, and any row whose content holds focus.
+An automation selection query includes offscreen items, `SelectionPattern2` reports the
+selection count and first, last and current selected items without enumerating every selected row,
+and `ItemContainer` finds offscreen items by name, selection state or order without realizing rows.
+Its virtualized item pattern can bring an item into view. Selection and enumeration leave the number
+of row elements bounded by the viewport, the current row, and any row whose content holds focus.
 When row indices change, the four-argument `replace_items` restores the selected indices,
 current row and `selection_anchor()` together, without a selection notification.
 

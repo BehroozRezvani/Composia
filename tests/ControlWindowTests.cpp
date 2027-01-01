@@ -196,6 +196,7 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
     items.height = [&](std::size_t i) { return i == 500 ? height : 24.f; };
     auto command = std::make_shared<controls::Command>([] {});
     items.command = [&](std::size_t i) { return i == 500 ? command : nullptr; };
+    items.accelerator = [](std::size_t i) { return i == 500 ? std::wstring{L"Ctrl+5"} : std::wstring{}; };
     auto list = std::make_shared<controls::List>(L"Library", items, 24, 120, controls::ListRole::list, mode);
     auto& tree = window.elements();
     tree.root().add(list);
@@ -221,6 +222,65 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
     THROW_IF_FAILED(row->GetPropertyValue(UIA_IsOffscreenPropertyId, offscreen.addressof()));
     require(name.vt == VT_BSTR && name.bstrVal && std::wstring_view{name.bstrVal} == L"Track 500" &&
         offscreen.vt == VT_BOOL && offscreen.boolVal == VARIANT_TRUE, "Offscreen selection metadata");
+    // Offscreen virtual items must expose FrameworkId, set position/size and AcceleratorKey, and
+    // return S_OK with VT_EMPTY for unhandled properties instead of UIA_E_ELEMENTNOTAVAILABLE.
+    {
+        wil::unique_variant framework, pos, size, accel;
+        THROW_IF_FAILED(row->GetPropertyValue(UIA_FrameworkIdPropertyId, framework.addressof()));
+        THROW_IF_FAILED(row->GetPropertyValue(UIA_PositionInSetPropertyId, pos.addressof()));
+        THROW_IF_FAILED(row->GetPropertyValue(UIA_SizeOfSetPropertyId, size.addressof()));
+        THROW_IF_FAILED(row->GetPropertyValue(UIA_AcceleratorKeyPropertyId, accel.addressof()));
+        require(framework.vt == VT_BSTR && framework.bstrVal && std::wstring_view{framework.bstrVal} == L"Composia" &&
+            pos.vt == VT_I4 && pos.lVal == 501 && size.vt == VT_I4 && size.lVal == 1000 &&
+            accel.vt == VT_BSTR && accel.bstrVal && std::wstring_view{accel.bstrVal} == L"Ctrl+5",
+            "Offscreen virtual item missed FrameworkId, set position/size, or AcceleratorKey");
+        for (auto prop : {UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId, UIA_HelpTextPropertyId,
+                          UIA_ItemStatusPropertyId, UIA_LocalizedControlTypePropertyId, UIA_AccessKeyPropertyId,
+                          UIA_IsPasswordPropertyId}) {
+            wil::unique_variant value;
+            require(row->GetPropertyValue(prop, value.addressof()) == S_OK,
+                "Offscreen virtual item failed an unhandled property read with an error");
+        }
+    }
+    // Selection2 and ItemContainer direct provider contracts.
+    {
+        const auto listPeer = automation_peer(*list);
+        const auto sel2 = listPeer.query<ISelectionProvider2>();
+        int selCount{};
+        wil::com_ptr<IRawElementProviderSimple> firstSel, lastSel, curSel;
+        THROW_IF_FAILED(sel2->get_ItemCount(&selCount));
+        THROW_IF_FAILED(sel2->get_FirstSelectedItem(firstSel.put()));
+        THROW_IF_FAILED(sel2->get_LastSelectedItem(lastSel.put()));
+        THROW_IF_FAILED(sel2->get_CurrentSelectedItem(curSel.put()));
+        // current is 0 (unselected) while row 500 is selected.
+        require(selCount == 1 && firstSel && runtime_id(firstSel) == id &&
+            lastSel && runtime_id(lastSel) == id && !curSel,
+            "List Selection2 disagreed with offscreen selection and unselected current row");
+        const auto container = listPeer.query<IItemContainerProvider>();
+        wil::com_ptr<IRawElementProviderSimple> found;
+        VARIANT v{};
+        THROW_IF_FAILED(container->FindItemByProperty(nullptr, 0, v, found.put()));
+        require(found && runtime_id(found) != id, "ItemContainer failed to enumerate first item");
+        wil::unique_bstr targetName{SysAllocString(L"Track 500")};
+        v.vt = VT_BSTR; v.bstrVal = targetName.get();
+        THROW_IF_FAILED(container->FindItemByProperty(nullptr, UIA_NamePropertyId, v, found.put()));
+        require(found && runtime_id(found) == id, "ItemContainer did not locate Track 500 by Name");
+        v.vt = VT_BOOL; v.boolVal = VARIANT_TRUE;
+        THROW_IF_FAILED(container->FindItemByProperty(nullptr, UIA_SelectionItemIsSelectedPropertyId, v, found.put()));
+        require(found && runtime_id(found) == id, "ItemContainer did not locate selected row 500");
+        wil::com_ptr<IRawElementProviderSimple> afterFound;
+        THROW_IF_FAILED(container->FindItemByProperty(found.get(), UIA_SelectionItemIsSelectedPropertyId, v, afterFound.put()));
+        require(!afterFound, "ItemContainer found a second selected row when only one was selected");
+        // Invalid property, mismatched VARIANT, and foreign startAfter return E_INVALIDARG.
+        VARIANT bad{};
+        bad.vt = VT_I4; bad.lVal = 1;
+        require(container->FindItemByProperty(nullptr, 0, bad, found.put()) == E_INVALIDARG &&
+                container->FindItemByProperty(nullptr, UIA_NamePropertyId, bad, found.put()) == E_INVALIDARG &&
+                container->FindItemByProperty(nullptr, UIA_SelectionItemIsSelectedPropertyId, bad, found.put()) == E_INVALIDARG &&
+                container->FindItemByProperty(nullptr, UIA_HelpTextPropertyId, VARIANT{}, found.put()) == E_INVALIDARG &&
+                container->FindItemByProperty(listPeer.get(), 0, VARIANT{}, found.put()) == E_INVALIDARG,
+            "ItemContainer accepted an invalid property, VARIANT, or foreign startAfter");
+    }
 
     const auto check_metadata = [&] {
         wil::unique_variant role;
@@ -359,6 +419,96 @@ void provider_lifetime(ElementWindow& window, controls::ListSelection mode) {
         auto old = selected().query<ISelectionItemProvider>();
         require(old->Select() == gone && list->items().count == 1 && !list->selected() && !list->current(),
             "A command lookup allowed a virtual selection to act on a replacement list");
+        // Reentrant accelerator or label lookup during VirtualItem / FindItemByProperty must fail safely.
+        auto accelReset = items;
+        accelReset.accelerator = [&](std::size_t i) {
+            if (i == 500) { list->set_items({}); }
+            return std::wstring{L"Ctrl+5"};
+        };
+        list->replace_items(accelReset, 500, 0);
+        require(selected()->GetPropertyValue(UIA_AcceleratorKeyPropertyId, value.addressof()) == gone && value.vt == VT_EMPTY,
+            "A reentrant accelerator lookup exposed a replaced virtual item");
+        auto findReset = items;
+        findReset.label = [&](std::size_t i) {
+            if (i == 5) { list->set_items({}); }
+            return L"Track " + std::to_wstring(i);
+        };
+        list->replace_items(findReset, 500, 0);
+        wil::unique_bstr missing{SysAllocString(L"Track 999")};
+        VARIANT v{}; v.vt = VT_BSTR; v.bstrVal = missing.get();
+        wil::com_ptr<IRawElementProviderSimple> found;
+        require(automation_peer(*list).query<IItemContainerProvider>()->FindItemByProperty(
+                    nullptr, UIA_NamePropertyId, v, found.put()) == gone && !found,
+            "FindItemByProperty continued after a label lookup replaced the model");
+        // Menu virtual item exposes MenuItem control type, separator virtual/realized items share
+        // the same 5-part runtime ID, and ItemContainer enumerates all 30 items past both visible
+        // and offscreen separators without failing.
+        auto menuItems = controls::Items{30, [](std::size_t i) { return L"Cmd " + std::to_wstring(i); }};
+        menuItems.separator = [](std::size_t i) { return i == 2 || i == 20; };
+        menuItems.accelerator = [](std::size_t i) { return i == 25 ? std::wstring{L"Ctrl+M"} : std::wstring{}; };
+        auto menuList = std::make_shared<controls::List>(L"Menu", menuItems, 24, 96, controls::ListRole::menu);
+        tree.root().add(menuList);
+        tree.update_layout();
+        const auto menuContainer = automation_peer(*menuList).query<IItemContainerProvider>();
+        {
+            std::size_t walked{};
+            wil::com_ptr<IRawElementProviderSimple> cursor;
+            for (;;) {
+                wil::com_ptr<IRawElementProviderSimple> next;
+                THROW_IF_FAILED(menuContainer->FindItemByProperty(cursor.get(), 0, VARIANT{}, next.put()));
+                if (!next) { break; }
+                cursor = std::move(next);
+                ++walked;
+            }
+            require(walked == 30, "ItemContainer enumeration stopped at a visible or offscreen separator");
+        }
+        wil::unique_bstr cmd25{SysAllocString(L"Cmd 25")};
+        v.vt = VT_BSTR; v.bstrVal = cmd25.get();
+        THROW_IF_FAILED(menuContainer->FindItemByProperty(nullptr, UIA_NamePropertyId, v, found.put()));
+        require(!!found, "ItemContainer missed offscreen menu item");
+        wil::unique_variant mRole, mAccel, mPos, mSize;
+        THROW_IF_FAILED(found->GetPropertyValue(UIA_ControlTypePropertyId, mRole.addressof()));
+        THROW_IF_FAILED(found->GetPropertyValue(UIA_AcceleratorKeyPropertyId, mAccel.addressof()));
+        THROW_IF_FAILED(found->GetPropertyValue(UIA_PositionInSetPropertyId, mPos.addressof()));
+        THROW_IF_FAILED(found->GetPropertyValue(UIA_SizeOfSetPropertyId, mSize.addressof()));
+        require(mRole.vt == VT_I4 && mRole.lVal == UIA_MenuItemControlTypeId &&
+            mAccel.vt == VT_BSTR && std::wstring_view{mAccel.bstrVal} == L"Ctrl+M" &&
+            mPos.vt == VT_I4 && mPos.lVal == 24 && mSize.vt == VT_I4 && mSize.lVal == 28,
+            "Offscreen menu virtual item reported wrong role, accelerator, or separator-adjusted position");
+        // Find the first separator (realized row 2), then the second (offscreen row 20), verify its
+        // virtual properties, realize it, confirm identical 5-part runtime ID, and continue walking.
+        wil::unique_bstr emptyName{SysAllocString(L"")};
+        v.vt = VT_BSTR; v.bstrVal = emptyName.get();
+        wil::com_ptr<IRawElementProviderSimple> sep2, sep20;
+        THROW_IF_FAILED(menuContainer->FindItemByProperty(nullptr, UIA_NamePropertyId, v, sep2.put()));
+        require(!!sep2, "ItemContainer missed realized separator row 2");
+        const auto realizedSep2Id = runtime_id(sep2);
+        THROW_IF_FAILED(menuContainer->FindItemByProperty(sep2.get(), UIA_NamePropertyId, v, sep20.put()));
+        require(!!sep20, "ItemContainer missed offscreen separator row 20");
+        wil::unique_variant sRole, sContent, sSelPat;
+        THROW_IF_FAILED(sep20->GetPropertyValue(UIA_ControlTypePropertyId, sRole.addressof()));
+        THROW_IF_FAILED(sep20->GetPropertyValue(UIA_IsContentElementPropertyId, sContent.addressof()));
+        THROW_IF_FAILED(sep20->GetPropertyValue(UIA_IsSelectionItemPatternAvailablePropertyId, sSelPat.addressof()));
+        require(sRole.vt == VT_I4 && sRole.lVal == UIA_SeparatorControlTypeId &&
+            sContent.vt == VT_BOOL && sContent.boolVal == VARIANT_FALSE &&
+            sSelPat.vt == VT_BOOL && sSelPat.boolVal == VARIANT_FALSE,
+            "Offscreen separator virtual item reported wrong control type or selection capability");
+        const auto virtualSepId = runtime_id(sep20);
+        THROW_IF_FAILED(sep20.query<IVirtualizedItemProvider>()->Realize());
+        wil::com_ptr<IRawElementProviderSimple> sep2Virtual, sep20Realized;
+        THROW_IF_FAILED(menuContainer->FindItemByProperty(nullptr, UIA_NamePropertyId, v, sep2Virtual.put()));
+        require(!!sep2Virtual && runtime_id(sep2Virtual) == realizedSep2Id,
+            "Virtualizing a previously realized separator changed its runtime ID");
+        THROW_IF_FAILED(menuContainer->FindItemByProperty(sep2Virtual.get(), UIA_NamePropertyId, v, sep20Realized.put()));
+        require(!!sep20Realized && runtime_id(sep20Realized) == virtualSepId,
+            "Realizing an offscreen separator changed its runtime ID");
+        wil::com_ptr<IRawElementProviderSimple> afterSep20;
+        THROW_IF_FAILED(menuContainer->FindItemByProperty(sep20Realized.get(), 0, VARIANT{}, afterSep20.put()));
+        wil::unique_variant afterName;
+        require(!!afterSep20 && SUCCEEDED(afterSep20->GetPropertyValue(UIA_NamePropertyId, afterName.addressof())) &&
+            afterName.vt == VT_BSTR && std::wstring_view{afterName.bstrVal} == L"Cmd 21",
+            "ItemContainer could not continue past a realized separator");
+        tree.root().remove(*menuList);
     }
     list->replace_items(items, 500, 0);
     const auto detached = selected().query<ISelectionItemProvider>();
@@ -411,6 +561,32 @@ void tree_positions(ElementWindow& window) {
             "A position query survived removal of its tree");
         if (change == Change::detach) { tree.root().add(list); }
     }
+    // Offscreen virtual tree item exposes Level, PositionInSet and SizeOfSet without realizing.
+    {
+        auto multi = std::make_shared<controls::List>(L"TreeMulti", controls::Items{}, 24, 120,
+            controls::ListRole::list, controls::ListSelection::multiple);
+        tree.root().add(multi);
+        std::size_t treeLevels{};
+        controls::Items treeItems{1000, [](std::size_t i) { return L"Node " + std::to_wstring(i); }};
+        treeItems.level = [&](std::size_t i) { ++treeLevels; return i ? 1u : 0u; };
+        multi->replace_items(treeItems, {500}, 0, 500);
+        tree.update_layout();
+        require(multi->realized_count() <= 6, "Offscreen virtual tree list realized too many rows");
+        const auto virtualNode = multi->accessibility()->selection->providers().front();
+        wil::unique_variant vLevel, vPos, vSize;
+        treeLevels = 0;
+        THROW_IF_FAILED(virtualNode->GetPropertyValue(UIA_LevelPropertyId, vLevel.addressof()));
+        require(vLevel.vt == VT_I4 && vLevel.lVal == 2 && treeLevels == 1 && multi->realized_count() <= 6,
+            "Offscreen virtual tree item reported wrong Level, scanned siblings, or realized extra rows");
+        treeLevels = 0;
+        THROW_IF_FAILED(virtualNode->GetPropertyValue(UIA_PositionInSetPropertyId, vPos.addressof()));
+        THROW_IF_FAILED(virtualNode->GetPropertyValue(UIA_SizeOfSetPropertyId, vSize.addressof()));
+        require(vPos.vt == VT_I4 && vPos.lVal == 500 &&
+            vSize.vt == VT_I4 && vSize.lVal == 999 &&
+            treeLevels == treeItems.count + 1 && multi->realized_count() <= 6,
+            "Offscreen virtual tree item reported wrong PositionInSet, SizeOfSet, scanned twice, or realized extra rows");
+        tree.root().remove(*multi);
+    }
 }
 
 struct RowFocus : winrt::implements<RowFocus, IUIAutomationFocusChangedEventHandler> {
@@ -431,13 +607,23 @@ void radio_selection(ElementWindow& window) {
     auto& tree = window.elements();
     tree.root().add(group);
     tree.update_layout();
-    auto selection = automation_peer(*group).query<ISelectionProvider>();
+    auto selection = automation_peer(*group).query<ISelectionProvider2>();
     auto last = automation_peer(group->option(1)).query<ISelectionItemProvider>();
     BOOL required{}, multiple{};
     THROW_IF_FAILED(selection->get_IsSelectionRequired(&required));
     THROW_IF_FAILED(selection->get_CanSelectMultiple(&multiple));
     require(required && !multiple && group->option(1).accessibility()->controlType == UIA_RadioButtonControlTypeId,
         "Automation did not see the radio group");
+    int radioCount{};
+    wil::com_ptr<IRawElementProviderSimple> radioFirst, radioLast, radioCur;
+    THROW_IF_FAILED(selection->get_ItemCount(&radioCount));
+    THROW_IF_FAILED(selection->get_FirstSelectedItem(radioFirst.put()));
+    THROW_IF_FAILED(selection->get_LastSelectedItem(radioLast.put()));
+    THROW_IF_FAILED(selection->get_CurrentSelectedItem(radioCur.put()));
+    const auto opt0Peer = automation_peer(group->option(0));
+    require(radioCount == 1 && radioFirst.get() == opt0Peer.get() &&
+            radioLast.get() == opt0Peer.get() && radioCur.get() == opt0Peer.get(),
+        "RadioGroup Selection2 did not report the chosen option");
     THROW_IF_FAILED(last->Select());
     require(group->selected() == 1 && last->RemoveFromSelection() == static_cast<HRESULT>(UIA_E_INVALIDOPERATION),
         "Automation missed or cleared the radio selection");
@@ -476,10 +662,14 @@ int selection_providers(const testing::Options& options) {
     testing::reset_keyboard();
     Application app(options.warp);
     namespace ui = composia::controls;
-    std::size_t labels{};
-    auto list = std::make_shared<ui::List>(L"Tracks", ui::Items{1000, [&](std::size_t i) {
-        ++labels; return L"Track " + std::to_wstring(i);
-    }}, 24, 120, ui::ListRole::list, ui::ListSelection::multiple);
+    std::size_t labels{}, largeLabels{}, searchLabels{};
+    bool countingSearch{};
+    ui::Items trackItems{1000, [&](std::size_t i) {
+        if (countingSearch) { ++searchLabels; } else { ++labels; }
+        return L"Track " + std::to_wstring(i);
+    }};
+    trackItems.accelerator = [](std::size_t i) { return i == 0 ? std::wstring{L"Ctrl+0"} : std::wstring{}; };
+    auto list = std::make_shared<ui::List>(L"Tracks", std::move(trackItems), 24, 120, ui::ListRole::list, ui::ListSelection::multiple);
     auto root = std::make_shared<Element>();
     ElementWindow window(app, L"Selected tracks", 240, 140, root);
     window.show(SW_SHOWNOACTIVATE);
@@ -517,6 +707,11 @@ int selection_providers(const testing::Options& options) {
     window.elements().update_layout();
     require(list->visible_rows().first > 0, "First selected row still visible");
     const auto hwnd = window.hwnd();
+    // UI callbacks posted by the inspector can finish after a wait times out.
+    wil::unique_event startSearch, selectedAll, restored;
+    startSearch.create();
+    selectedAll.create();
+    restored.create();
     std::exception_ptr error;
     std::jthread inspector([&] {
         try {
@@ -537,6 +732,92 @@ int selection_providers(const testing::Options& options) {
             THROW_IF_FAILED(selected->get_Length(&count));
             require(count == 2, "Automation lost an offscreen selection");
             Node first;
+            THROW_IF_FAILED(selected->GetElement(0, first.put()));
+            // Verify offscreen virtual item property reads succeed through a real UIA client.
+            wil::unique_bstr fwId, locType, autoId, className, helpText, itemStatus, accel, accessKey;
+            BOOL isPwd{};
+            VARIANT posProp{}, sizeProp{};
+            THROW_IF_FAILED(first->get_CurrentFrameworkId(fwId.put()));
+            THROW_IF_FAILED(first->get_CurrentLocalizedControlType(locType.put()));
+            THROW_IF_FAILED(first->get_CurrentAutomationId(autoId.put()));
+            THROW_IF_FAILED(first->get_CurrentClassName(className.put()));
+            THROW_IF_FAILED(first->get_CurrentHelpText(helpText.put()));
+            THROW_IF_FAILED(first->get_CurrentItemStatus(itemStatus.put()));
+            THROW_IF_FAILED(first->get_CurrentAcceleratorKey(accel.put()));
+            THROW_IF_FAILED(first->get_CurrentAccessKey(accessKey.put()));
+            THROW_IF_FAILED(first->get_CurrentIsPassword(&isPwd));
+            THROW_IF_FAILED(first->GetCurrentPropertyValue(UIA_PositionInSetPropertyId, &posProp));
+            THROW_IF_FAILED(first->GetCurrentPropertyValue(UIA_SizeOfSetPropertyId, &sizeProp));
+            require(fwId && std::wstring_view{fwId.get()} == L"Composia" &&
+                locType && SysStringLen(locType.get()) > 0 && !isPwd &&
+                accel && std::wstring_view{accel.get()} == L"Ctrl+0" &&
+                posProp.vt == VT_I4 && posProp.lVal == 1 && sizeProp.vt == VT_I4 && sizeProp.lVal == 1000,
+                "Offscreen virtual item failed UIA client property reads");
+            // SelectionPattern2 exposes count and endpoints without calling GetSelection.
+            auto selection2 = pattern<IUIAutomationSelectionPattern2>(container.get(), UIA_SelectionPattern2Id);
+            int count2{};
+            Node first2, last2, cur2;
+            THROW_IF_FAILED(selection2->get_CurrentItemCount(&count2));
+            THROW_IF_FAILED(selection2->get_CurrentFirstSelectedItem(first2.put()));
+            THROW_IF_FAILED(selection2->get_CurrentLastSelectedItem(last2.put()));
+            THROW_IF_FAILED(selection2->get_CurrentCurrentSelectedItem(cur2.put()));
+            BOOL sameFirst{};
+            THROW_IF_FAILED(client->CompareElements(first.get(), first2.get(), &sameFirst));
+            wil::unique_bstr lastName;
+            THROW_IF_FAILED(last2->get_CurrentName(lastName.put()));
+            require(count2 == 2 && sameFirst && lastName && std::wstring_view{lastName.get()} == L"Track 999" && cur2,
+                "SelectionPattern2 disagreed with multi-selection");
+            // ItemContainerPattern finds an offscreen item by Name and Selected state without realizing it.
+            auto itemContainer = pattern<IUIAutomationItemContainerPattern>(container.get(), UIA_ItemContainerPatternId);
+            require(app.post([&] { countingSearch = true; startSearch.SetEvent(); }), "Start search label count");
+            require(WaitForSingleObject(startSearch.get(), 5000) == WAIT_OBJECT_0, "Start search label count timed out");
+            VARIANT wanted{};
+            wil::unique_bstr t500{SysAllocString(L"Track 500")};
+            wanted.vt = VT_BSTR; wanted.bstrVal = t500.get();
+            Node found500;
+            THROW_IF_FAILED(itemContainer->FindItemByProperty(nullptr, UIA_NamePropertyId, wanted, found500.put()));
+            require(!!found500, "ItemContainerPattern missed offscreen Track 500");
+            wil::unique_bstr foundName;
+            THROW_IF_FAILED(found500->get_CurrentName(foundName.put()));
+            require(foundName && std::wstring_view{foundName.get()} == L"Track 500", "ItemContainerPattern returned wrong item");
+            // Ctrl+A on 100,000 rows: SelectionPattern2 answers count/first/last/current without realizing rows.
+            require(app.post([&] {
+                countingSearch = false;
+                auto large = ui::Items{100000, [&](std::size_t i) {
+                    ++largeLabels; return L"Big " + std::to_wstring(i);
+                }};
+                list->set_items(std::move(large));
+                window.elements().update_layout();
+                list->navigate({'A', true, false, true});
+                list->navigate({VK_DOWN, true, false, true}); // current = 0 (selected)
+                selectedAll.SetEvent();
+            }), "Post large Ctrl+A");
+            require(WaitForSingleObject(selectedAll.get(), 5000) == WAIT_OBJECT_0, "Large Ctrl+A timed out");
+            THROW_IF_FAILED(selection2->get_CurrentItemCount(&count2));
+            THROW_IF_FAILED(selection2->get_CurrentFirstSelectedItem(first2.put()));
+            THROW_IF_FAILED(selection2->get_CurrentLastSelectedItem(last2.put()));
+            THROW_IF_FAILED(selection2->get_CurrentCurrentSelectedItem(cur2.put()));
+            wil::unique_bstr bigFirst, bigLast;
+            THROW_IF_FAILED(first2->get_CurrentName(bigFirst.put()));
+            THROW_IF_FAILED(last2->get_CurrentName(bigLast.put()));
+            require(count2 == 100000 && bigFirst && std::wstring_view{bigFirst.get()} == L"Big 0" &&
+                bigLast && std::wstring_view{bigLast.get()} == L"Big 99999" && cur2,
+                "SelectionPattern2 failed on 100,000-row Ctrl+A");
+            // Restore original 1,000-row multi-selection state for the remaining assertions below.
+            require(app.post([&] {
+                ui::Items orig{1000, [&](std::size_t i) {
+                    ++labels; return L"Track " + std::to_wstring(i);
+                }};
+                orig.accelerator = [](std::size_t i) { return i == 0 ? std::wstring{L"Ctrl+0"} : std::wstring{}; };
+                list->set_items(std::move(orig));
+                list->select(0);
+                list->navigate({VK_END, true, false, true});
+                list->navigate({VK_SPACE, true, false, true});
+                window.elements().update_layout();
+                restored.SetEvent();
+            }), "Restore 1,000-row selection");
+            require(WaitForSingleObject(restored.get(), 5000) == WAIT_OBJECT_0, "Restore timed out");
+            THROW_IF_FAILED(selection->GetCurrentSelection(selected.put()));
             THROW_IF_FAILED(selected->GetElement(0, first.put()));
             auto item = pattern<IUIAutomationSelectionItemPattern>(first.get(), UIA_SelectionItemPatternId);
             BOOL on{};
@@ -571,7 +852,8 @@ int selection_providers(const testing::Options& options) {
     app.run();
     inspector.join();
     if (error) { std::rethrow_exception(error); }
-    require(list->selected_rows().size() == 1 && list->selected() == 0 && list->current() == 1 && labels < 64,
+    require(list->selected_rows().size() == 1 && list->selected() == 0 && list->current() == 1 &&
+            labels < 64 && searchLabels == 502 && largeLabels < 32,
             "Automation and the model disagreed or realized the source");
     return 0;
 }
