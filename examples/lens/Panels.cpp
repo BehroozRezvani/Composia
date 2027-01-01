@@ -130,7 +130,7 @@ ui::Control::Renderer slider_renderer(const LensTheme* theme) {
     return [theme](ScopedSurfaceDraw& draw, const ui::Control& c, ui::State s, const ui::StyleTokens& t) {
         const auto b = c.bounds();
         const auto& slider = static_cast<const ui::Slider&>(c);
-        const float left = 9, end = b.width - 9, y = b.height / 2;
+        const float left = slider.track_inset(), end = b.width - left, y = b.height / 2;
         const float x = left + static_cast<float>((slider.value() - LensModel::minZoom) / (LensModel::maxZoom - LensModel::minZoom)) * (end - left);
         auto* ink = draw.solid_brush(s.disabled ? t.disabled : t.accent);
         auto* dc = draw.context().get();

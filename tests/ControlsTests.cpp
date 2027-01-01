@@ -386,6 +386,52 @@ int behaviour(const testing::Options&) {
     require(slider->value() == 100 && !slider->state().pressed, "Slider drag capture");
     tree.key({VK_LEFT, true});
     require(slider->value() == 99, "Slider keyboard value");
+
+    // Track inset maps endpoint thumbs to minimum/maximum without shifting value on press.
+    {
+        for (const float bad : {-1.f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+            require(testing::throws<std::invalid_argument>([&] { slider->set_track_inset(bad); }),
+                "Slider accepted an invalid track inset");
+        }
+        auto insetH = std::make_shared<ui::Slider>(L"Zoom", 0, 100, 0);
+        insetH->set_preferred_size({118, 32});
+        insetH->set_track_inset(9);
+        require(insetH->track_inset() == 9.f, "Slider did not store track inset");
+        ElementTree hTree(insetH);
+        hTree.set_viewport({118, 32});
+        hTree.update_layout();
+        hTree.pointer({Kind::down, {9, 16}, Mouse::left});
+        require(insetH->value() == 0, "Pressing inset slider thumb at minimum shifted value");
+        hTree.pointer({Kind::move, {59, 16}});
+        require(std::abs(insetH->value() - 50) < 1e-6, "Inset slider midpoint mismatch");
+        hTree.pointer({Kind::move, {109, 16}});
+        require(insetH->value() == 100, "Inset slider maximum endpoint mismatch");
+        hTree.pointer({Kind::move, {2, 16}});
+        require(insetH->value() == 0, "Inset slider leading margin did not clamp to minimum");
+        hTree.pointer({Kind::move, {116, 16}});
+        require(insetH->value() == 100, "Inset slider trailing margin did not clamp to maximum");
+        hTree.pointer({Kind::up, {109, 16}, Mouse::left});
+
+        // Vertical inset slider and narrow fallback (length <= 2 * inset).
+        auto insetV = std::make_shared<ui::Slider>(L"Level", 0, 100, 0, 1, 10, layout::Axis::vertical);
+        insetV->set_preferred_size({32, 118});
+        insetV->set_track_inset(9);
+        ElementTree vTree(insetV);
+        vTree.set_viewport({32, 118});
+        vTree.update_layout();
+        vTree.pointer({Kind::down, {16, 109}, Mouse::left});
+        require(insetV->value() == 0, "Vertical inset slider minimum shifted on press");
+        vTree.pointer({Kind::move, {16, 9}});
+        require(insetV->value() == 100, "Vertical inset slider maximum mismatch");
+        vTree.pointer({Kind::up, {16, 9}, Mouse::left});
+
+        vTree.set_viewport({32, 12});
+        vTree.update_layout();
+        vTree.pointer({Kind::down, {16, 6}, Mouse::left});
+        vTree.pointer({Kind::up, {16, 6}, Mouse::left});
+        require(std::isfinite(insetV->value()) && std::abs(insetV->value() - 50) < 1e-6,
+            "Narrow inset slider did not fall back cleanly");
+    }
     return 0;
 }
 

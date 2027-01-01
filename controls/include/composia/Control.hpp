@@ -158,6 +158,10 @@ public:
     [[nodiscard]] double value() const noexcept;
     void set_value(double);
     [[nodiscard]] layout::Axis axis() const noexcept { return axis_; }
+    // Inset in DIPs at each end of the track (e.g. a thumb radius drawn by a custom renderer)
+    // so pressing on the thumb at an endpoint maps to minimum/maximum without shifting value.
+    void set_track_inset(float inset);
+    [[nodiscard]] float track_inset() const noexcept { return trackInset_; }
     // Every change, those of set_value and each step of a drag included. state().pressed tells a
     // step of a drag, also the last one, where the button goes up.
     Connection on_change(std::function<void(double)> f) { return changed_.connect(std::move(f)); }
@@ -174,6 +178,7 @@ private:
     void on_detaching() noexcept override { lost_.reset(); }
     void edit(double);
     layout::Axis axis_;
+    float trackInset_{};
     bool moved_{};   // The drag has changed the value.
     // One that ended without a release, to be reported by the first layout update after it.
     struct Lost { double value; std::uint64_t updates; };

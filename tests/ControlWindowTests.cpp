@@ -1834,6 +1834,161 @@ int context_menu(const testing::Options& options) {
                     "Outer set_items kept stale cached Heights after set_default_row_height in WM_CAPTURECHANGED");
             }
         }
+
+        // ContextMenu honors Items::staysOpen for rows that toggle in place and still closes
+        // before emitting on_activate for ordinary rows (handling reentrancy inside staysOpen).
+        {
+            bool wrapLines{};
+            std::vector<std::size_t> stayed;
+            auto toggleItems = ui::Items::strings({L"Word wrap", L"Copy"});
+            toggleItems.checked = [&](std::size_t i) -> std::optional<bool> {
+                return i == 0 ? std::optional<bool>{wrapLines} : std::nullopt;
+            };
+            toggleItems.staysOpen = [](std::size_t i) { return i == 0; };
+            ui::ContextMenu toggleMenu(L"Options", toggleItems, 24.f, 120.f, 140.f);
+            auto watchToggle = toggleMenu.on_activate([&](std::size_t i) {
+                stayed.push_back(i);
+                if (i == 0) {
+                    require(toggleMenu.is_open(), "ContextMenu closed before emitting staysOpen row");
+                    wrapLines = !wrapLines;
+                } else {
+                    require(!toggleMenu.is_open(), "ContextMenu stayed open for an ordinary row");
+                }
+            });
+            require(toggleMenu.show(window, {10, 20}) && toggleMenu.is_open(), "Show staysOpen ContextMenu");
+            auto* tPopup = toggleMenu.popup_window();
+            const auto clickRow = [&](std::size_t row) {
+                const auto p = MAKELPARAM(std::lround(20 * tPopup->scale()),
+                    std::lround((row * 24 + 12) * tPopup->scale()));
+                SendMessageW(tPopup->hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, p);
+                SendMessageW(tPopup->hwnd(), WM_LBUTTONUP, 0, p);
+            };
+            clickRow(0);
+            require(toggleMenu.is_open() && wrapLines && stayed == std::vector<std::size_t>{0},
+                "ContextMenu did not stay open or toggle state for staysOpen row");
+            SendMessageW(tPopup->hwnd(), WM_KEYDOWN, VK_RETURN, 0);
+            require(toggleMenu.is_open() && !wrapLines && stayed == std::vector<std::size_t>{0, 0},
+                "Enter on a staysOpen ContextMenu row closed the menu or missed toggling back");
+            clickRow(1);
+            require(!toggleMenu.is_open() && stayed == std::vector<std::size_t>{0, 0, 1},
+                "Ordinary ContextMenu row did not close and activate");
+
+            // Releasing the ContextMenu inside staysOpen must not touch freed state, emit,
+            // run the row's command, or query checked state afterward.
+            std::unique_ptr<ui::ContextMenu> doomed;
+            bool emittedAfterDelete{}, commandRanAfterDelete{}, checkedAfterDelete{};
+            auto doomedCmd = std::make_shared<ui::Command>([&] { commandRanAfterDelete = true; });
+            auto dItems = ui::Items::strings({L"Self"});
+            dItems.command = [&](std::size_t) { return doomedCmd; };
+            dItems.checked = [&](std::size_t) -> std::optional<bool> {
+                if (!doomed) { checkedAfterDelete = true; }
+                return false;
+            };
+            dItems.staysOpen = [&](std::size_t) { doomed.reset(); return true; };
+            doomed = std::make_unique<ui::ContextMenu>(L"Doomed", std::move(dItems), 24.f, 120.f, 140.f);
+            auto watchDoomed = doomed->on_activate([&](std::size_t) { emittedAfterDelete = true; });
+            require(doomed->show(window, {10, 20}), "Show doomed ContextMenu");
+            auto* dPopup = doomed->popup_window();
+            const auto dp = MAKELPARAM(std::lround(20 * dPopup->scale()), std::lround(12 * dPopup->scale()));
+            SendMessageW(dPopup->hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, dp);
+            SendMessageW(dPopup->hwnd(), WM_LBUTTONUP, 0, dp);
+            require(!doomed && !emittedAfterDelete && !commandRanAfterDelete && !checkedAfterDelete,
+                "ContextMenu continued activation, command, or checked refresh after staysOpen destroyed it");
+
+            // Freeing an ordinary ContextMenu from on_closed or on_activate must still run its row's command
+            // (and must not query checked state afterward).
+            for (const bool inClosed : {true, false}) {
+                std::unique_ptr<ui::ContextMenu> ephemeral;
+                int cmdRuns{};
+                bool checkedAfter{};
+                auto cmd = std::make_shared<ui::Command>([&] { ++cmdRuns; });
+                auto eItems = ui::Items::strings({L"Run"});
+                eItems.command = [&](std::size_t) { return cmd; };
+                eItems.checked = [&](std::size_t) -> std::optional<bool> {
+                    if (!ephemeral) { checkedAfter = true; }
+                    return false;
+                };
+                ephemeral = std::make_unique<ui::ContextMenu>(L"Ephemeral", std::move(eItems), 24.f, 120.f, 140.f);
+                auto watchClose = ephemeral->on_closed([&](PopupWindow::CloseReason) {
+                    if (inClosed) { ephemeral.reset(); }
+                });
+                auto watchAct = ephemeral->on_activate([&](std::size_t) {
+                    if (!inClosed) { ephemeral.reset(); }
+                });
+                require(ephemeral->show(window, {10, 20}), "Show ephemeral ContextMenu");
+                auto* ePopup = ephemeral->popup_window();
+                const auto ep = MAKELPARAM(std::lround(20 * ePopup->scale()), std::lround(12 * ePopup->scale()));
+                SendMessageW(ePopup->hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, ep);
+                SendMessageW(ePopup->hwnd(), WM_LBUTTONUP, 0, ep);
+                require(!ephemeral && cmdRuns == 1 && !checkedAfter,
+                    "Freeing ContextMenu in on_closed or on_activate dropped its command or queried checked afterward");
+            }
+
+            // Destroying a staysOpen ContextMenu inside post-activation refresh() must stop before
+            // consulting accelerator or checked callbacks on the destroyed menu.
+            {
+                std::unique_ptr<ui::ContextMenu> refreshDoomed;
+                bool activatedOnce{}, accelAfterDelete{}, checkedAfterRefreshDelete{};
+                ui::Items rItems;
+                rItems.count = 1;
+                rItems.label = [&](std::size_t) {
+                    if (activatedOnce) { refreshDoomed.reset(); }
+                    return std::wstring{L"Toggle"};
+                };
+                rItems.accelerator = [&](std::size_t) {
+                    if (!refreshDoomed) { accelAfterDelete = true; }
+                    return std::wstring{L"Ctrl+T"};
+                };
+                rItems.checked = [&](std::size_t) -> std::optional<bool> {
+                    if (!refreshDoomed) { checkedAfterRefreshDelete = true; }
+                    return activatedOnce;
+                };
+                rItems.staysOpen = [](std::size_t) { return true; };
+                refreshDoomed = std::make_unique<ui::ContextMenu>(L"RefreshDoomed", std::move(rItems), 24.f, 120.f, 140.f);
+                auto watchRef = refreshDoomed->on_activate([&](std::size_t) { activatedOnce = true; });
+                require(refreshDoomed->show(window, {10, 20}), "Show refresh-doomed ContextMenu");
+                auto* rPopup = refreshDoomed->popup_window();
+                const auto rp = MAKELPARAM(std::lround(20 * rPopup->scale()), std::lround(12 * rPopup->scale()));
+                SendMessageW(rPopup->hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, rp);
+                SendMessageW(rPopup->hwnd(), WM_LBUTTONUP, 0, rp);
+                require(!refreshDoomed && !accelAfterDelete && !checkedAfterRefreshDelete,
+                    "List::refresh continued querying accelerator or checked after label destroyed ContextMenu");
+            }
+
+            // Destroying the ContextMenu inside Items::selectable during mouse-up (either move_to's
+            // first call or change_row's second call) must abort before querying command, emitting
+            // on_activate, executing the command, or querying checked state.
+            for (const int killOn : {1, 2}) {
+                std::unique_ptr<ui::ContextMenu> selectDoomed;
+                bool armed{}, cmdQueriedAfter{}, emittedAfter{}, cmdRanAfter{}, checkedAfter{};
+                int armedCalls{};
+                auto sCmd = std::make_shared<ui::Command>([&] { cmdRanAfter = true; });
+                auto sItems = ui::Items::strings({L"KillInSelectable"});
+                sItems.command = [&](std::size_t) -> std::shared_ptr<ui::Command> {
+                    if (!selectDoomed) { cmdQueriedAfter = true; }
+                    return sCmd;
+                };
+                sItems.checked = [&](std::size_t) -> std::optional<bool> {
+                    if (!selectDoomed) { checkedAfter = true; }
+                    return false;
+                };
+                sItems.selectable = [&](std::size_t) {
+                    if (armed && ++armedCalls == killOn) { selectDoomed.reset(); }
+                    return true;
+                };
+                selectDoomed = std::make_unique<ui::ContextMenu>(L"SelectDoomed", std::move(sItems), 24.f, 120.f, 160.f);
+                auto watchSel = selectDoomed->on_activate([&](std::size_t) { emittedAfter = true; });
+                require(selectDoomed->show(window, {10, 20}), "Show selectable-doomed ContextMenu");
+                auto* sPopup = selectDoomed->popup_window();
+                const auto sp = MAKELPARAM(std::lround(20 * sPopup->scale()), std::lround(12 * sPopup->scale()));
+                SendMessageW(sPopup->hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, sp);
+                armed = true;
+                SendMessageW(sPopup->hwnd(), WM_LBUTTONUP, 0, sp);
+                require(!selectDoomed && armedCalls >= killOn && !cmdQueriedAfter &&
+                        !emittedAfter && !cmdRanAfter && !checkedAfter,
+                    "Destroying ContextMenu inside selectable during mouse-up still queried command or continued");
+            }
+        }
     }
     app.close();
     return 0;

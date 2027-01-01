@@ -415,6 +415,12 @@ Slider::Slider(std::wstring name, double minimum, double maximum, double value,
     if (axis == layout::Axis::vertical) { set_preferred_size({32, 96}); }
 }
 double Slider::value() const noexcept { return std::get<ElementAccessibility::RangeValue>(accessibility()->value).value; }
+void Slider::set_track_inset(float inset) {
+    if (!std::isfinite(inset) || inset < 0) { throw std::invalid_argument("Expected a finite, nonnegative track inset"); }
+    if (inset == trackInset_) { return; }
+    trackInset_ = inset;
+    invalidate();
+}
 void Slider::set_value(double v) {
     if (v == value()) { return; }
     set_accessible_value(v);
@@ -459,7 +465,10 @@ bool Slider::on_pointer(const PointerEvent& e) {
         // The last position is a step of the drag as well. A handler can throw there, or have ended the drag.
         const auto ended = wil::scope_exit([&] { if (up) { release_pointer(); } });
         if (length > 0) {
-            const auto fraction = std::clamp(double(vertical ? length - e.position.y : e.position.x) / length, 0., 1.);
+            const double span = double(length) - 2.0 * trackInset_;
+            const double position = vertical ? double(length) - e.position.y : double(e.position.x);
+            const auto fraction = span > 0 ? std::clamp((position - trackInset_) / span, 0., 1.)
+                                           : std::clamp(position / length, 0., 1.);
             const auto& r = std::get<ElementAccessibility::RangeValue>(accessibility()->value);
             const auto next = std::lerp(r.minimum, r.maximum, fraction);
             moved_ = moved_ || next != value();

@@ -223,6 +223,7 @@ private:
     struct Automation;
     void set_current(Index);
     void invalidate_row(std::size_t);
+    void retire_generation() noexcept;
     void on_focus_changed(bool gained) override;
     void on_capture_lost() noexcept override;
     void on_layout_updated() override;
@@ -253,6 +254,7 @@ private:
     Signal<RowRange> visibleChanged_;
     float rowHeight_;
     bool menu_;
+    bool ownerGone_{};
     bool multiple_;
     bool reserveGutter_{};
     bool popupFocus_{};

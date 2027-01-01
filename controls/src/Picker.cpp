@@ -193,12 +193,17 @@ Picker::Picker(std::wstring name, Items items, bool menu, float rowHeight, std::
     activation_ = list_->on_activate([this](std::size_t index) {
         // The keyboard can rest on a heading, but choosing it does nothing: the popup stays open.
         const auto alive = alive_;
-        const auto current = list_->selection_guard();
-        if (!list_->selectable(index) || !*alive || !current()) { return; }
+        const auto list = list_;
+        const auto current = list->selection_guard();
+        if (!list->selectable(index) || !*alive || !current()) {
+            if (!*alive) { list->retire_generation(); }
+            return;
+        }
         // A row that toggles in place, such as a menu's option, leaves the popup open.
-        const auto staysOpen = list_->items().staysOpen;
+        const auto staysOpen = list->items().staysOpen;
         const bool stay = staysOpen && staysOpen(index);
-        if (!*alive || !current()) { return; }
+        if (!*alive) { list->retire_generation(); return; }
+        if (!current()) { return; }
         if (!stay) { close(); }
         // A menu's choice is an action, so the same row again counts.
         if (*alive && current()) { commit(index, stay || menu_); }
@@ -253,6 +258,7 @@ void Picker::set_name(std::wstring name) {
 }
 Picker::~Picker() {
     *alive_ = false;
+    list_->ownerGone_ = true;
     release_window();
 }
 void Picker::release_window() noexcept {
@@ -277,15 +283,24 @@ ContextMenu::ContextMenu(std::wstring name, Items items, float rowHeight, float 
     set_width(width);
     activation_ = list_->on_activate([this](std::size_t index) {
         const auto alive = alive_;
-        const auto current = list_->selection_guard();
-        if (!list_->selectable(index) || !*alive || !current()) { return; }
-        // The menu is gone before anything the choice does, as Windows' menus are.
-        close();
+        const auto list = list_;
+        const auto current = list->selection_guard();
+        if (!list->selectable(index) || !*alive || !current()) {
+            if (!*alive) { list->retire_generation(); }
+            return;
+        }
+        const auto staysOpen = list->items().staysOpen;
+        const bool stay = staysOpen && staysOpen(index);
+        if (!*alive) { list->retire_generation(); return; }
+        if (!current()) { return; }
+        // The menu is gone before anything the choice does, as Windows' menus are, unless this row toggles in place.
+        if (!stay) { close(); }
         if (*alive && current()) { activated_.emit(index); }
     });
 }
 ContextMenu::~ContextMenu() {
     *alive_ = false;
+    list_->ownerGone_ = true;
     release();
 }
 void ContextMenu::release() noexcept {

@@ -294,6 +294,14 @@ void List::replace_items(Items items, Index selected, Index current) {
 void List::replace_items(Items items, std::vector<std::size_t> selected, Index current, Index anchor) {
     assign(std::move(items), std::move(selected), current, anchor, true);
 }
+namespace {
+std::uint64_t next_generation() noexcept {
+    static std::atomic<std::uint64_t> counter{};
+    return ++counter;
+}
+}
+void List::retire_generation() noexcept { generation_ = next_generation(); }
+
 bool List::assign(Items items, std::vector<std::size_t> selected, Index current, Index anchor, bool keepView) {
     if (discardingRow_) { throw std::logic_error("Cannot replace list items while removing a row"); }
     if (items.count && !items.label) { throw std::invalid_argument("A list needs row labels"); }
@@ -352,8 +360,7 @@ bool List::assign(Items items, std::vector<std::size_t> selected, Index current,
     current_.reset();
     clear_prefix();
     items_ = std::move(items);
-    static std::atomic<std::uint64_t> nextGeneration{};
-    generation_ = ++nextGeneration;
+    generation_ = next_generation();
     heights_ = std::move(heights);
     separators_ = std::move(separators);
     peers_.reset();
@@ -512,8 +519,10 @@ void List::commit_selection(std::vector<std::size_t> next, SelectionAction actio
     if (current()) { changed_.emit(selected()); }
 }
 bool List::change_row(std::size_t index, SelectionAction action, bool byCode) {
-    // Any callback of the model can hide the list under the user.
-    const auto current = [this, byCode, same = selection_guard()] { return same() && (byCode ? enabled_when_shown() : enabled()); };
+    // Any callback of the model can hide the list or destroy its owning menu/picker.
+    const auto current = [this, byCode, same = selection_guard()] {
+        return same() && !ownerGone_ && (byCode ? enabled_when_shown() : enabled());
+    };
     if (!selectable(index) || !current() || !available(index) || !current()) { return false; }
     if (action == SelectionAction::remove && selection_.size() == 1 && selected() == index && selection_required(*this)) {
         return false;
@@ -542,7 +551,7 @@ bool List::change_row(std::size_t index, SelectionAction action, bool byCode) {
     return true;
 }
 bool List::select_range(std::size_t first, std::size_t last, bool additive, Index to) {
-    const auto current = selection_guard();
+    const auto current = [this, same = selection_guard()] { return same() && !ownerGone_; };
     // Keep the readers alive once for the whole range, including Ctrl+A.
     const auto canSelect = items_.selectable;
     const auto commandAt = items_.command;
@@ -571,19 +580,19 @@ Element* List::find_row(std::size_t index) const {
 }
 bool List::move_to(std::size_t index, bool extend, bool toggle) {
     const auto current = selection_guard();
-    if (separator(index) || !available(index) || !current() || !enabled()) { return false; }
+    if (ownerGone_ || separator(index) || !available(index) || !current() || ownerGone_ || !enabled()) { return false; }
     if (multiple_ && extend) {
         if (!anchor_) { anchor_ = current_.value_or(index); }
         return select_range(std::min(*anchor_, index), std::max(*anchor_, index), toggle, index);
     }
     const bool canSelect = selectable(index);
-    if (!current() || !enabled()) { return false; }
+    if (!current() || ownerGone_ || !enabled()) { return false; }
     if (canSelect) {
         if (!multiple_ || !toggle) { return change_row(index, SelectionAction::select); }
         return change_row(index, selected_row(index) ? SelectionAction::remove : SelectionAction::add);
     }
     realize(index);
-    if (!current() || !enabled()) { return false; }
+    if (!current() || ownerGone_ || !enabled()) { return false; }
     if (multiple_) { anchor_ = index; }
     set_current(index);
     return true;
@@ -797,25 +806,31 @@ List::Index List::index_at(layout::Point point) const noexcept {
 }
 void List::refresh(std::size_t index) {
     if (index >= items_.count) { throw std::out_of_range("Invalid list index"); }
+    const auto alive = alive_;
+    const auto generation = generation_;
+    const auto valid = [&](const Row& row) noexcept {
+        return *alive && row.owner && !ownerGone_ && generation_ == generation;
+    };
     for (const auto& child : rows_->children()) {
         auto& row = static_cast<Row&>(*child);
         if (row.index != index) { continue; }
         const auto keep = child;
         if (!row.separator) {
-            // A query can replace the model or release the list. Keep its callable alive
-            // and stop at the first detachment, before consulting another old index.
+            if (ownerGone_) { return; }
+            // A query can replace the model or release the list or its owning menu/picker.
+            // Keep each callable alive and stop at the first invalidation.
             const auto label = items_.label;
             auto name = label(index);
-            if (!row.owner) { return; }
+            if (!valid(row)) { return; }
             const auto expanded = items_.expanded;
             const auto open = !menu_ && expanded ? expanded(index) : std::nullopt;
-            if (!row.owner) { return; }
+            if (!valid(row)) { return; }
             const auto key = items_.accelerator;
             auto accelerator = key ? key(index) : std::wstring{};
-            if (!row.owner) { return; }
+            if (!valid(row)) { return; }
             const auto checked = items_.checked;
             const auto on = checked ? checked(index) : std::nullopt;
-            if (!row.owner) { return; }
+            if (!valid(row)) { return; }
             const auto& old = *row.accessibility();
             const auto state = [](const auto& value) { return value ? std::optional{value->on} : std::nullopt; };
             if (name != old.name || accelerator != old.acceleratorKey || on != state(old.toggle) || open != state(old.expansion)) {
@@ -900,19 +915,19 @@ void List::reveal(std::size_t index) {
     }
 }
 bool List::activate_selected() {
-    if (!current_ || !interactive()) { return false; }
+    if (!current_ || ownerGone_ || !interactive()) { return false; }
     const auto current = selection_guard();
     const auto index = *current_;
     auto& row = realize(index);
-    if (!current() || !row.interactive()) { return false; }
+    if (!current() || ownerGone_ || !row.interactive()) { return false; }
     auto command = row.command;
-    if (!available(index) || !current() || current_ != index || !interactive()) { return false; }
+    if (!available(index) || !current() || ownerGone_ || current_ != index || !interactive()) { return false; }
     const auto alive = alive_;
     const auto generation = generation_;
     activated_.emit(index);
     if (command && current() && current_ == index) { command->execute(); }
-    // The choice may have checked or cleared the row: show it, unless the list or its rows went.
-    if (*alive && generation == generation_ && items_.checked) { refresh(index); }
+    // The choice may have checked or cleared the row: show it, unless the list, its owner, or its rows went.
+    if (*alive && !ownerGone_ && generation == generation_ && items_.checked) { refresh(index); }
     return true;
 }
 namespace {
@@ -1134,7 +1149,7 @@ bool List::on_pointer(const PointerEvent& e) {
             if (const auto row = menu_hit(e.position); row && !separator(*row) && available(*row)) {
                 next = row;
             }
-            if (!*alive || generation_ != generation || !menuPress_ || !enabled()) { return true; }
+            if (!*alive || ownerGone_ || generation_ != generation || !menuPress_ || !enabled()) { return true; }
             if (*menuPress_ != next) {
                 const auto previous = std::exchange(*menuPress_, next);
                 if (previous) { invalidate_row(*previous); }
@@ -1153,14 +1168,14 @@ bool List::on_pointer(const PointerEvent& e) {
             if (*pressed) { invalidate_row(**pressed); }
             const auto target = menu_hit(e.position);
             release_pointer();
-            if (!*alive || generation_ != generation || !target || !interactive() || separator(*target)) { return true; }
-            if (!available(*target) || !*alive || generation_ != generation || !interactive()) { return true; }
+            if (!*alive || ownerGone_ || generation_ != generation || !target || !interactive() || separator(*target)) { return true; }
+            if (!available(*target) || !*alive || ownerGone_ || generation_ != generation || !interactive()) { return true; }
             {
                 const auto previous = std::exchange(choosing_, *target);
                 const auto restore = wil::scope_exit([&] { if (*alive) { choosing_ = previous; } });
                 if (!move_to(*target)) { return true; }
             }
-            if (*alive && generation_ == generation && current_ == *target) { activate_selected(); }
+            if (*alive && !ownerGone_ && generation_ == generation && current_ == *target) { activate_selected(); }
             return true;
         }
         return false;

@@ -99,9 +99,9 @@ private:
 // A menu of commands in a popup window that takes the keyboard: at a point for a context menu
 // request, or below the button that opens it. A request from the keyboard makes the first enabled
 // command current; one from the pointer leaves no row current, as Windows' menus do. Choosing a
-// row closes the menu, raises on_activate, then runs the row's command. Keep it and show it again;
-// it must not be destroyed from its own handlers except through Application::retire, which
-// ~ContextMenu uses.
+// row closes the menu unless Items::staysOpen returns true for it, raises on_activate, then runs
+// the row's command. Keep it and show it again; it must not be destroyed from its own handlers
+// except through Application::retire, which ~ContextMenu uses.
 class ContextMenu {
 public:
     ContextMenu(std::wstring name, Items, float rowHeight = 32, float maxHeight = 384, float width = 200);
@@ -139,7 +139,8 @@ public:
     // Space above the first row and below the last in DIPs, beyond maxHeight. The next show uses it.
     void set_vertical_padding(float padding);
     [[nodiscard]] PopupWindow* popup_window() const noexcept { return window_.get(); }
-    // After the menu closed, before the chosen row's command runs.
+    // After the menu closed (or in place when Items::staysOpen returns true), before the chosen
+    // row's command runs.
     Connection on_activate(std::function<void(std::size_t)> f) { return activated_.connect(std::move(f)); }
     Connection on_closed(std::function<void(PopupWindow::CloseReason)> f) { return closed_.connect(std::move(f)); }
 private:

@@ -253,6 +253,9 @@ an intermediate checkout should assign the wheel fields by name.
 - Protected `Element::pointer_moved()` and `Element::pointer_superseded()` report
   whether the currently dispatched pointer move changed viewport position and
   whether a nested pointer dispatch or leave superseded the event's hover state.
+- `Slider::set_track_inset()` and `Slider::track_inset()` let custom inset
+  renderers map endpoint thumb presses directly to minimum and maximum without
+  shifting the value.
 
 ### Changed
 
@@ -328,6 +331,8 @@ an intermediate checkout should assign the wheel fields by name.
   in the host's client coordinates (preserving settled sizes of self-sizing
   controls such as `COMBOBOX` and integral-height `LISTBOX`) so externally moved
   windows return on the next layout.
+- `ContextMenu` now honors `Items::staysOpen` for rows that toggle in place
+  (matching `Menu` and `Dropdown`).
 - Focusing on a left press no longer scrolls ancestor scroll containers, and
   Tab focus, `ElementTree::focus()`, and `Element::scroll_into_view()` leave
   the scroll offset unchanged when the viewport already lies inside an element

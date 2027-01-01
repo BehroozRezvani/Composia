@@ -174,6 +174,7 @@ std::shared_ptr<Element> LensWindow::build_toolbar() {
     zoomOut_ = button(L"\u2212", [this] { model_.zoom_step(-1); refresh_view(); }, 32, L"Zoom out (\u2212)");
     zoom_ = std::make_shared<ui::Slider>(L"Magnification", LensModel::minZoom, LensModel::maxZoom, LensModel::defaultZoom, 1, 4);
     zoom_->set_preferred_size({96, 32});
+    zoom_->set_track_inset(9);
     zoom_->set_renderer(slider_renderer(&theme_));
     connections_.push_back(zoom_->on_change([this](double value) { if (!refreshing_) { model_.set_zoom(static_cast<float>(value)); refresh_view(); } }));
     bar->add(zoom_);

@@ -816,7 +816,7 @@ auto follow = app.on_appearance_changed([&](const composia::Appearance& appearan
 | ScrollView | Set its content, axis and preferred viewport length. Wheel, Shift+wheel (horizontal), arrows, paging and UIA Scroll share its offset. While the content overflows, a scrollbar over the far edge widens under the pointer; drag its thumb, or press its track to page. Call `scrollbar_gutter()` for the breadth claimed by the scrollbar while present. `set_scrollbar_renderer` draws it from its track, thumb and state, instead of the thin bar in the foreground color. `set_scrollbar(false)` hides it. |
 | List | One tab stop supports arrows, paging, Home/End, prefix search and single or multiple selection. Unmodified Space extends an active prefix search instead of activating or selecting. Double-click or Enter activates the current row. The list keeps Space and Enter also without one. Headings can be current without being selected. In multiple selection, Ctrl+Up and Ctrl+Down move the current row independently. Shift+Up and Shift+Down extend the range. A right click moves to the row under it before `on_context_requested` runs. A keyboard request appears below the current row. |
 | Dropdown | Without a `PopupHost` above it, the list shows in a `PopupWindow` below the trigger and as wide as it, which can reach past the window's edges; the trigger keeps the keyboard either way. Open with a press, Enter, Space, F4 or an arrow. Preview with arrows or typing (unmodified Space extends an active prefix search instead of opening or committing). Click or Enter commits. Escape discards the preview. A row that cannot be selected, such as a heading, is never committed: choosing it leaves the popup open. |
-| ContextMenu | A keyboard request makes the first enabled command current. A choice closes the menu, raises `on_activate`, then runs the row's command. |
+| ContextMenu | A keyboard request makes the first enabled command current. A choice closes the menu, raises `on_activate`, then runs the row's command. A row whose `Items::staysOpen` is true, such as a checked option, toggles in place and leaves the popup open. |
 | Menu | The popup uses menu-item roles, skips disabled commands during navigation and dismisses before executing a choice. Every choice raises `on_selection`, the same row again included. A row whose `Items::staysOpen` is true, such as a checked option, toggles in place and leaves the popup open. |
 
 ### Switches and radio groups
@@ -862,7 +862,9 @@ auto save = volume.on_commit([&](double level) { settings.save_volume(level); })
 `set_value` raises only `on_change` when the value changes. If a drag loses
 capture after changing the value, the next layout update reports the commit
 provided the slider is still shown with that value. Closing the window ends
-the drag without a commit.
+the drag without a commit. When a custom renderer insets the track from the
+slider's edges (for example, by a thumb radius), call `set_track_inset(dips)`
+so pressing on a thumb at either end does not shift the value.
 
 For a read-only indicator, use `ui::Progress transfer{L"Copy", 0, 100}` from
 `<composia/Progress.hpp>`. It starts busy. Call `transfer.set_value(50)` for
