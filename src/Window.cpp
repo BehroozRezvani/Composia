@@ -149,7 +149,9 @@ Window::Window(Application& application, std::wstring_view title, int widthDip, 
     DWORD style = options.style.value_or(parent ? WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | WS_VISIBLE
                                                 : WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN);
     if (parent) { style = (style | WS_CHILD) & ~WS_POPUP; }
-    if (frame_ && !frame_->resizable) { style = WS_POPUP | WS_CLIPCHILDREN; }
+    if (frame_ && !frame_->resizable) {
+        style = WS_POPUP | WS_CLIPCHILDREN | (options.owner ? 0 : WS_MINIMIZEBOX | WS_SYSMENU);
+    }
     DWORD extendedStyle = options.extendedStyle | (parent ? 0 : WS_EX_CONTROLPARENT) | (unredirected_ ? WS_EX_NOREDIRECTIONBITMAP : 0);
     RECT bounds{0, 0, MulDiv(widthDip, initialDpi, 96), MulDiv(heightDip, initialDpi, 96)};
     if (!frame_) { THROW_IF_WIN32_BOOL_FALSE(AdjustWindowRectExForDpi(&bounds, style, FALSE, extendedStyle, initialDpi)); }

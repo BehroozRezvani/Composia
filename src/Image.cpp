@@ -67,7 +67,12 @@ void Image::paint(ScopedSurfaceDraw& draw) {
         size = {size.width * scale, size.height * scale};
     }
     const float x = (b.width - size.width) / 2, y = (b.height - size.height) / 2;
-    dc->DrawBitmap(bitmap_.get(), {x, y, x + size.width, y + size.height}, 1.f, D2D1_INTERPOLATION_MODE_LINEAR);
+    float dpiX = 96.f, dpiY = 96.f;
+    dc->GetDpi(&dpiX, &dpiY);
+    const bool shrinking = size.width * (dpiX / 96.f) < static_cast<float>(size_.width) ||
+        size.height * (dpiY / 96.f) < static_cast<float>(size_.height);
+    dc->DrawBitmap(bitmap_.get(), {x, y, x + size.width, y + size.height}, 1.f,
+        shrinking ? D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC : D2D1_INTERPOLATION_MODE_LINEAR);
 }
 
 }

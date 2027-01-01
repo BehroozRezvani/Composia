@@ -274,6 +274,18 @@ int backdrop(const testing::Options& options) {
     settings.corners = Window::Corners::round_small;
     ElementWindow window{app, L"Material", 240, 120, std::make_shared<Element>(), settings};
     check_frame(window.hwnd(), Window::Border::system, DWMWCP_ROUNDSMALL);
+    const auto borderlessStyle = static_cast<DWORD>(GetWindowLongPtrW(window.hwnd(), GWL_STYLE));
+    require((borderlessStyle & (WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU)) == (WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU) &&
+            (borderlessStyle & (WS_CAPTION | WS_THICKFRAME)) == 0,
+        "Unowned Frame::borderless missed taskbar minimize/system-menu styles or gained a caption/sizing border");
+    {
+        auto ownedSettings = settings;
+        ownedSettings.owner = native.hwnd();
+        ElementWindow ownedBorderless{app, L"Owned borderless", 160, 80, std::make_shared<Element>(), ownedSettings};
+        const auto ownedStyle = static_cast<DWORD>(GetWindowLongPtrW(ownedBorderless.hwnd(), GWL_STYLE));
+        require((ownedStyle & WS_POPUP) != 0 && (ownedStyle & (WS_MINIMIZEBOX | WS_SYSMENU | WS_CAPTION | WS_THICKFRAME)) == 0,
+            "Owned Frame::borderless gained unexpected taskbar/caption styles");
+    }
     const auto check = [&](Window::Backdrop backdrop, DWM_SYSTEMBACKDROP_TYPE expected) {
         const bool applied = window.set_backdrop(backdrop);
         DWM_SYSTEMBACKDROP_TYPE actual{};

@@ -210,6 +210,53 @@ int image(const testing::Options& options) {
             "Image reused a bitmap from a different GraphicsDevice");
         host.close();
     }
+    {
+        // Downscaling a high-frequency striped image must use high-quality cubic filtering
+        // rather than bilinear sampling that aliases alternating stripes to solid black or white.
+        // At 20->4 (5:1), pixel centers land on exact source texel centers (2.5, 7.5, 12.5, 17.5),
+        // so LINEAR samples pure black/white whereas HIGH_QUALITY_CUBIC averages to mid-grey.
+        Application app2{options.warp};
+        auto& graphics = app2.graphics();
+        std::vector<std::uint32_t> stripes(20 * 20);
+        for (std::size_t y = 0; y < 20; ++y) {
+            for (std::size_t x = 0; x < 20; ++x) {
+                stripes[y * 20 + x] = (x & 1) ? 0xffffffffu : 0xff000000u;
+            }
+        }
+        auto img = std::make_shared<Image>(20, 20, std::move(stripes));
+        img->set_stretch(Image::Stretch::fill);
+        ElementTree tree(img);
+        tree.set_viewport({4, 4});
+        tree.update_layout();
+        const auto surface = graphics.composition_device().CreateDrawingSurface({4, 4},
+            DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied);
+        {
+            ScopedSurfaceDraw draw(surface, graphics, 96);
+            tree.paint(draw);
+            draw.finish();
+        }
+        app2.commit();
+        const auto sample = testing::surface_pixel(app2, surface, 2, 2);
+        require(sample.r >= 90 && sample.r <= 165 && sample.g >= 90 && sample.g <= 165 && sample.b >= 90 && sample.b <= 165,
+            "Downscaled striped image aliased instead of filtering smoothly");
+
+        // Physical destination size accounts for DPI: a 10x10 DIP box at 192 DPI is 20x20 physical
+        // pixels (1:1, not shrinking), so alternating stripes stay crisp instead of blurring.
+        tree.set_viewport({10, 10});
+        tree.update_layout();
+        const auto hiDpi = graphics.composition_device().CreateDrawingSurface({20, 20},
+            DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied);
+        {
+            ScopedSurfaceDraw draw(hiDpi, graphics, 192);
+            tree.paint(draw);
+            draw.finish();
+        }
+        app2.commit();
+        const auto dark = testing::surface_pixel(app2, hiDpi, 2, 2);
+        const auto light = testing::surface_pixel(app2, hiDpi, 3, 2);
+        require(dark.r <= 10 && light.r >= 245, "1:1 high-DPI image unexpectedly blurred");
+        app2.close();
+    }
     return 0;
 }
 

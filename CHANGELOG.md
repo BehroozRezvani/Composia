@@ -333,6 +333,11 @@ an intermediate checkout should assign the wheel fields by name.
   windows return on the next layout.
 - `ContextMenu` now honors `Items::staysOpen` for rows that toggle in place
   (matching `Menu` and `Dropdown`).
+- Unowned top-level `Window::Frame::borderless` windows now include
+  `WS_MINIMIZEBOX | WS_SYSMENU` so clicking their taskbar button can minimize
+  them without adding a caption or sizing border.
+- `Image` now uses `D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC` when shrinking
+  below its physical pixel dimensions to avoid downscale aliasing.
 - Focusing on a left press no longer scrolls ancestor scroll containers, and
   Tab focus, `ElementTree::focus()`, and `Element::scroll_into_view()` leave
   the scroll offset unchanged when the viewport already lies inside an element
