@@ -639,6 +639,20 @@ void Window::track(UINT message, WPARAM wparam, LPARAM lparam) {
         tracking_ = false;
         if (!frame_ || !frame_->overMaximize) { update_hover(false); }
         break;
+    case WM_SHOWWINDOW:
+        if (!wparam && lparam != 0) {
+            tracking_ = false;
+            if (frame_) { frame_->overMaximize = false; }
+            update_hover(false);
+        }
+        break;
+    case WM_WINDOWPOSCHANGED:
+        if (const auto* pos = reinterpret_cast<const WINDOWPOS*>(lparam); pos && (pos->flags & SWP_HIDEWINDOW)) {
+            tracking_ = false;
+            if (frame_) { frame_->overMaximize = false; }
+            update_hover(false);
+        }
+        break;
     case WM_SETFOCUS:
     case WM_KILLFOCUS:
         if (message == WM_SETFOCUS) { focusSource_ = reinterpret_cast<HWND>(wparam); }

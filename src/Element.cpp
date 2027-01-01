@@ -310,6 +310,10 @@ bool Element::contains_focus() const noexcept {
 }
 
 std::uint64_t Element::focus_revision() const noexcept { return tree_ ? tree_->focusRevision_ : 0; }
+bool Element::pointer_moved() const noexcept { return tree_ && tree_->pointerMoved_; }
+bool Element::pointer_superseded() const noexcept {
+    return tree_ && tree_->activePointerRevision_ && tree_->activePointerRevision_ != tree_->pointerRevision_;
+}
 
 void Element::set_tooltip(std::wstring value) {
     if (tooltip_ == value) { return; }

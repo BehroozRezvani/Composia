@@ -584,6 +584,11 @@ For gestures, subtract successive `PointerEvent::timeMs` values as unsigned
 milliseconds. `ElementWindow` supplies the Windows message time, so a slow
 paint between two moves does not change their recorded interval. Synthetic
 events can supply their own times. Equal times give no velocity sample.
+Inside `on_pointer`, `pointer_moved()` reports whether a move changed viewport
+position from the prior pointer event, letting controls ignore synthetic moves
+at a resting cursor, and `pointer_superseded()` reports whether a nested pointer
+dispatch or leave superseded the event's hover state (such as a captured release
+interrupted by a nested move).
 
 | Container | Placement |
 | --- | --- |
@@ -992,8 +997,10 @@ reverses from the displayed extent. A zero duration applies the destination imme
 A list is a List of ListItems to UI Automation, or a Tree of TreeItems when its items have
 levels or expansion states. `ListRole::menu` makes it a Menu of MenuItems instead, for a popup
 menu the application shows itself: one click chooses a row, as in a picker's popup, where a
-list takes a double click, and its rows keep their levels but do not expand, since a menu item
-that expands is a submenu.
+list takes a double click, moving the pointer updates the active keyboard row and selection
+highlight (raising `on_selection` as selectable rows are crossed, matching arrow-key navigation),
+pressing on one row and releasing on another chooses the row under the release, and its rows keep
+their levels but do not expand, since a menu item that expands is a submenu.
 
 `Items::checked` gives rows a check state, such as a menu's option: UI Automation's Toggle
 chooses the row, and a renderer gets `State::checked`, while `State::selected` stays the

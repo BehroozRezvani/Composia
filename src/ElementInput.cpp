@@ -70,7 +70,13 @@ bool ElementTree::pointer(PointerEvent event) {
     const auto keepRelease = [&] {
         return event.kind == PointerEvent::Kind::up && captured_ && sameGesture();
     };
-    pointerAt_.reset();
+    const auto previousPointer = std::exchange(pointerAt_, std::nullopt);
+    const bool previousMoved = std::exchange(pointerMoved_, false);
+    const auto previousActive = std::exchange(activePointerRevision_, revision);
+    const auto restorePointer = wil::scope_exit([this, previousMoved, previousActive] noexcept {
+        pointerMoved_ = previousMoved;
+        activePointerRevision_ = previousActive;
+    });
     repeats_ = 0;
     auto* hit = hit_test(event.position);
     if (windowReleased_) { return false; }
@@ -78,6 +84,8 @@ bool ElementTree::pointer(PointerEvent event) {
         if (!keepRelease()) { return false; }
     } else {
         pointerAt_ = event.position;
+        pointerMoved_ = event.kind == PointerEvent::Kind::move && previousPointer &&
+            (previousPointer->x != event.position.x || previousPointer->y != event.position.y);
         const bool stillHit = update_hover(hit);
         if (windowReleased_) { return false; }
         if (revision != pointerRevision_) {
@@ -175,6 +183,7 @@ bool Element::capture_pointer() {
     if (tree_->captured_ == this) { return true; }
     auto* const tree = tree_;
     auto* const window = host_window();
+    const Window::DispatchScope dispatch{tree->ownerWindow_};
     const auto keep = tree->reference(this);
     if (tree->captured_) {
         tree->release_capture();
@@ -198,6 +207,8 @@ bool Element::capture_pointer() {
 }
 void ElementTree::release_capture() noexcept {
     if (auto* previous = std::exchange(captured_, nullptr)) {
+        const Window::DispatchScope dispatch{ownerWindow_};
+        const auto keep = reference(previous);
         ++captureRevision_;
         if (window_) { window_->release_pointer(); }
         previous->on_capture_lost();

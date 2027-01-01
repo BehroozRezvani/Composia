@@ -380,7 +380,9 @@ bool ContextMenu::present(ElementWindow& owner, bool keyboard, const std::functi
     list_->set_layout({ElementLayout::Kind::scroll, layout::Axis::vertical, 0, 1, height});
     list_->set_preferred_size({width, height});
     static_cast<PopupFrame&>(*scope_).fit(0, padding_, height);
-    // A fresh start: no row current, at the top.
+    // A fresh start: no row hovered or current, at the top.
+    window_->elements().pointer_leave();
+    if (superseded() || !window_ || !window_->hwnd()) { return shown(); }
     list_->replace_items(list_->items(), std::nullopt);
     if (superseded()) { return shown(); }
     list_->set_scroll_offset(0);

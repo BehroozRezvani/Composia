@@ -148,6 +148,11 @@ protected:
     virtual bool request_automation_focus() { return request_focus(); }
     // Advances whenever the tree's focused element changes; 0 when detached.
     [[nodiscard]] std::uint64_t focus_revision() const noexcept;
+    // True while dispatching a pointer move whose viewport position changed from the prior pointer event.
+    [[nodiscard]] bool pointer_moved() const noexcept;
+    // True while dispatching a pointer event whose hover state was superseded by a nested
+    // pointer dispatch or leave (such as a captured release interrupted by a nested move).
+    [[nodiscard]] bool pointer_superseded() const noexcept;
     [[nodiscard]] ElementWindow* host_window() const noexcept;
     void update_host_layout();
     // Additional enabled gate for controls bound to a command.
@@ -355,11 +360,13 @@ private:
     Element* hovered_{};
     std::size_t hoverRevision_{};
     std::size_t pointerRevision_{};
+    std::size_t activePointerRevision_{};
     std::size_t captureRevision_{};
     std::size_t buttonRevisions_[6]{};
     bool pressFocus_{true};   // A left press focuses the focusable element under it.
     Element* captured_{};
     std::optional<layout::Point> pointerAt_;   // Where the pointer rests over the viewport, if it does.
+    bool pointerMoved_{};
     bool updatingLayout_{};
     std::uint64_t layoutUpdates_{};   // Completed: neither ended by an exception nor left unsettled.
     std::weak_ptr<Element> pendingFocus_;   // Asked for from a layout hook; given once layout settles.

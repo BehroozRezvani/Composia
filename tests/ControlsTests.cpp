@@ -3375,6 +3375,292 @@ int roles(const testing::Options&) {
     tree.pointer({PointerEvent::Kind::down, {8, 40}, PointerEvent::Button::left});
     tree.pointer({PointerEvent::Kind::up, {8, 40}, PointerEvent::Button::left});
     require(chosen == std::vector<std::size_t>{1} && menu->selected() == 1, "One click did not choose a menu row");
+
+    // In ListRole::menu, pointer movement keeps the active keyboard row in sync without fighting
+    // stationary pointers during scrolling or redundant moves, and press-drag-release chooses the row
+    // under the release.
+    {
+        auto disabledCmd = std::make_shared<ui::Command>([] {});
+        disabledCmd->enabled.set(false);
+        std::shared_ptr<ui::Button> row0Btn;
+        int btnClicks{};
+        auto mItems = ui::Items::strings({L"Zero", L"One", L"Disabled", L"", L"Four", L"Five", L"Six", L"Seven"});
+        mItems.command = [&](std::size_t i) { return i == 2 ? disabledCmd : nullptr; };
+        mItems.separator = [](std::size_t i) { return i == 3; };
+        mItems.content = [&](std::size_t i) -> std::shared_ptr<Element> {
+            if (i != 0) { return nullptr; }
+            auto box = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::canvas});
+            row0Btn = std::make_shared<ui::Button>(L"Sub", [&] { ++btnClicks; });
+            row0Btn->set_preferred_size({40, 20});
+            row0Btn->set_offset({100, 6});
+            box->add(row0Btn);
+            return box;
+        };
+        auto m = std::make_shared<ui::List>(L"Actions", mItems, 32, 160, ui::ListRole::menu);
+        std::vector<std::size_t> picked;
+        auto watchPick = m->on_activate([&](std::size_t i) { picked.push_back(i); });
+        ElementTree mTree(m);
+        mTree.set_viewport({160, 160});
+        mTree.update_layout();
+        require(m->request_focus() && !m->current(), "Menu should start with no current row");
+        // Keyboard-opened menu (Home -> row 0): one move at a resting cursor over row 4 must not
+        // steal the active row from Enter, while a second move to a new position tracks.
+        require(mTree.key({VK_HOME, true}) && m->current() == 0, "Home did not select row 0");
+        mTree.pointer({PointerEvent::Kind::move, {20, 115}}); // resting pointer over row 4 (32*3 + 9 = 105..137)
+        require(m->current() == 0 && m->selected() == 0, "Initial resting move stole keyboard menu row");
+        require(mTree.key({VK_RETURN, true}) && picked == std::vector<std::size_t>{0},
+            "Enter after a resting move did not choose row 0");
+        picked.clear();
+        mTree.pointer({PointerEvent::Kind::move, {21, 115}}); // real movement onto row 4
+        require(m->current() == 4 && m->selected() == 4, "Moving pointer in a menu did not set the active row");
+        // Replacing items while hovered (as in a filtered menu) keeps the resting pointer position
+        // so a repeat move at that point does not hijack go_to(0), while real movement tracks.
+        m->set_items(mItems);
+        m->go_to(0);
+        mTree.update_layout();
+        mTree.pointer({PointerEvent::Kind::move, {21, 115}});
+        require(m->current() == 0, "Synthetic move after set_items while hovered stole go_to(0)");
+        mTree.pointer({PointerEvent::Kind::move, {22, 115}});
+        require(m->current() == 4 && m->selected() == 4, "Real move after set_items did not track");
+        // Redundant move at the exact same position does not override subsequent Down navigation.
+        require(mTree.key({VK_DOWN, true}) && m->current() == 5 && m->selected() == 5,
+            "Down after hovering row 4 did not advance to row 5");
+        mTree.pointer({PointerEvent::Kind::move, {22, 115}});
+        require(m->current() == 5, "Stationary move at same point overrode keyboard row");
+        // Moving from row 1 -> Up -> separator (or disabled row) -> back to exact same point on row 1 re-syncs.
+        mTree.pointer({PointerEvent::Kind::move, {20, 40}}); // row 1
+        require(m->current() == 1, "Moving onto row 1 did not set current");
+        require(mTree.key({VK_UP, true}) && m->current() == 0, "Up from row 1 did not move to row 0");
+        mTree.pointer({PointerEvent::Kind::move, {20, 100}}); // separator row 3
+        mTree.pointer({PointerEvent::Kind::move, {20, 40}});  // back to exact point on row 1
+        require(m->current() == 1, "Returning from a separator to the same point on row 1 did not re-sync");
+        require(mTree.key({VK_UP, true}) && m->current() == 0, "Up from row 1 again");
+        mTree.pointer({PointerEvent::Kind::move, {20, 75}});  // disabled row 2
+        mTree.pointer({PointerEvent::Kind::move, {20, 40}});  // back to exact point on row 1
+        require(m->current() == 1, "Returning from a disabled row to the same point on row 1 did not re-sync");
+        // Wheel scrolling under a stationary pointer must not snap current back to the hovered row.
+        mTree.pointer({PointerEvent::Kind::move, {20, 115}});
+        require(mTree.key({VK_DOWN, true}) && m->current() == 5, "Advance to row 5 before wheel");
+        mTree.pointer({PointerEvent::Kind::wheel, {20, 115}, {}, -1});
+        mTree.update_layout();
+        require(m->current() == 5, "Wheel scroll hijacked menu keyboard row under stationary pointer");
+        // Real pointer movement (1 DIP) re-syncs to the row currently under the pointer.
+        const auto under = m->index_at({21, 115});
+        require(under.has_value() && *under != 5, "Expected scrolled menu to expose a different row under pointer");
+        mTree.pointer({PointerEvent::Kind::move, {21, 115}});
+        require(m->current() == *under && m->selected() == *under, "Moving pointer did not re-sync menu row");
+
+        // Press on row 1 and release on row 5 (both direct and with intermediate moves) chooses row 5.
+        m->set_scroll_offset(0);
+        mTree.update_layout();
+        const float row5Y = m->row_bounds(5).y + 10;
+        mTree.pointer({PointerEvent::Kind::down, {20, 40}, PointerEvent::Button::left});
+        mTree.pointer({PointerEvent::Kind::up, {20, row5Y}, PointerEvent::Button::left});
+        require(picked == std::vector<std::size_t>{5} && m->current() == 5,
+            "Press on row 1 and direct release on row 5 did not choose row 5");
+        // Press on row 1, drag over row 4, disabled row 2, separator row 3, outside, then release -> no choice.
+        mTree.pointer({PointerEvent::Kind::down, {20, 40}, PointerEvent::Button::left});
+        mTree.pointer({PointerEvent::Kind::move, {20, 115}});
+        require(m->current() == 4, "Dragging across menu rows did not track current row");
+        mTree.pointer({PointerEvent::Kind::move, {20, 75}}); // disabled row 2
+        mTree.pointer({PointerEvent::Kind::up, {20, 75}, PointerEvent::Button::left});
+        require(picked.size() == 1, "Releasing menu drag over a disabled row activated it");
+        mTree.pointer({PointerEvent::Kind::down, {20, 40}, PointerEvent::Button::left});
+        mTree.pointer({PointerEvent::Kind::up, {20, 100}, PointerEvent::Button::left}); // separator row 3 (96..105)
+        require(picked.size() == 1, "Releasing menu drag over a separator activated it");
+        mTree.pointer({PointerEvent::Kind::down, {20, 40}, PointerEvent::Button::left});
+        mTree.pointer({PointerEvent::Kind::up, {20, 200}, PointerEvent::Button::left}); // outside menu
+        require(picked.size() == 1, "Releasing menu drag outside the menu activated a row");
+
+        // Captured menu releases over a clipped or sibling-covered row must not activate it.
+        {
+            auto host = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::overlay});
+            auto clipWrap = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::overlay});
+            auto clippedMenu = std::make_shared<ui::List>(L"Clipped", mItems, 32, 160, ui::ListRole::menu);
+            std::vector<std::size_t> obsPicked;
+            auto obsWatch = clippedMenu->on_activate([&](std::size_t i) { obsPicked.push_back(i); });
+            clipWrap->add(clippedMenu);
+            clipWrap->set_clip(layout::Rect{0, 0, 160, 80}); // clips row 4 (y=105..137)
+            auto cover = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::canvas});
+            cover->set_z_index(10);
+            auto blocker = std::make_shared<Element>();
+            blocker->set_preferred_size({160, 40});
+            blocker->set_offset({0, 32}); // covers row 1 (y=32..64)
+            cover->set_hit_testable(false);
+            cover->add(blocker);
+            host->add(clipWrap);
+            host->add(cover);
+            ElementTree obsTree(host);
+            obsTree.set_viewport({160, 160});
+            obsTree.update_layout();
+            // Press on visible row 0, drag/release over ancestor-clipped row 4 -> no activation.
+            obsTree.pointer({PointerEvent::Kind::down, {20, 10}, PointerEvent::Button::left});
+            obsTree.pointer({PointerEvent::Kind::move, {20, 115}});
+            obsTree.pointer({PointerEvent::Kind::up, {20, 115}, PointerEvent::Button::left});
+            require(obsPicked.empty() && clippedMenu->current() == 0,
+                "Captured menu release activated an ancestor-clipped row");
+            // Press on visible row 0, drag/release over sibling-covered row 1 -> no activation.
+            obsTree.pointer({PointerEvent::Kind::down, {20, 10}, PointerEvent::Button::left});
+            obsTree.pointer({PointerEvent::Kind::move, {20, 40}});
+            obsTree.pointer({PointerEvent::Kind::up, {20, 40}, PointerEvent::Button::left});
+            require(obsPicked.empty() && clippedMenu->current() == 0,
+                "Captured menu release activated a row covered by a higher-z sibling");
+        }
+
+        // Dragging a child button inside row 0 must not hijack the menu highlight onto row 4.
+        m->select(0);
+        mTree.update_layout();
+        mTree.pointer({PointerEvent::Kind::down, {110, 12}, PointerEvent::Button::left});
+        mTree.pointer({PointerEvent::Kind::move, {110, 115}});
+        mTree.pointer({PointerEvent::Kind::up, {110, 115}, PointerEvent::Button::left});
+        require(m->current() == 0 && picked.size() == 1 && btnClicks == 0,
+            "Dragging a child control inside a menu row hijacked the menu highlight or activated a row");
+
+        // Replacing items during an active menu press cancels capture and activation cleanly.
+        mTree.pointer({PointerEvent::Kind::down, {20, 40}, PointerEvent::Button::left});
+        m->set_items(ui::Items::strings({L"Fresh A", L"Fresh B"}));
+        mTree.update_layout();
+        mTree.pointer({PointerEvent::Kind::up, {20, 40}, PointerEvent::Button::left});
+        require(picked.size() == 1, "Replacing menu items during a press still activated on release");
+
+        // Opening with the pointer resting over a disabled row, then moving directly onto an
+        // enabled row must recognize that first move onto the enabled row as real movement.
+        {
+            auto disMenu = std::make_shared<ui::List>(L"DisStart", mItems, 32, 160, ui::ListRole::menu);
+            ElementTree disTree(disMenu);
+            disTree.set_viewport({160, 160});
+            disTree.update_layout();
+            require(disMenu->request_focus() && disTree.key({VK_HOME, true}) && disMenu->current() == 0,
+                "Seed menu with row 0 active");
+            disTree.pointer({PointerEvent::Kind::move, {20, 75}}); // resting over disabled row 2
+            require(disMenu->current() == 0, "Resting pointer over disabled row changed current");
+            disTree.pointer({PointerEvent::Kind::move, {20, 40}}); // real move directly onto enabled row 1
+            require(disMenu->current() == 1 && disMenu->selected() == 1,
+                "First real move from a disabled row onto an enabled row was ignored");
+        }
+
+        // Resting on a disabled row, scrolling an enabled row under the cursor via keyboard
+        // navigation, and repeating the identical move must not steal current from the keyboard.
+        {
+            ui::Items longItems{20, [](std::size_t i) { return L"Row " + std::to_wstring(i); }};
+            longItems.command = [&](std::size_t i) { return i == 2 ? disabledCmd : nullptr; };
+            auto longMenu = std::make_shared<ui::List>(L"LongDis", longItems, 32, 160, ui::ListRole::menu);
+            ElementTree longTree(longMenu);
+            longTree.set_viewport({160, 160});
+            longTree.update_layout();
+            require(longMenu->request_focus(), "Focus long scrolled menu");
+            longTree.pointer({PointerEvent::Kind::move, {20, 40}}); // initial resting move over row 1
+            longTree.pointer({PointerEvent::Kind::move, {21, 40}}); // hover row 1
+            require(longMenu->current() == 1, "Hover row 1 in long menu");
+            longTree.pointer({PointerEvent::Kind::move, {20, 75}}); // move onto disabled row 2
+            longTree.pointer({PointerEvent::Kind::move, {22, 75}}); // move slightly within disabled row 2
+            for (int step = 0; step < 5; ++step) {
+                require(longTree.key({VK_DOWN, true}), "Down in long menu");
+            }
+            longTree.update_layout();
+            require(longMenu->current() == 7 && longMenu->index_at({22, 75}) == 5,
+                "Expected enabled row 5 under resting pointer after scrolling to row 7");
+            longTree.pointer({PointerEvent::Kind::move, {22, 75}}); // repeated stationary move
+            require(longMenu->current() == 7 && longMenu->selected() == 7,
+                "Repeated move after scrolling an enabled row under a disabled-row resting cursor stole current");
+        }
+
+        // Scrolled menus at fractional DPI scales must never treat an identical repeated move
+        // as real movement due to coordinate rounding, and clicks / drag-releases on exact
+        // row boundaries must never be silently dropped when float layout and double math differ.
+        {
+            ui::Items longItems{20, [](std::size_t i) { return L"Row " + std::to_wstring(i); }};
+            auto wrap = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::canvas});
+            auto fracMenu = std::make_shared<ui::List>(L"Frac", longItems, 32, 248, ui::ListRole::menu);
+            std::vector<std::size_t> fracPicked;
+            auto watchFrac = fracMenu->on_activate([&](std::size_t i) { fracPicked.push_back(i); });
+            fracMenu->set_preferred_size({160, 248});
+            fracMenu->set_offset({0, 6});
+            wrap->add(fracMenu);
+            ElementTree fracTree(wrap);
+            fracTree.set_viewport({160, 260});
+            fracTree.update_layout();
+            require(fracMenu->request_focus(), "Focus fractional scrolled menu");
+            for (const double scroll : {48.0, 12.8}) {
+                fracMenu->set_scroll_offset(scroll);
+                fracTree.update_layout();
+                for (const float scale : {1.25f, 1.5f, 1.75f, 2.0f}) {
+                    const int maxPx = static_cast<int>(248 * scale);
+                    const float x = 20.0f / scale;
+                    for (int px = 1; px < maxPx; ++px) {
+                        const float y = 6.0f + static_cast<float>(px) / scale;
+                        fracTree.pointer({PointerEvent::Kind::move, {x, y}});
+                        const auto before = fracMenu->current();
+                        fracTree.key({VK_DOWN, true});
+                        const auto afterDown = fracMenu->current();
+                        require(afterDown.has_value() && afterDown != before, "Down did not advance in scrolled menu");
+                        fracTree.pointer({PointerEvent::Kind::move, {x, y}});
+                        require(fracMenu->current() == afterDown,
+                            "Repeated identical move in a scrolled fractional-DPI menu stole keyboard row");
+                        fracMenu->set_scroll_offset(scroll);
+                        fracTree.update_layout();
+                        // Direct click at exact fractional pixel must always activate the hit row.
+                        fracPicked.clear();
+                        fracTree.pointer({PointerEvent::Kind::down, {x, y}, PointerEvent::Button::left});
+                        const auto pressedRow = fracMenu->current();
+                        fracTree.pointer({PointerEvent::Kind::up, {x, y}, PointerEvent::Button::left});
+                        require(pressedRow.has_value() && fracPicked == std::vector<std::size_t>{*pressedRow},
+                            "Direct click at a fractional-DPI row boundary silently failed to activate");
+                        // Press on top row, drag-release onto exact fractional pixel must also activate.
+                        fracPicked.clear();
+                        fracTree.pointer({PointerEvent::Kind::down, {x, 12.0f}, PointerEvent::Button::left});
+                        fracTree.pointer({PointerEvent::Kind::move, {x, y}});
+                        const auto draggedRow = fracMenu->current();
+                        fracTree.pointer({PointerEvent::Kind::up, {x, y}, PointerEvent::Button::left});
+                        require(draggedRow.has_value() && fracPicked == std::vector<std::size_t>{*draggedRow},
+                            "Drag-release at a fractional-DPI row boundary silently failed to activate");
+                        fracMenu->set_scroll_offset(scroll);
+                        fracTree.update_layout();
+                    }
+                }
+            }
+        }
+
+        // A nested pointer move dispatched from on_hover_changed(true) during a captured menu
+        // release must not activate the nested move's row (and must still release capture cleanly).
+        {
+            struct HoverRelay final : Element {
+                std::function<void()> onEnter;
+                void on_hover_changed(bool inside) override {
+                    if (inside && onEnter) { if (auto once = std::exchange(onEnter, {})) { once(); } }
+                }
+            };
+            ElementTree* nestedTree{};
+            bool relayed{};
+            auto nestedItems = ui::Items::strings({L"First", L"Second", L"Third"});
+            nestedItems.content = [&](std::size_t i) -> std::shared_ptr<Element> {
+                if (i != 1) { return nullptr; }
+                auto relay = std::make_shared<HoverRelay>();
+                relay->onEnter = [&] {
+                    relayed = true;
+                    nestedTree->pointer({PointerEvent::Kind::move, {20, 80}}); // row 2 (y=64..96)
+                };
+                return relay;
+            };
+            auto nestedMenu = std::make_shared<ui::List>(L"NestedMenu", std::move(nestedItems),
+                32, 160, ui::ListRole::menu);
+            std::vector<std::size_t> nestedPicked;
+            auto watchNested = nestedMenu->on_activate([&](std::size_t i) { nestedPicked.push_back(i); });
+            ElementTree tree(nestedMenu);
+            nestedTree = &tree;
+            tree.set_viewport({160, 160});
+            tree.update_layout();
+            // Press row 0, release over row 1 -> row 1's enter callback moves hover onto row 2.
+            tree.pointer({PointerEvent::Kind::down, {20, 16}, PointerEvent::Button::left});
+            tree.pointer({PointerEvent::Kind::up, {20, 48}, PointerEvent::Button::left});
+            require(relayed && nestedPicked.empty(),
+                "Nested pointer move during captured menu release activated the wrong row");
+            // Capture was released cleanly: a follow-up stray up over row 2 must not activate either.
+            tree.pointer({PointerEvent::Kind::up, {20, 80}, PointerEvent::Button::left});
+            require(nestedPicked.empty(), "Superseded menu release left capture stuck");
+        }
+    }
+
     auto list = std::make_shared<ui::List>(L"Folders", ui::Items::strings({L"Inbox", L"Sent"}), 32, 120);
     std::size_t opened{};
     auto onOpened = list->on_activate([&](std::size_t) { ++opened; });

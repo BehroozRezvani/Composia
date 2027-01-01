@@ -144,6 +144,15 @@ public:
     bool on_pointer(const PointerEvent& e) override {
         // Presses on a separator do nothing; the wheel goes on to the list.
         if (separator) { return false; }
+        if (owner && owner->menu_ && !owner->dragStarted_.connected()) {
+            if (e.kind == PointerEvent::Kind::down && e.button == PointerEvent::Button::left) {
+                return owner->begin_menu_press(index);
+            }
+            if (e.kind == PointerEvent::Kind::move && !owner->menuPress_) {
+                if (hovered() && owner->pointer_moved()) { owner->hover_menu_row(index); }
+                return false;
+            }
+        }
         if (e.kind == PointerEvent::Kind::down && owner) { owner->clear_prefix(); }
         if (e.kind == PointerEvent::Kind::down && e.button == PointerEvent::Button::left) {
             doubleClick = e.doubleClick;
@@ -221,6 +230,7 @@ public:
     void render(ScopedSurfaceDraw& draw, const RowRenderer& renderer) {
         if (!renderer) { return; }
         auto s = state();
+        if (owner->menuPress_) { s.pressed = *owner->menuPress_ == index; }
         // A checked row is not a selected one: selection is the highlight.
         s.selected = owner->selected_row(index);
         s.focused = owner->current_ == index && (owner->focused() || owner->popupFocus_);
@@ -274,9 +284,7 @@ List::~List() {
 }
 void List::set_items(Items items) {
     const auto alive = alive_;
-    const bool notify = !selection_.empty();
-    assign(std::move(items), {}, {}, {}, false);
-    if (*alive && notify) { changed_.emit({}); }
+    if (assign(std::move(items), {}, {}, {}, false) && *alive) { changed_.emit({}); }
 }
 void List::replace_items(Items items, Index selected, Index current) {
     std::vector<std::size_t> rows;
@@ -286,7 +294,7 @@ void List::replace_items(Items items, Index selected, Index current) {
 void List::replace_items(Items items, std::vector<std::size_t> selected, Index current, Index anchor) {
     assign(std::move(items), std::move(selected), current, anchor, true);
 }
-void List::assign(Items items, std::vector<std::size_t> selected, Index current, Index anchor, bool keepView) {
+bool List::assign(Items items, std::vector<std::size_t> selected, Index current, Index anchor, bool keepView) {
     if (discardingRow_) { throw std::logic_error("Cannot replace list items while removing a row"); }
     if (items.count && !items.label) { throw std::invalid_argument("A list needs row labels"); }
     if (!std::ranges::is_sorted(selected)) { std::ranges::sort(selected); }
@@ -307,23 +315,38 @@ void List::assign(Items items, std::vector<std::size_t> selected, Index current,
     }
     if ((current && isSeparator(*current)) || (anchor && isSeparator(*anchor))) { throw std::invalid_argument("A separator cannot take the keyboard"); }
     std::unique_ptr<Heights> heights;
-    double extent = double(items.count) * rowHeight_;
-    if (items.count && (items.height || !separators.empty())) {
-        std::vector<float> rows;
-        if (items.height) {
-            rows.reserve(items.count);
-            for (std::size_t i = 0; i < items.count; ++i) { rows.push_back(Heights::checked(items.height(i))); }
-        } else {
-            rows.assign(items.count, rowHeight_);
+    double extent{};
+    const auto build_default_heights = [&] {
+        heights.reset();
+        extent = double(items.count) * rowHeight_;
+        if (items.count && !separators.empty()) {
+            std::vector<float> rows(items.count, rowHeight_);
             for (auto i : separators) { rows[i] = separatorHeight; }
-        }
+            heights = std::make_unique<Heights>(std::move(rows));
+            extent = heights->top(items.count);
+        } else { Heights::validate_extent(extent, rowHeight_); }
+    };
+    const float usedRowHeight = rowHeight_;
+    if (items.count && items.height) {
+        std::vector<float> rows;
+        rows.reserve(items.count);
+        for (std::size_t i = 0; i < items.count; ++i) { rows.push_back(Heights::checked(items.height(i))); }
         heights = std::make_unique<Heights>(std::move(rows));
         extent = heights->top(items.count);
-    } else { Heights::validate_extent(extent, rowHeight_); }
+    } else { build_default_heights(); }
+    const auto alive = alive_;
+    const auto generation = generation_;
     animation_.reset();
-    while (!rows_->children().empty()) {
-        if (!discard_row(rows_->children().back())) { return; }
+    if (menuPress_) {
+        menuPress_.reset();
+        release_pointer();
+        if (!*alive || generation_ != generation) { return false; }
     }
+    while (!rows_->children().empty()) {
+        if (!discard_row(rows_->children().back())) { return false; }
+    }
+    if (rowHeight_ != usedRowHeight && !items.height) { build_default_heights(); }
+    const bool hadSelection = !selection_.empty();
     selection_.clear();
     anchor_ = anchor;
     current_.reset();
@@ -350,6 +373,7 @@ void List::assign(Items items, std::vector<std::size_t> selected, Index current,
     if (!selection_.empty() && !multiple_) { realize(selection_.front()); }
     if (current_) { realize(*current_); }
     notify_current_changed();
+    return hadSelection;
 }
 void List::set_row_renderer(RowRenderer renderer, RowRenderer overlay) {
     renderer_ = std::move(renderer);
@@ -618,6 +642,7 @@ void List::end_row_animation() {
 }
 
 void List::on_detaching() noexcept {
+    menuPress_.reset();
     try { end_row_animation(); } catch (...) { LOG_CAUGHT_EXCEPTION(); }
 }
 
@@ -1059,8 +1084,87 @@ void List::on_focus_changed(bool gained) {
         if (enabledRow) { set_current(i); return; }
     }
 }
+void List::on_capture_lost() noexcept {
+    if (const auto pressed = std::exchange(menuPress_, std::nullopt); pressed && *pressed) {
+        try { invalidate_row(**pressed); } catch (...) { LOG_CAUGHT_EXCEPTION(); }
+    }
+    ScrollView::on_capture_lost();
+}
+bool List::begin_menu_press(std::size_t index) {
+    clear_prefix();
+    const auto alive = alive_;
+    const auto generation = generation_;
+    if (!capture_pointer()) { return true; }
+    if (!*alive || generation_ != generation || !interactive()) {
+        if (*alive) { release_pointer(); }
+        return true;
+    }
+    menuPress_ = Index{index};
+    invalidate_row(index);
+    if (current_ != index || !selected_row(index)) {
+        move_to(index);
+        if (!*alive || generation_ != generation) { return true; }
+    }
+    if (menuPress_ && *menuPress_) { invalidate_row(**menuPress_); }
+    return true;
+}
+void List::hover_menu_row(std::size_t row) {
+    if (current_ == row) { return; }
+    const auto alive = alive_;
+    const auto generation = generation_;
+    if (available(row) && *alive && generation_ == generation && enabled()) {
+        clear_prefix();
+        move_to(row);
+    }
+}
+List::Index List::menu_hit(layout::Point position) const noexcept {
+    if (!hovered() || pointer_superseded() || claims_pointer(position)) { return std::nullopt; }
+    for (const auto& child : rows_->children()) {
+        if (child->hovered()) { return static_cast<const Row&>(*child).index; }
+    }
+    return std::nullopt;
+}
 bool List::on_pointer(const PointerEvent& e) {
     if (e.kind == PointerEvent::Kind::down) { clear_prefix(); }
+    if (menuPress_) {
+        if (e.kind == PointerEvent::Kind::move) {
+            const auto alive = alive_;
+            const auto generation = generation_;
+            Index next;
+            if (const auto row = menu_hit(e.position); row && !separator(*row) && available(*row)) {
+                next = row;
+            }
+            if (!*alive || generation_ != generation || !menuPress_ || !enabled()) { return true; }
+            if (*menuPress_ != next) {
+                const auto previous = std::exchange(*menuPress_, next);
+                if (previous) { invalidate_row(*previous); }
+                if (next) { invalidate_row(*next); }
+            }
+            if (next && current_ != next) {
+                clear_prefix();
+                move_to(*next);
+            }
+            return true;
+        }
+        if (e.kind == PointerEvent::Kind::up && e.button == PointerEvent::Button::left) {
+            const auto alive = alive_;
+            const auto generation = generation_;
+            const auto pressed = std::exchange(menuPress_, std::nullopt);
+            if (*pressed) { invalidate_row(**pressed); }
+            const auto target = menu_hit(e.position);
+            release_pointer();
+            if (!*alive || generation_ != generation || !target || !interactive() || separator(*target)) { return true; }
+            if (!available(*target) || !*alive || generation_ != generation || !interactive()) { return true; }
+            {
+                const auto previous = std::exchange(choosing_, *target);
+                const auto restore = wil::scope_exit([&] { if (*alive) { choosing_ = previous; } });
+                if (!move_to(*target)) { return true; }
+            }
+            if (*alive && generation_ == generation && current_ == *target) { activate_selected(); }
+            return true;
+        }
+        return false;
+    }
     return ScrollView::on_pointer(e);
 }
 bool List::on_key(const KeyEvent& e) {

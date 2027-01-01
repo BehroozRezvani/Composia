@@ -167,7 +167,8 @@ private:
     friend class ContextMenu;
     class Row;
     class VirtualItem;
-    void assign(Items, std::vector<std::size_t> selected, Index current, Index anchor, bool keepView);
+    // Replaces the model; returns true if the assignment completed and cleared a prior selection.
+    bool assign(Items, std::vector<std::size_t> selected, Index current, Index anchor, bool keepView);
     Row& realize(std::size_t);
     bool discard_row(std::shared_ptr<Element>);
     struct RowAnimation;
@@ -201,6 +202,9 @@ private:
     [[nodiscard]] bool typing_ahead() const noexcept;
     void clear_prefix() noexcept;
     void take_focus_from_row();
+    bool begin_menu_press(std::size_t);
+    void hover_menu_row(std::size_t);
+    [[nodiscard]] Index menu_hit(layout::Point) const noexcept;
     // Selects a row, or makes a row that cannot be selected current, without scrolling.
     bool move_to(std::size_t, bool extend = false, bool toggle = false);
     bool selected_row(std::size_t i) const { return std::ranges::binary_search(selection_, i); }
@@ -220,6 +224,7 @@ private:
     void set_current(Index);
     void invalidate_row(std::size_t);
     void on_focus_changed(bool gained) override;
+    void on_capture_lost() noexcept override;
     void on_layout_updated() override;
     void on_detaching() noexcept override;
     // Selects the row under a right click first; the keyboard's position is the selected row's.
@@ -252,6 +257,7 @@ private:
     bool reserveGutter_{};
     bool popupFocus_{};
     bool openingPopup_{};
+    std::optional<Index> menuPress_;
     Index choosing_;   // This row's activation will commit the popup selection.
     const Window* cueWindow_{};   // Whose focus cue the rows show, while in a picker's popup window.
     std::wstring prefix_;

@@ -1648,6 +1648,41 @@ int context_menu(const testing::Options& options) {
         press(6 + 57);
         require(!menu.is_open() && copies == 2 && order.at(order.size() - 2) == L"chosen 2", "The last row did not take a press");
 
+        // A resting synthetic WM_MOUSEMOVE right after opening a keyboard ContextMenu must not
+        // steal the keyboard row from Enter, while subsequent real movement updates current for
+        // arrow navigation and press-drag-release chooses the row under the release.
+        const auto pt = [&](float x, float y) {
+            return MAKELPARAM(std::lround(x * popup->scale()), std::lround(y * popup->scale()));
+        };
+        flush(window);
+        require(window.focus_element(*source), "Refocus source for keyboard ContextMenu");
+        require(menu.show(window, *source, ContextMenuEvent{{0, 32}, true}) && menu.list().current() == 0,
+            "Keyboard ContextMenu did not start on row 0");
+        SendMessageW(popup->hwnd(), WM_MOUSEMOVE, 0, pt(20, 6 + 50)); // synthetic move at resting cursor over row 2
+        require(menu.list().current() == 0, "Initial resting WM_MOUSEMOVE stole the keyboard menu row");
+        SendMessageW(popup->hwnd(), WM_KEYDOWN, VK_RETURN, 0);
+        require(!menu.is_open() && copies == 2 && order.back() == L"chosen 0",
+            "Enter after a resting WM_MOUSEMOVE chose the hovered row instead of the keyboard row");
+
+        require(menu.show(window, {10, 20}) && !menu.list().current(), "Menu reopen for hover/drag");
+        SendMessageW(popup->hwnd(), WM_MOUSEMOVE, 0, pt(20, 6 + 30)); // initial resting position over row 1
+        require(!menu.list().current(), "Initial resting WM_MOUSEMOVE over a pointer-opened menu set current");
+        SendMessageW(popup->hwnd(), WM_MOUSEMOVE, 0, pt(22, 6 + 30)); // real movement over row 1
+        require(menu.list().current() == 1, "Moving the pointer in ContextMenu did not update current");
+        // Re-presenting an already-open hovered ContextMenu resets hover so the new resting move is ignored.
+        require(menu.show(window, {16, 24}) && !menu.list().current(), "Menu re-present while open failed");
+        SendMessageW(popup->hwnd(), WM_MOUSEMOVE, 0, pt(20, 6 + 50)); // resting move at new location
+        require(!menu.list().current(), "Resting WM_MOUSEMOVE after re-presenting an open menu set current");
+        SendMessageW(popup->hwnd(), WM_MOUSEMOVE, 0, pt(20, 6 + 30)); // real movement over row 1
+        require(menu.list().current() == 1, "Real movement after re-presenting an open menu did not update current");
+        SendMessageW(popup->hwnd(), WM_KEYDOWN, VK_DOWN, 0);
+        require(menu.list().current() == 2, "Down after hovering row 1 did not advance to row 2");
+        SendMessageW(popup->hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, pt(20, 6 + 10)); // press on row 0
+        SendMessageW(popup->hwnd(), WM_MOUSEMOVE, MK_LBUTTON, pt(20, 6 + 50));   // drag to row 2
+        SendMessageW(popup->hwnd(), WM_LBUTTONUP, 0, pt(20, 6 + 50));            // release on row 2
+        require(!menu.is_open() && copies == 3 && order.at(order.size() - 2) == L"chosen 2" && order.back() == L"command",
+            "Press-drag-release in ContextMenu did not choose the released row");
+
         // More than there is room for leaves at least half of the popup to the rows, or all that they need.
         const auto roomy = [&](const PopupWindow& shown, const ui::List& list, float rows, const char* message) {
             const float height = shown.client_bounds().height;
@@ -1722,6 +1757,83 @@ int context_menu(const testing::Options& options) {
         const auto back = window.on_focus_changed([&](bool focused) { if (focused) { brief.reset(); } });
         require(!brief->show(another, {10, 20}) && !brief, "A menu that was released while it moved still showed");
         flush(window);
+
+        // Replacing a menu List's items while a menu press holds native capture can trigger
+        // WM_CAPTURECHANGED synchronously: removing a sole-owned List or replacing its items
+        // reentrantly inside WM_CAPTURECHANGED must keep the List alive through capture-loss
+        // and prevent the outer assignment from touching freed memory or clobbering the inner model.
+        struct CaptureMenuWindow final : ElementWindow {
+            using ElementWindow::ElementWindow;
+            std::function<void()> onCaptureChanged;
+            std::optional<LRESULT> on_message(UINT msg, WPARAM w, LPARAM l) override {
+                if (msg == WM_CAPTURECHANGED && onCaptureChanged) {
+                    if (auto once = std::exchange(onCaptureChanged, {})) { once(); }
+                }
+                return ElementWindow::on_message(msg, w, l);
+            }
+        };
+        enum class CapCase { removeList, reentrantSet, reentrantReplace, reentrantRowHeight };
+        for (const auto mode : {CapCase::removeList, CapCase::reentrantSet, CapCase::reentrantReplace, CapCase::reentrantRowHeight}) {
+            auto hostRoot = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+            auto menuList = std::make_shared<ui::List>(L"CapMenu", ui::Items::strings({L"Alpha", L"Beta"}),
+                24.f, 96.f, ui::ListRole::menu);
+            auto* rawList = menuList.get();
+            std::weak_ptr<ui::List> weakList = menuList;
+            hostRoot->add(std::move(menuList));
+            CaptureMenuWindow capWin(app, L"CaptureMenu", 160, 120, hostRoot);
+            capWin.show(SW_SHOWNORMAL);
+            flush(capWin);
+            const auto pressPt = MAKELPARAM(std::lround(20 * capWin.scale()), std::lround(12 * capWin.scale()));
+            SendMessageW(capWin.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, pressPt);
+            require(capWin.pointer_captured() && rawList->selected() == 0, "Menu row press did not capture and select row 0");
+            std::vector<ui::List::Index> notifications;
+            auto watchSel = rawList->on_selection([&](ui::List::Index i) { notifications.push_back(i); });
+            bool fired{}, aliveDuring{};
+            capWin.onCaptureChanged = [&] {
+                fired = true;
+                switch (mode) {
+                case CapCase::removeList:
+                    if (const auto live = weakList.lock(); live && live->parent() == hostRoot.get()) {
+                        hostRoot->remove(*live);
+                    }
+                    aliveDuring = !weakList.expired();
+                    break;
+                case CapCase::reentrantSet:
+                    rawList->set_items(ui::Items::strings({L"Inner"}));
+                    break;
+                case CapCase::reentrantReplace:
+                    rawList->replace_items(ui::Items::strings({L"Inner"}), 0);
+                    break;
+                case CapCase::reentrantRowHeight:
+                    rawList->set_default_row_height(40.f);
+                    break;
+                }
+            };
+            auto replacement = ui::Items::strings({L"Outer A", L"", L"Outer C"});
+            if (mode == CapCase::reentrantRowHeight) {
+                replacement.separator = [](std::size_t i) { return i == 1; };
+            }
+            rawList->set_items(std::move(replacement));
+            if (mode == CapCase::removeList) {
+                require(fired && aliveDuring && weakList.expired() && notifications.empty(),
+                    "Removing a sole-owned menu List during WM_CAPTURECHANGED freed it early, kept it alive, or emitted stale selection");
+            } else if (mode == CapCase::reentrantSet) {
+                require(fired && rawList->items().count == 1 && rawList->items().label(0) == L"Inner" &&
+                    notifications == std::vector<ui::List::Index>{std::nullopt},
+                    "Outer set_items clobbered or double-notified after reentrant set_items in WM_CAPTURECHANGED");
+            } else if (mode == CapCase::reentrantReplace) {
+                require(fired && rawList->items().count == 1 && rawList->items().label(0) == L"Inner" &&
+                    rawList->selected() == 0 && notifications.empty(),
+                    "Outer set_items clobbered or emitted stale empty selection after reentrant replace_items in WM_CAPTURECHANGED");
+            } else {
+                flush(capWin);
+                // Row 0 = updated 40 DIP, row 1 = 9 DIP separator -> row 2 starts at 49 DIP
+                // (would be 33 DIP if cached Heights kept the stale 24 DIP row height).
+                require(fired && rawList->items().count == 3 && rawList->row_bounds(2).y == 49.f &&
+                    notifications == std::vector<ui::List::Index>{std::nullopt},
+                    "Outer set_items kept stale cached Heights after set_default_row_height in WM_CAPTURECHANGED");
+            }
+        }
     }
     app.close();
     return 0;

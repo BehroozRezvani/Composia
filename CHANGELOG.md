@@ -250,6 +250,9 @@ an intermediate checkout should assign the wheel fields by name.
 - Protected `Element::accepts_ime()` and `Element::update_ime()` let elements
   opt in to the Windows input method while focused. Editable non-password
   `TextBox` controls opt in automatically.
+- Protected `Element::pointer_moved()` and `Element::pointer_superseded()` report
+  whether the currently dispatched pointer move changed viewport position and
+  whether a nested pointer dispatch or leave superseded the event's hover state.
 
 ### Changed
 
@@ -328,6 +331,12 @@ an intermediate checkout should assign the wheel fields by name.
   (as a trade-off, `List` type-ahead does not use IME composition). Custom 0.3
   text editors built on `Element::on_text_input` should override
   `Element::accepts_ime()` to keep IME enabled.
+- `List` with `ListRole::menu` now tracks real pointer movement into the active
+  row and selection highlight (raising `on_selection` as selectable rows are
+  crossed, while ignoring the initial synthetic move at a resting cursor, wheel
+  scrolling, and redundant same-position moves), and supports press-drag-release
+  across visible, uncovered menu items. Hiding a `Window` now clears hover
+  tracking so reused popups do not retain stale hover state across showings.
 - Offscreen `List` virtual UI Automation items now return `S_OK` with empty values
   for unhandled properties (instead of `UIA_E_ELEMENTNOTAVAILABLE`), and expose
   `FrameworkId`, `PositionInSet`, `SizeOfSet`, `Level`, `AcceleratorKey`,
